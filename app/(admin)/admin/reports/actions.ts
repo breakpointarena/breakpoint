@@ -1,7 +1,7 @@
 "use server";
 
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { requireAdmin } from "@/lib/auth/require-admin";
+import { requireAdmin, requireStaff } from "@/lib/auth/require-admin";
 import {
   isBillableBooking,
   outstandingAmount,
@@ -11,6 +11,7 @@ import { foodPaymentRatio, revenueSplit, type BookingMoney } from "@/lib/payment
 import { partitionCancelled, refundPosition } from "@/lib/reports/cancellations";
 import { bookingRevenueDate } from "@/lib/reports/revenueWindow";
 import { arenaDate } from "@/lib/utils/dates";
+import { randomUUID } from "node:crypto";
 
 /** The money columns, named as `revenueSplit` wants them. */
 function moneyOf(booking: any): BookingMoney {
@@ -1032,6 +1033,8 @@ export interface Expense {
   category: 'operational' | 'capital';
   created_at: string;
   created_by: string | null;
+  created_by_role?: 'admin' | 'staff' | null;
+  receipt_image_url?: string | null;
 }
 
 export interface ExpenseFilters {
@@ -1063,9 +1066,82 @@ export async function getExpenses(filters?: ExpenseFilters) {
 
     if (error) throw error;
 
-    return { success: true, expenses: data };
+    const expenses = data || [];
+    const receiptPaths = expenses
+      .map((expense: any) => expense.receipt_image_path as string | null)
+      .filter((path: string | null): path is string => Boolean(path));
+    const receiptUrls = new Map<string, string>();
+    for (let index = 0; index < receiptPaths.length; index += 100) {
+      const paths = receiptPaths.slice(index, index + 100);
+      const { data: signedReceipts, error: signedReceiptsError } = await supabaseAdmin.storage
+        .from("expense-receipts")
+        .createSignedUrls(paths, 15 * 60);
+      if (signedReceiptsError) {
+        console.error("Could not create signed expense receipt links:", signedReceiptsError);
+        continue;
+      }
+      for (const receipt of signedReceipts || []) {
+        if (receipt.path && receipt.signedUrl) receiptUrls.set(receipt.path, receipt.signedUrl);
+      }
+    }
+
+    return {
+      success: true,
+      expenses: expenses.map((expense: any) => {
+        const { receipt_image_path, ...visibleExpense } = expense;
+        return { ...visibleExpense, receipt_image_url: receipt_image_path ? receiptUrls.get(receipt_image_path) || null : null };
+      }),
+    };
   } catch (error: any) {
     return { success: false, error: error.message, expenses: [] };
+  }
+}
+
+/** A staff member may see only the expense records they personally submitted. */
+export async function getMyExpenses() {
+  const actor = await requireStaff();
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("expenses")
+      .select("id, date, description, amount, category, created_at, receipt_image_path")
+      .eq("created_by", actor.userId)
+      .order("date", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(50);
+    if (error) throw error;
+
+    const expenses = data || [];
+    const receiptPaths = expenses
+      .map((expense: any) => expense.receipt_image_path as string | null)
+      .filter((path: string | null): path is string => Boolean(path));
+    const signedUrls = new Map<string, string>();
+    if (receiptPaths.length) {
+      const { data: signedReceipts, error: signedError } = await supabaseAdmin.storage
+        .from("expense-receipts")
+        .createSignedUrls(receiptPaths, 15 * 60);
+      if (signedError) {
+        console.error("Could not create signed links for the caller's receipts:", signedError);
+      } else {
+        for (const receipt of signedReceipts || []) {
+          if (receipt.path && receipt.signedUrl) signedUrls.set(receipt.path, receipt.signedUrl);
+        }
+      }
+    }
+
+    return {
+      success: true,
+      expenses: expenses.map((expense: any) => {
+        const { receipt_image_path, ...ownExpense } = expense;
+        return {
+          ...ownExpense,
+          receipt_image_url: receipt_image_path ? signedUrls.get(receipt_image_path) || null : null,
+        };
+      }),
+    };
+  } catch (error: any) {
+    console.error("Could not load the caller's expense submissions:", error);
+    return { success: false, error: "Could not load your submitted expenses.", expenses: [] };
   }
 }
 
@@ -1075,8 +1151,13 @@ export async function addExpense(expense: {
   amount: number;
   category: 'operational' | 'capital';
   created_by?: string;
+  receiptImagePath?: string | null;
 }) {
-  await requireAdmin();
+  const actor = await requireAdmin();
+  const receiptImagePath = expense.receiptImagePath || null;
+  if (receiptImagePath && !isExpenseReceiptPathForUser(receiptImagePath, actor.userId)) {
+    return { success: false, error: "Choose a receipt uploaded from this account." };
+  }
 
   try {
     const { data, error } = await supabaseAdmin
@@ -1086,7 +1167,9 @@ export async function addExpense(expense: {
         description: expense.description,
         amount: expense.amount,
         category: expense.category,
-        created_by: expense.created_by || null,
+        created_by: actor.userId,
+        created_by_role: actor.role,
+        receipt_image_path: receiptImagePath,
       })
       .select()
       .single();
@@ -1097,6 +1180,118 @@ export async function addExpense(expense: {
   } catch (error: any) {
     return { success: false, error: error.message };
   }
+}
+
+/** Staff may record an expense, but the action returns no ledger data. */
+export async function submitStaffExpense(expense: {
+  date: string;
+  description: string;
+  amount: number;
+  category: 'operational' | 'capital';
+  receiptImagePath?: string | null;
+}) {
+  const actor = await requireStaff();
+
+  if (!expense || typeof expense !== "object") {
+    return { success: false, error: "Enter the expense details." };
+  }
+  const dateValue = typeof expense.date === "string" ? expense.date : "";
+  const date = new Date(`${dateValue}T00:00:00.000Z`);
+  const description = typeof expense.description === "string" ? expense.description.trim() : "";
+  const amount = Number(expense.amount);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== dateValue) {
+    return { success: false, error: "Choose a valid expense date." };
+  }
+  if (!description || description.length > 500) {
+    return { success: false, error: "Enter a description up to 500 characters." };
+  }
+  if (!Number.isFinite(amount) || amount <= 0) {
+    return { success: false, error: "Enter an amount greater than zero." };
+  }
+  if (expense.category !== 'operational' && expense.category !== 'capital') {
+    return { success: false, error: "Choose an expense category." };
+  }
+  const receiptImagePath = expense.receiptImagePath || null;
+  if (receiptImagePath && !isExpenseReceiptPathForUser(receiptImagePath, actor.userId)) {
+    return { success: false, error: "Choose a receipt uploaded from this account." };
+  }
+
+  try {
+    const { error } = await supabaseAdmin
+      .from("expenses")
+      .insert({
+        date: dateValue,
+        description,
+        amount,
+        category: expense.category,
+        created_by: actor.userId,
+        created_by_role: actor.role,
+        receipt_image_path: receiptImagePath,
+      });
+    if (error) throw error;
+
+    return { success: true };
+  } catch (error: any) {
+    console.error("Staff expense submission error:", error);
+    return { success: false, error: "Could not save the expense. Please try again." };
+  }
+}
+
+const RECEIPT_EXTENSION_BY_TYPE: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+  "image/avif": "avif",
+};
+
+function isExpenseReceiptPathForUser(path: string, userId: string): boolean {
+  const prefix = `${userId}/`;
+  return path.startsWith(prefix) && /^[0-9a-f-]{36}\.(jpg|png|webp|avif)$/i.test(path.slice(prefix.length));
+}
+
+/** Create a short-lived upload grant for a private receipt image. */
+export async function createExpenseReceiptUpload(fileType: string) {
+  const actor = await requireStaff();
+  const extension = RECEIPT_EXTENSION_BY_TYPE[fileType];
+  if (!extension) return { success: false, error: "Choose a JPG, PNG, WebP, or AVIF image." };
+
+  const path = `${actor.userId}/${randomUUID()}.${extension}`;
+  const { data, error } = await supabaseAdmin.storage
+    .from("expense-receipts")
+    .createSignedUploadUrl(path);
+  if (error || !data) {
+    console.error("Could not create expense receipt upload:", error);
+    return { success: false, error: "Could not prepare the receipt upload." };
+  }
+  return { success: true, path, token: data.token };
+}
+
+/** Remove a staff member's unsubmitted receipt if they replace or clear it. */
+export async function deleteExpenseReceiptUpload(path: string) {
+  const actor = await requireStaff();
+  if (typeof path !== "string" || !isExpenseReceiptPathForUser(path, actor.userId)) {
+    return { success: false, error: "That receipt cannot be removed from this account." };
+  }
+
+  const { data: attachedExpense, error: attachedExpenseError } = await supabaseAdmin
+    .from("expenses")
+    .select("id")
+    .eq("receipt_image_path", path)
+    .maybeSingle();
+  if (attachedExpenseError) {
+    console.error("Could not check whether the receipt is attached:", attachedExpenseError);
+    return { success: false, error: "Could not remove the uploaded receipt." };
+  }
+  if (attachedExpense) {
+    return { success: false, error: "This receipt is already attached to a submitted expense." };
+  }
+
+  const { error } = await supabaseAdmin.storage.from("expense-receipts").remove([path]);
+  if (error) {
+    console.error("Could not remove pending expense receipt:", error);
+    return { success: false, error: "Could not remove the uploaded receipt." };
+  }
+  return { success: true };
 }
 
 export async function updateExpense(
@@ -1133,12 +1328,26 @@ export async function deleteExpense(id: string) {
   await requireAdmin();
 
   try {
+    const { data: expense, error: expenseError } = await supabaseAdmin
+      .from("expenses")
+      .select("receipt_image_path")
+      .eq("id", id)
+      .maybeSingle();
+    if (expenseError) throw expenseError;
+
     const { error } = await supabaseAdmin
       .from("expenses")
       .delete()
       .eq("id", id);
 
     if (error) throw error;
+
+    if (expense?.receipt_image_path) {
+      const { error: receiptError } = await supabaseAdmin.storage
+        .from("expense-receipts")
+        .remove([expense.receipt_image_path]);
+      if (receiptError) console.error("Could not remove deleted expense receipt:", receiptError);
+    }
 
     return { success: true };
   } catch (error: any) {

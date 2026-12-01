@@ -28,6 +28,7 @@ const navItems = [
   { name: "Promo Codes", href: "/admin/promo-code", icon: Tag },
   { name: "Happy Hours", href: "/admin/happy-hours", icon: PartyPopper },
   { name: "Events", href: "/admin/events", icon: Calendar },
+  { name: "Add Expense", href: "/admin/expenses/add", icon: ReceiptIndianRupee },
   { name: "Reports", href: "/admin/reports", icon: BarChart2 },
 ];
 
@@ -50,10 +51,8 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
 
   // Filter nav items based on role
   const filteredNavItems = navItems.filter(item => {
-    // Hide Reports if user is staff
-    if (item.href === "/admin/reports" && userRole === "staff") {
-      return false;
-    }
+    if (item.href === "/admin/reports") return userRole === "admin";
+    if (item.href === "/admin/expenses/add") return userRole === "staff" || userRole === "admin";
     return true;
   });
 

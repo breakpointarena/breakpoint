@@ -1,14 +1,15 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { formatCurrency } from "@/lib/currency"
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { Trash2, Edit2, Plus, Save, X, CalendarDays } from 'lucide-react'
+import { Trash2, Edit2, Plus, Save, X, CalendarDays, ImagePlus, Loader2 } from 'lucide-react'
 import { toast } from 'sonner'
-import { getExpenses, addExpense, updateExpense, deleteExpense, type Expense } from '@/app/(admin)/admin/reports/actions'
+import { getExpenses, addExpense, updateExpense, deleteExpense, createExpenseReceiptUpload, deleteExpenseReceiptUpload, type Expense } from '@/app/(admin)/admin/reports/actions'
+import { supabase } from '@/lib/supabase/client'
 import {
   AlertDialog,
   AlertDialogAction,
@@ -41,6 +42,10 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
   const [formAmount, setFormAmount] = useState('')
   const [formCategory, setFormCategory] = useState<'operational' | 'capital'>('operational')
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'operational' | 'capital'>('all')
+  const [receiptFile, setReceiptFile] = useState<File | null>(null)
+  const [receiptPath, setReceiptPath] = useState<string | null>(null)
+  const [uploadingReceipt, setUploadingReceipt] = useState(false)
+  const receiptInputRef = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     loadExpenses()
@@ -57,6 +62,65 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
     setLoading(false)
   }
 
+  const handleReceiptSelect = async (file?: File) => {
+    if (!file) return
+    const acceptedTypes = ['image/jpeg', 'image/png', 'image/webp', 'image/avif']
+    if (!acceptedTypes.includes(file.type)) {
+      toast.error('Choose a JPG, PNG, WebP, or AVIF image.')
+      if (receiptInputRef.current) receiptInputRef.current.value = ''
+      return
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      toast.error('Receipt image must be 8 MB or smaller.')
+      if (receiptInputRef.current) receiptInputRef.current.value = ''
+      return
+    }
+
+    setUploadingReceipt(true)
+    try {
+      const grant = await createExpenseReceiptUpload(file.type)
+      if (!grant.success) {
+        toast.error(grant.error || 'Could not prepare the receipt upload.')
+        return
+      }
+      const { error } = await supabase.storage
+        .from('expense-receipts')
+        .uploadToSignedUrl(grant.path, grant.token, file, { contentType: file.type, upsert: false })
+      if (error) {
+        toast.error(`Receipt upload failed: ${error.message}`)
+        return
+      }
+
+      const previousPath = receiptPath
+      setReceiptPath(grant.path)
+      setReceiptFile(file)
+      if (previousPath) {
+        const removal = await deleteExpenseReceiptUpload(previousPath)
+        if (!removal.success) toast.error(removal.error || 'The previous receipt could not be removed.')
+      }
+      toast.success('Receipt image uploaded.')
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : 'Receipt upload failed.')
+    } finally {
+      setUploadingReceipt(false)
+      if (receiptInputRef.current) receiptInputRef.current.value = ''
+    }
+  }
+
+  const discardReceipt = async () => {
+    if (receiptPath) {
+      const result = await deleteExpenseReceiptUpload(receiptPath)
+      if (!result.success) {
+        toast.error(result.error || 'Could not remove the uploaded receipt.')
+        return false
+      }
+    }
+    setReceiptPath(null)
+    setReceiptFile(null)
+    if (receiptInputRef.current) receiptInputRef.current.value = ''
+    return true
+  }
+
   const handleAdd = async () => {
     if (!formDate || !formDescription || !formAmount) {
       toast.error('Please fill all fields')
@@ -68,6 +132,7 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
       description: formDescription,
       amount: parseFloat(formAmount),
       category: formCategory,
+      receiptImagePath: receiptPath,
     })
 
     if (result.success) {
@@ -76,6 +141,9 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
       setFormDescription('')
       setFormAmount('')
       setFormCategory('operational')
+      setReceiptPath(null)
+      setReceiptFile(null)
+      if (receiptInputRef.current) receiptInputRef.current.value = ''
       setShowAddForm(false)
       loadExpenses()
     } else {
@@ -131,6 +199,19 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
     setFormCategory('operational')
   }
 
+  const handleCancelAdd = async () => {
+    if (uploadingReceipt) return
+    if (await discardReceipt()) setShowAddForm(false)
+  }
+
+  const handleToggleAddForm = async () => {
+    if (showAddForm) {
+      await handleCancelAdd()
+      return
+    }
+    setShowAddForm(true)
+  }
+
   const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.amount), 0)
   const opexTotal = expenses.filter(e => e.category === 'operational').reduce((sum, e) => sum + Number(e.amount), 0)
   const capexTotal = expenses.filter(e => e.category === 'capital').reduce((sum, e) => sum + Number(e.amount), 0)
@@ -183,7 +264,7 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
             </Button>
           </div>
           <Button
-            onClick={() => setShowAddForm(!showAddForm)}
+            onClick={() => void handleToggleAddForm()}
             className="bg-gradient-primary text-black font-black"
           >
             <Plus className="h-4 w-4 mr-2" />
@@ -196,7 +277,7 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
       {showAddForm && (
         <Card className="bg-[var(--surface)] border-primary/40 p-6">
           <h3 className="text-section-header mb-5">Add New Expense</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
             <div>
               <Label className="text-label-enhanced">Date</Label>
               <Popover>
@@ -249,13 +330,52 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
                 className="bg-[var(--background)] border-zinc-800 text-white mt-2"
               />
             </div>
+            <div>
+              <Label className="text-label-enhanced">Receipt image (optional)</Label>
+              <input
+                ref={receiptInputRef}
+                type="file"
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                className="sr-only"
+                onChange={(event) => void handleReceiptSelect(event.target.files?.[0])}
+              />
+              <div className="mt-2 flex min-h-10 flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={uploadingReceipt}
+                  onClick={() => receiptInputRef.current?.click()}
+                  className="border-zinc-700 text-white"
+                >
+                  {uploadingReceipt ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <ImagePlus className="mr-2 h-4 w-4" />}
+                  {uploadingReceipt ? 'Uploading…' : receiptFile ? 'Change image' : 'Upload image'}
+                </Button>
+                {receiptFile && (
+                  <>
+                    <span className="max-w-32 truncate text-xs text-secondary-content">{receiptFile.name}</span>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={uploadingReceipt}
+                      onClick={() => void discardReceipt()}
+                      className="text-secondary-content hover:text-white"
+                      aria-label="Remove receipt image"
+                    >
+                      <X className="h-4 w-4" />
+                    </Button>
+                  </>
+                )}
+              </div>
+              <p className="mt-1 text-[10px] text-secondary-content">JPG, PNG, WebP, or AVIF · up to 8 MB</p>
+            </div>
           </div>
           <div className="flex gap-2 mt-4">
-            <Button onClick={handleAdd} className="bg-primary text-black">
+            <Button onClick={handleAdd} disabled={uploadingReceipt} className="bg-primary text-black">
               <Save className="h-4 w-4 mr-2" />
               Save
             </Button>
-            <Button onClick={() => setShowAddForm(false)} variant="ghost">
+            <Button onClick={() => void handleCancelAdd()} disabled={uploadingReceipt} variant="ghost">
               <X className="h-4 w-4 mr-2" />
               Cancel
             </Button>
@@ -365,7 +485,24 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
                             {expense.category === 'operational' ? 'OpEx' : 'CapEx'}
                           </span>
                         </td>
-                        <td className="py-3 px-4 text-base text-white font-semibold">{expense.description}</td>
+                        <td className="py-3 px-4 text-base text-white font-semibold">
+                          <div>{expense.description}</div>
+                          {expense.created_by_role && (
+                            <div className="mt-1 text-xs font-medium text-secondary-content">
+                              Added by {expense.created_by_role === 'staff' ? 'staff' : 'admin'}
+                            </div>
+                          )}
+                          {expense.receipt_image_url && (
+                            <a
+                              href={expense.receipt_image_url}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="mt-1 inline-block text-xs font-semibold text-primary hover:underline"
+                            >
+                              View receipt image
+                            </a>
+                          )}
+                        </td>
                         <td className="py-3 px-4 text-base text-right font-black text-red-400">
                           ₹{formatCurrency(expense.amount)}
                         </td>
