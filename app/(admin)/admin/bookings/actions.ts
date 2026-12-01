@@ -1063,14 +1063,18 @@ export async function setSharedPlayParticipants(
 ) {
   const actor = await requireStaff();
   try {
+    let wasSharedPlayEnabled = false;
+    let bookingCustomerName = "";
     if (enabled) {
       const { data: booking, error: bookingError } = await supabaseAdmin
         .from("bookings")
-        .select("shared_play_enabled, walk_in_device_type_id, booking_device_slots(devices(device_type:device_types(name)))")
+        .select("shared_play_enabled, customer_name, walk_in_device_type_id, booking_device_slots(devices(device_type:device_types(name)))")
         .eq("id", bookingId)
         .maybeSingle();
       if (bookingError) throw bookingError;
       if (!booking) return { success: false, error: "Booking not found." };
+      wasSharedPlayEnabled = booking.shared_play_enabled;
+      bookingCustomerName = String(booking.customer_name || "").trim();
 
       const { data: walkInType, error: typeError } = booking.walk_in_device_type_id
         ? await supabaseAdmin.from("device_types").select("name").eq("id", booking.walk_in_device_type_id).maybeSingle()
@@ -1189,6 +1193,28 @@ export async function setSharedPlayParticipants(
     if (error) {
       if (historyId) await supabaseAdmin.from("shared_play_change_history").delete().eq("id", historyId);
       throw error;
+    }
+
+    // Food ordered before Shared Play was enabled belongs to the booking
+    // customer. Attach those unassigned lines to their participant so their
+    // food appears in their individual amount and checkout breakdown.
+    if (enabled && !wasSharedPlayEnabled && bookingCustomerName) {
+      const { data: participants, error: participantsError } = await supabaseAdmin
+        .from("shared_play_participants")
+        .select("id, name")
+        .eq("booking_id", bookingId);
+      if (participantsError) throw participantsError;
+      const customerParticipant = (participants || []).find((participant: any) =>
+        String(participant.name).trim().toLocaleLowerCase() === bookingCustomerName.toLocaleLowerCase()
+      );
+      if (customerParticipant) {
+        const { error: foodAssignmentError } = await supabaseAdmin
+          .from("booking_food_items")
+          .update({ participant_id: customerParticipant.id })
+          .eq("booking_id", bookingId)
+          .is("participant_id", null);
+        if (foodAssignmentError) throw foodAssignmentError;
+      }
     }
 
     if (historyId) {
@@ -2435,8 +2461,66 @@ export async function addFoodToBooking(
       return { success: false, error: errorMessage };
     }
 
-    // Calculate new food subtotal
-    const foodLineItems = items.map((item) => ({
+    // Keep adding the same pending order for the same customer/participant as
+    // one quantity line. Once kitchen work has started, a new order remains a
+    // separate line so its preparation status stays clear.
+    const itemsToInsert: typeof items = [];
+    for (const item of items) {
+      let existingQuery = supabaseAdmin
+        .from("booking_food_items")
+        .select("id, quantity, unit_price, line_total")
+        .eq("booking_id", bookingId)
+        .eq("menu_item_id", item.menuItemId)
+        .eq("status", "pending")
+        .order("created_at", { ascending: false })
+        .limit(1);
+      existingQuery = item.participantId
+        ? existingQuery.eq("participant_id", item.participantId)
+        : existingQuery.is("participant_id", null);
+      const { data: existingRows, error: existingError } = await existingQuery;
+      if (existingError) throw existingError;
+      const existing = existingRows?.[0];
+
+      if (!existing) {
+        itemsToInsert.push(item);
+        continue;
+      }
+
+      const { data: existingLines, error: existingLineError } = await supabaseAdmin
+        .from("booking_line_items")
+        .select("id")
+        .eq("booking_id", bookingId)
+        .eq("food_item_id", existing.id)
+        .eq("item_type", "food")
+        .eq("added_by", "admin")
+        .eq("is_paid", false)
+        .limit(1);
+      if (existingLineError) throw existingLineError;
+      const existingLine = existingLines?.[0];
+      if (!existingLine) {
+        itemsToInsert.push(item);
+        continue;
+      }
+
+      const nextQuantity = Number(existing.quantity) + item.quantity;
+      const nextLineTotal = roundToTwo(Number(existing.unit_price) * nextQuantity);
+      const { error: foodUpdateError } = await supabaseAdmin
+        .from("booking_food_items")
+        .update({ quantity: nextQuantity, line_total: nextLineTotal })
+        .eq("id", existing.id)
+        .eq("booking_id", bookingId);
+      if (foodUpdateError) throw foodUpdateError;
+
+      const { error: lineUpdateError } = await supabaseAdmin
+        .from("booking_line_items")
+        .update({ quantity: nextQuantity, line_total: nextLineTotal })
+        .eq("id", existingLine.id);
+      if (lineUpdateError) throw lineUpdateError;
+    }
+
+    // Calculate new food subtotal. Existing-row updates above fire the same
+    // subtotal trigger; inserts below do too.
+    const foodLineItems = itemsToInsert.map((item) => ({
       booking_id: bookingId,
       menu_item_id: item.menuItemId,
       item_name: item.itemName,
@@ -2448,10 +2532,9 @@ export async function addFoodToBooking(
       status: "pending"
     }));
 
-    const { data: foodItems, error: foodError } = await supabaseAdmin
-      .from("booking_food_items")
-      .insert(foodLineItems)
-      .select();
+    const { data: foodItems, error: foodError } = foodLineItems.length
+      ? await supabaseAdmin.from("booking_food_items").insert(foodLineItems).select()
+      : { data: [], error: null };
 
     if (foodError) throw foodError;
 
@@ -2491,7 +2574,7 @@ export async function addFoodToBooking(
     const startingOrder = (existingLineItems?.[0]?.display_order || 0) + 1;
 
     // Create line items for the food (for audit trail)
-    const bookingLineItems = items.map((item, index) => ({
+    const bookingLineItems = itemsToInsert.map((item, index) => ({
       booking_id: bookingId,
       food_item_id: foodItems?.[index]?.id || null,
       item_type: 'food',
@@ -2506,9 +2589,9 @@ export async function addFoodToBooking(
       display_order: startingOrder + index
     }));
 
-    const { error: lineItemsError } = await supabaseAdmin
-      .from("booking_line_items")
-      .insert(bookingLineItems);
+    const { error: lineItemsError } = bookingLineItems.length
+      ? await supabaseAdmin.from("booking_line_items").insert(bookingLineItems)
+      : { error: null };
 
     if (lineItemsError) throw lineItemsError;
 
@@ -2551,7 +2634,7 @@ export async function addFoodToBooking(
   }
 }
 
-/** Increase an existing unpaid, admin-added food line by one. */
+/** Increase an existing unpaid food line by one. */
 export async function increaseFoodItemQuantity(bookingId: string, foodItemId: string) {
   await requireStaff();
 
@@ -2600,7 +2683,6 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
       .select("id, quantity, line_total")
       .eq("booking_id", bookingId)
       .eq("item_type", "food")
-      .eq("added_by", "admin")
       .eq("is_paid", false)
       .eq("quantity", foodItem.quantity)
       .order("display_order", { ascending: false })
@@ -2610,7 +2692,7 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
     if (lineError) throw lineError;
     const lineItem = lineItems?.[0];
     if (!lineItem) {
-      return { success: false, error: "Only unpaid food items added by staff can be increased." };
+      return { success: false, error: "Only unpaid food items can be increased." };
     }
 
     const { data: menuItem, error: menuError } = await supabaseAdmin

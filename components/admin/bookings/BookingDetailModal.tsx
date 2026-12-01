@@ -271,6 +271,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       loadSharedPlayCustomers();
       if (openFoodModalDirectly) {
         setFoodParticipantId("");
+        setFoodSearchQuery("");
+        setSelectedCategory("All");
         setAddFoodModalOpen(true);
       }
     }
@@ -375,6 +377,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (result.success) {
       toast.success("Food items added successfully!");
       setSelectedFoodItems({});
+      setFoodSearchQuery("");
+      setSelectedCategory("All");
       setAddFoodModalOpen(false);
       if (openFoodModalDirectly) {
         onClose();
@@ -392,6 +396,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const openFoodPicker = () => {
     const firstEligible = (booking?.shared_play_participants || []).find((participant: any) => !participant.checked_out_at);
     setFoodParticipantId(booking?.shared_play_enabled ? firstEligible?.id || "" : "");
+    setFoodSearchQuery("");
+    setSelectedCategory("All");
     setAddFoodModalOpen(true);
   };
 
@@ -2178,27 +2184,29 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       groups[key] ||= { name, items: [] }; groups[key].items.push(item); return groups;
                     }, {} as Record<string, { name: string; items: any[] }>)).map(([customerKey, customerGroup]) => (
                       <section key={customerKey} className="space-y-2">
-                        <div className="flex items-center justify-between rounded-md bg-[var(--background)] px-3 py-2 border border-[#27272a]"><p className="text-sm font-bold text-primary">{customerGroup.name}</p><p className="text-xs text-secondary-content">{customerGroup.items.length} food item(s) &#8377;{customerGroup.items.reduce((sum, item) => sum + Number(item.line_total || 0), 0).toLocaleString("en-IN")}</p></div>
+                        <div className="flex items-center justify-between rounded-md bg-[var(--background)] px-3 py-2 border border-[#27272a]"><p className="text-sm font-bold text-primary">{customerGroup.name}</p><p className="text-xs text-secondary-content">{customerGroup.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)} food item(s) &#8377;{customerGroup.items.reduce((sum, item) => sum + Number(item.line_total || 0), 0).toLocaleString("en-IN")}</p></div>
                         <div className="space-y-3">{customerGroup.items.map((item: any) => (
                       <div key={item.id} className="flex justify-between items-center p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg hover:border-primary/30 transition-colors">
                         <div className="flex-1">
                           <p className="text-lg font-bold text-white mb-1">{item.item_name}</p>
                           <div className="flex items-center gap-2 text-sm-enhanced text-secondary-content">
-                            {item.removable && canEditBilling ? (
+                            {item.incrementable && canEditBilling ? (
                               <>
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => handleDecreaseFoodItem(item)}
-                                  disabled={Boolean(updatingFoodItemId) || Number(item.quantity) <= 1}
-                                  className="h-7 w-7 p-0 text-secondary-content hover:text-white hover:bg-white/10 disabled:opacity-40"
-                                  title={Number(item.quantity) <= 1 ? "Minimum quantity is 1" : `Decrease ${item.item_name} quantity`}
-                                  aria-label={`Decrease ${item.item_name} quantity`}
-                                >
-                                  {updatingFoodItemId === item.id
-                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    : <Minus className="h-3.5 w-3.5" />}
-                                </Button>
+                                {item.removable && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => handleDecreaseFoodItem(item)}
+                                    disabled={Boolean(updatingFoodItemId) || Number(item.quantity) <= 1}
+                                    className="h-7 w-7 p-0 text-secondary-content hover:text-white hover:bg-white/10 disabled:opacity-40"
+                                    title={Number(item.quantity) <= 1 ? "Minimum quantity is 1" : `Decrease ${item.item_name} quantity`}
+                                    aria-label={`Decrease ${item.item_name} quantity`}
+                                  >
+                                    {updatingFoodItemId === item.id
+                                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      : <Minus className="h-3.5 w-3.5" />}
+                                  </Button>
+                                )}
                                 <span className="min-w-4 text-center font-bold text-white">{item.quantity}</span>
                                 <Button
                                   size="sm"
@@ -2766,20 +2774,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
           {booking?.shared_play_enabled && (
             <div className="px-6 pb-4">
-              <Label htmlFor="shared-food-participant" className="mb-2 block text-xs font-bold uppercase text-secondary-content">
+              <Label className="mb-2 block text-xs font-bold uppercase text-secondary-content">
                 Assign food to participant
               </Label>
-              <select
-                id="shared-food-participant"
-                value={foodParticipantId}
-                onChange={(event) => setFoodParticipantId(event.target.value)}
-                className="h-10 w-full rounded-md border border-[#3f3f46] bg-[var(--background)] px-3 text-sm text-white"
-              >
-                <option value="">Select participant</option>
-                {(booking.shared_play_participants || []).filter((participant: any) => !participant.checked_out_at).map((participant: any) => (
-                  <option key={participant.id} value={participant.id}>{participant.name}</option>
-                ))}
-              </select>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Assign food to participant">
+                {(booking.shared_play_participants || []).filter((participant: any) => !participant.checked_out_at).map((participant: any) => {
+                  const selected = foodParticipantId === participant.id;
+                  return (
+                    <button
+                      key={participant.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setFoodParticipantId(participant.id)}
+                      className={`rounded-md border px-3 py-2 text-sm font-bold transition-colors ${selected
+                        ? "border-primary bg-primary text-black"
+                        : "border-[#3f3f46] bg-[var(--background)] text-secondary-content hover:border-primary/50 hover:text-white"
+                      }`}
+                    >
+                      {participant.name}
+                    </button>
+                  );
+                })}
+              </div>
               <p className="mt-1 text-[11px] text-secondary-content">The food cost will be added to this participant’s checkout.</p>
             </div>
           )}
