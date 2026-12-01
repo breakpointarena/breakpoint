@@ -20,24 +20,29 @@ export function isRemovableFoodLineItem(lineItem: RemovableCheckLineItem): boole
 export function annotateRemovableFoodItems<T extends RemovableCheckFoodItem>(
   foodItems: T[] | null | undefined,
   lineItems: RemovableCheckLineItem[] | null | undefined
-): Array<T & { removable: boolean }> {
-  const available = new Map<string, number>()
+): Array<T & { removable: boolean; incrementable: boolean }> {
+  const removableAvailable = new Map<string, number>()
+  const incrementableAvailable = new Map<string, number>()
 
   for (const lineItem of lineItems || []) {
-    if (!isRemovableFoodLineItem(lineItem)) continue
+    if (lineItem.item_type !== 'food' || lineItem.is_paid) continue
     const key = `${lineItem.reference_id ?? lineItem.description}|${lineItem.quantity}`
-    available.set(key, (available.get(key) || 0) + 1)
+    incrementableAvailable.set(key, (incrementableAvailable.get(key) || 0) + 1)
+    if (isRemovableFoodLineItem(lineItem)) {
+      removableAvailable.set(key, (removableAvailable.get(key) || 0) + 1)
+    }
   }
 
   return (foodItems || []).map((item) => {
     const key = `${item.menu_item_id ?? item.item_name}|${item.quantity}`
-    const remaining = available.get(key) || 0
+    const incrementableCount = incrementableAvailable.get(key) || 0
+    const removableCount = removableAvailable.get(key) || 0
+    const incrementable = incrementableCount > 0
+    const removable = removableCount > 0
 
-    if (remaining > 0) {
-      available.set(key, remaining - 1)
-      return { ...item, removable: true }
-    }
+    if (incrementable) incrementableAvailable.set(key, incrementableCount - 1)
+    if (removable) removableAvailable.set(key, removableCount - 1)
 
-    return { ...item, removable: false }
+    return { ...item, removable, incrementable }
   })
 }

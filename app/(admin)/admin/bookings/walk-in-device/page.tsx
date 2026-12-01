@@ -146,7 +146,7 @@ export default function WalkInBookingPage() {
    * Only offered on a session. An advance booking has a start time already, and
    * it is the one on its slot.
    */
-  const [startMode, setStartMode] = useState<"now" | "manual">("now");
+  const [startMode, setStartMode] = useState<"now" | "manual">("manual");
   /** 24-hour `HH:MM`, as `TimeOfDayField` hands it over. */
   const [manualStart, setManualStart] = useState("");
 
@@ -249,6 +249,14 @@ export default function WalkInBookingPage() {
     const [hour, minute] = arenaClockTime(new Date()).split(":").map(Number);
     return `${String(hour).padStart(2, "0")}:${String(minute - (minute % 5)).padStart(2, "0")}`;
   };
+
+  // Set start time is the usual walk-in flow, so seed its time as soon as the
+  // confirmation step enters manual mode, including on the initial selection.
+  useEffect(() => {
+    if (mode === "session" && startMode === "manual" && !manualStart) {
+      setManualStart(arenaNowOnStep());
+    }
+  }, [mode, startMode, manualStart]);
 
   /**
    * A clock for the panel below, because what it says stops being true on its own.
@@ -1534,14 +1542,14 @@ export default function WalkInBookingPage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     {([
                       {
-                        value: "now" as const,
-                        title: "On check-in",
-                        detail: "The clock starts when the customer sits down."
-                      },
-                      {
                         value: "manual" as const,
                         title: "Set start time",
                         detail: "They started before this was typed in. Bill from that time."
+                      },
+                      {
+                        value: "now" as const,
+                        title: "On check-in",
+                        detail: "The clock starts when the customer sits down."
                       }
                     ]).map((option) => {
                       const isSelected = startMode === option.value;
