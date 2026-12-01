@@ -1250,7 +1250,9 @@ function isExpenseReceiptPathForUser(path: string, userId: string): boolean {
 }
 
 /** Create a short-lived upload grant for a private receipt image. */
-export async function createExpenseReceiptUpload(fileType: string) {
+export async function createExpenseReceiptUpload(
+  fileType: string,
+): Promise<{ success: true; path: string; token: string } | { success: false; error: string }> {
   const actor = await requireStaff();
   const extension = RECEIPT_EXTENSION_BY_TYPE[fileType];
   if (!extension) return { success: false, error: "Choose a JPG, PNG, WebP, or AVIF image." };
