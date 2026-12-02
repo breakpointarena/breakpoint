@@ -30,7 +30,9 @@ import {
   formatPlayedDuration,
   priceSession,
   resolveBackdatedStart,
+  resolveBackdatedStartOnDate,
   resolvePlannedSession,
+  resolvePlannedSessionOnDate,
   sessionClaimWindow,
   toClockTime,
   toSlotDate
@@ -733,7 +735,14 @@ export async function getWalkInStationOptions(deviceTypeId: string) {
       .eq("status", "available")
       .order("station_number", { ascending: true });
     if (error) throw error;
-    return { success: true as const, stations: stations || [] };
+    const occupancy = await getOccupancyByDevice();
+    return {
+      success: true as const,
+      stations: (stations || []).map((station) => ({
+        ...station,
+        isOccupied: occupancy.has(station.id)
+      }))
+    };
   } catch (err: any) {
     console.error("Get walk-in station options error:", err);
     return { success: false as const, error: err.message || "Could not load device stations.", stations: [] };
@@ -3565,7 +3574,7 @@ export async function getWalkInDeviceAvailability(
    * Omitted - a device type picked before anybody has typed a time - falls back
    * to exactly that block, which is what check-in claims when nothing is said.
    */
-  window?: { startedClock?: string | null; plannedEndClock?: string | null }
+  window?: { startedClock?: string | null; startedDate?: string | null; plannedEndClock?: string | null }
 ): Promise<{
   success: boolean;
   error?: string;
@@ -3584,7 +3593,7 @@ export async function getWalkInDeviceAvailability(
     // date with it.
     const claim = sessionClaimWindow(window ?? {});
 
-    const free = await countAvailableDevicesForRange(deviceTypeId, claim.slotDate, {
+    const rangeFree = await countAvailableDevicesForRange(deviceTypeId, claim.slotDate, {
       start: claim.start,
       end: claim.end
     });
@@ -3599,6 +3608,8 @@ export async function getWalkInDeviceAvailability(
 
     const stations = (devices || []) as Array<{ id: string; station_number: string | null }>;
     const occupancy = await getOccupancyByDevice();
+    const occupiedCount = stations.filter((station) => occupancy.has(station.id)).length;
+    const free = Math.min(rangeFree, Math.max(0, stations.length - occupiedCount));
 
     const inUse: WalkInDeviceAvailability["inUse"] = [];
 
@@ -3656,6 +3667,8 @@ export async function createWalkInSession(payload: {
    * booking waiting for check-in, with no time and no station, as before.
    */
   startedClock?: string | null;
+  /** Arena calendar date for an explicitly dated manual start. */
+  startedDate?: string | null;
   /**
    * 24-hour `HH:MM` the customer expects to finish, when they have said. The
    * station is held for that window instead of the five-hour placeholder, and
@@ -3671,6 +3684,10 @@ export async function createWalkInSession(payload: {
 
   // Read before anything is written. A time the desk has to go back and correct
   // should not leave an empty booking behind for somebody to cancel.
+  if (payload.startedClock && payload.startedDate) {
+    const explicitStart = resolveBackdatedStartOnDate(payload.startedDate, payload.startedClock);
+    if (!explicitStart.ok) return { success: false, error: explicitStart.error };
+  }
   if (payload.plannedEndClock) {
     /**
      * A planned end with no start would be a promise about a session that has
@@ -3684,10 +3701,14 @@ export async function createWalkInSession(payload: {
       };
     }
 
-    const planned = resolvePlannedSession(payload.startedClock, payload.plannedEndClock);
+    const planned = payload.startedDate
+      ? resolvePlannedSessionOnDate(payload.startedDate, payload.startedClock, payload.plannedEndClock)
+      : resolvePlannedSession(payload.startedClock, payload.plannedEndClock);
     if (!planned.ok) return { success: false, error: planned.error };
   } else if (payload.startedClock) {
-    const resolved = resolveBackdatedStart(payload.startedClock);
+    const resolved = payload.startedDate
+      ? resolveBackdatedStartOnDate(payload.startedDate, payload.startedClock)
+      : resolveBackdatedStart(payload.startedClock);
     if (!resolved.ok) return { success: false, error: resolved.error };
   }
 
@@ -3786,7 +3807,8 @@ export async function createWalkInSession(payload: {
         booking.id,
         payload.startedClock,
         payload.plannedEndClock,
-        payload.preferredDeviceId
+        payload.preferredDeviceId,
+        payload.startedDate
       );
       if (checkIn.success) {
         checkedIn = true;
@@ -3841,7 +3863,8 @@ export async function checkInWalkInSession(
    * bill still comes from checkout.
    */
   plannedEndClock?: string | null,
-  preferredDeviceId?: string | null
+  preferredDeviceId?: string | null,
+  startedDate?: string | null
 ) {
   await requireStaff();
 
@@ -3877,15 +3900,23 @@ export async function checkInWalkInSession(
     const asClock = (value: string | null | undefined) => value ? value.slice(0, 5) : null;
     const requestedStart = asClock(startedClock || booking.walk_in_pending_start_time || null);
     const requestedEnd = asClock(plannedEndClock || booking.walk_in_pending_end_time || null);
+    if (requestedStart && startedDate) {
+      const explicitStart = resolveBackdatedStartOnDate(startedDate, requestedStart);
+      if (!explicitStart.ok) return { success: false, error: explicitStart.error };
+    }
     let startedFrom: string | null = null;
     let plannedEnd: string | null = null;
     if (requestedEnd) {
-      const planned = resolvePlannedSession(requestedStart, requestedEnd);
+      const planned = startedDate && requestedStart
+        ? resolvePlannedSessionOnDate(startedDate, requestedStart, requestedEnd)
+        : resolvePlannedSession(requestedStart, requestedEnd);
       if (!planned.ok) return { success: false, error: planned.error };
       if (requestedStart) startedFrom = planned.session.start.clock;
       plannedEnd = planned.session.end.clock;
     } else if (requestedStart) {
-      const resolved = resolveBackdatedStart(requestedStart);
+      const resolved = startedDate
+        ? resolveBackdatedStartOnDate(startedDate, requestedStart)
+        : resolveBackdatedStart(requestedStart);
       if (!resolved.ok) return { success: false, error: resolved.error };
       startedFrom = resolved.start.clock;
     }
@@ -3921,6 +3952,7 @@ export async function checkInWalkInSession(
       p_max_backdate_hours: MAX_BACKDATED_START_HOURS,
       p_planned_end: plannedEnd,
       p_max_session_hours: MAX_PLANNED_SESSION_HOURS,
+      p_started_date: startedDate,
       ...(selectedDeviceId ? { p_device_id: selectedDeviceId } : {}),
     });
 

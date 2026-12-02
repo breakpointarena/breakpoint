@@ -52,6 +52,8 @@ import {
   isValidDob,
   DOB_ERROR,
   arenaClockTime,
+  arenaDateOffset,
+  arenaToday,
   formatClockTime12h,
   formatLocalDate,
   isDateWithinBookingWindow,
@@ -59,8 +61,9 @@ import {
 } from "@/lib/utils/dates";
 import {
   formatPlayedDuration,
-  resolveBackdatedStart,
-  resolvePlannedSession
+  resolveBackdatedStartOnDate,
+  resolvePlannedSession,
+  resolvePlannedSessionOnDate
 } from "@/lib/bookings/walkInSession";
 import { isPlausibleEmail } from "@/lib/utils/forms";
 import {
@@ -87,7 +90,11 @@ export default function WalkInBookingPage() {
   const [selectedDeviceType, setSelectedDeviceType] = useState<any>(null);
   const [loadingDevices, setLoadingDevices] = useState(true);
   const [deviceLoadError, setDeviceLoadError] = useState<string | null>(null);
-  const [walkInStations, setWalkInStations] = useState<Array<{ id: string; station_number: string }>>([]);
+  const [walkInStations, setWalkInStations] = useState<Array<{
+    id: string;
+    station_number: string;
+    isOccupied: boolean;
+  }>>([]);
   const [selectedWalkInStationId, setSelectedWalkInStationId] = useState("");
   const [loadingWalkInStations, setLoadingWalkInStations] = useState(false);
 
@@ -149,6 +156,8 @@ export default function WalkInBookingPage() {
   const [startMode, setStartMode] = useState<"now" | "manual">("manual");
   /** 24-hour `HH:MM`, as `TimeOfDayField` hands it over. */
   const [manualStart, setManualStart] = useState("");
+  const [manualStartDate, setManualStartDate] = useState(() => arenaToday());
+  const manualStartDateInputRef = useRef<HTMLInputElement>(null);
 
   /**
    * When the customer says they are leaving, if they have said.
@@ -288,9 +297,9 @@ export default function WalkInBookingPage() {
    */
   const manualStartCheck = useMemo(
     () => (mode === "session" && startMode === "manual"
-      ? resolveBackdatedStart(manualStart, new Date(startClockTick))
+      ? resolveBackdatedStartOnDate(manualStartDate, manualStart, new Date(startClockTick))
       : null),
-    [mode, startMode, manualStart, startClockTick]
+    [mode, startMode, manualStartDate, manualStart, startClockTick]
   );
 
   /**
@@ -305,9 +314,9 @@ export default function WalkInBookingPage() {
    */
   const plannedSessionCheck = useMemo(
     () => (mode === "session" && startMode === "manual" && plannedEnd
-      ? resolvePlannedSession(manualStart, plannedEnd, new Date(startClockTick))
+      ? resolvePlannedSessionOnDate(manualStartDate, manualStart, plannedEnd, new Date(startClockTick))
       : null),
-    [mode, startMode, manualStart, plannedEnd, startClockTick]
+    [mode, startMode, manualStartDate, manualStart, plannedEnd, startClockTick]
   );
 
   useEffect(() => {
@@ -396,6 +405,9 @@ export default function WalkInBookingPage() {
       startedClock: startMode === "manual" && manualStartCheck?.ok
         ? manualStartCheck.start.clock
         : null,
+      startedDate: startMode === "manual" && manualStartCheck?.ok
+        ? manualStartDate
+        : null,
       plannedEndClock: plannedSessionCheck?.ok ? plannedSessionCheck.session.end.clock : null
     })
       .then((result) => {
@@ -423,6 +435,7 @@ export default function WalkInBookingPage() {
     selectedDeviceType?.id,
     startMode,
     manualStartCheck?.ok ? manualStartCheck.start.clock : null,
+    manualStartDate,
     plannedSessionCheck?.ok ? plannedSessionCheck.session.end.clock : null
   ]);
 
@@ -624,6 +637,8 @@ export default function WalkInBookingPage() {
 
     const startedClock =
       startMode === "manual" && manualStartCheck?.ok ? manualStartCheck.start.clock : null;
+    const startedDate =
+      startMode === "manual" && manualStartCheck?.ok ? manualStartDate : null;
     const plannedEndClock =
       startMode === "manual" && plannedSessionCheck?.ok
         ? plannedSessionCheck.session.end.clock
@@ -645,6 +660,7 @@ export default function WalkInBookingPage() {
     if (!options?.ignoreBusyFloor) {
       const check = await getWalkInDeviceAvailability(selectedDeviceType.id, {
         startedClock,
+        startedDate,
         plannedEndClock
       });
       setDeviceAvailability(check.availability);
@@ -666,6 +682,7 @@ export default function WalkInBookingPage() {
       playerCount,
       preferredDeviceId: selectedDeviceType.name === "medium_snooker" ? selectedWalkInStationId : null,
       startedClock,
+      startedDate,
       plannedEndClock
     });
 
@@ -684,7 +701,7 @@ export default function WalkInBookingPage() {
         message:
           `${customerName.trim()} • #${result.bookingNumber} • ${selectedDeviceType.display_name} • ` +
           (result.checkedIn && result.checkedInAt
-            ? `playing since ${formatClockTime12h(result.checkedInAt)}` +
+            ? `playing since ${formatDateForDisplay(startedDate || arenaToday())} ${formatClockTime12h(result.checkedInAt)}` +
               (plannedEndClock && result.heldUntil
                 ? ` · until ${formatClockTime12h(result.heldUntil)}`
                 : "")
@@ -1103,32 +1120,35 @@ export default function WalkInBookingPage() {
                           <Card className="border border-zinc-800 bg-[var(--surface)] p-4 text-sm text-muted-content">
                             No Medium Snooker tables are configured.
                           </Card>
-                        ) : walkInStations.map((station, stationIndex) => (
-                          <Card
-                            key={station.id}
-                            className={`bg-[var(--surface)] border p-4 transition-all ${canPick
-                              ? "cursor-pointer border-zinc-900 hover:border-primary"
-                              : "cursor-not-allowed border-zinc-900 opacity-50"
-                              }`}
-                            onClick={() => canPick && handleSelectDeviceType(deviceType, station.id)}
-                          >
-                            <div className="space-y-3">
-                              <div className="flex justify-between items-start gap-2">
-                                <div>
-                                  <h3 className="font-black text-sm uppercase">Medium Snooker Table {stationIndex + 1}</h3>
-                                  <p className="text-label mt-1">{station.station_number}</p>
+                        ) : walkInStations.map((station, stationIndex) => {
+                          const stationCanPick = canPick && !station.isOccupied;
+                          return (
+                            <Card
+                              key={station.id}
+                              className={`bg-[var(--surface)] border p-4 transition-all ${stationCanPick
+                                ? "cursor-pointer border-zinc-900 hover:border-primary"
+                                : "cursor-not-allowed border-zinc-900 opacity-50"
+                                }`}
+                              onClick={() => stationCanPick && handleSelectDeviceType(deviceType, station.id)}
+                            >
+                              <div className="space-y-3">
+                                <div className="flex justify-between items-start gap-2">
+                                  <div>
+                                    <h3 className="font-black text-sm uppercase">Medium Snooker Table {stationIndex + 1}</h3>
+                                    <p className="text-label mt-1">{station.station_number}</p>
+                                  </div>
+                                  <span className={`rounded px-2 py-1 text-xs font-black ${stationCanPick ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"}`}>
+                                    {station.isOccupied ? "IN USE" : stationCanPick ? "SELECT TABLE" : "UNAVAILABLE"}
+                                  </span>
                                 </div>
-                                <span className={`rounded px-2 py-1 text-xs font-black ${canPick ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"}`}>
-                                  {canPick ? "SELECT TABLE" : "UNAVAILABLE"}
-                                </span>
+                                <div className="flex justify-between items-center">
+                                  <span className="text-lg font-black text-primary">₹{Number(deviceType.regular_hourly_rate)}</span>
+                                  <span className="text-xs text-muted-content">/hour</span>
+                                </div>
                               </div>
-                              <div className="flex justify-between items-center">
-                                <span className="text-lg font-black text-primary">₹{Number(deviceType.regular_hourly_rate)}</span>
-                                <span className="text-xs text-muted-content">/hour</span>
-                              </div>
-                            </div>
-                          </Card>
-                        ))}
+                            </Card>
+                          );
+                        })}
                       </Fragment>
                     );
                   }
@@ -1594,15 +1614,34 @@ export default function WalkInBookingPage() {
                       <Label className="block text-xs font-black uppercase tracking-wider text-secondary-content">
                         Started At
                       </Label>
-                      <TimeOfDayField
-                        name="walkInStartedAt"
-                        label="Session start"
-                        defaultValue={manualStart}
-                        onChange={setManualStart}
-                      />
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                        <TimeOfDayField
+                          name="walkInStartedAt"
+                          label="Session start"
+                          defaultValue={manualStart}
+                          onChange={setManualStart}
+                        />
+                        <div className="space-y-2">
+                          <Label htmlFor="walk-in-start-date" className="block text-xs font-bold text-secondary-content">
+                            Started date
+                          </Label>
+                          <Input
+                            ref={manualStartDateInputRef}
+                            id="walk-in-start-date"
+                            type="date"
+                            min={arenaDateOffset(-1)}
+                            max={arenaToday()}
+                            value={manualStartDate}
+                            onChange={(event) => setManualStartDate(event.target.value)}
+                            onClick={(event) => event.currentTarget.showPicker?.()}
+                            className="cursor-pointer border-zinc-800 bg-[var(--surface)] text-white accent-primary hover:border-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/50"
+                            style={{ colorScheme: "dark" }}
+                          />
+                        </div>
+                      </div>
                       {manualStartCheck?.ok ? (
                         <p className="text-[11px] font-bold text-emerald-400">
-                          Billing from {formatDbTime(manualStartCheck.start.clock)} ·{" "}
+                          Billing from {formatDateForDisplay(manualStartDate)} {formatDbTime(manualStartCheck.start.clock)} ·{" "}
                           {manualStartCheck.start.minutesAgo === 0
                             ? "just now"
                             : `${formatPlayedDuration(manualStartCheck.start.minutesAgo)} of play so far`}
@@ -1711,7 +1750,7 @@ export default function WalkInBookingPage() {
                   <ul className="text-xs text-emerald-200/80 space-y-1 leading-relaxed list-disc pl-4">
                     <li>
                       The clock starts at{" "}
-                      <span className="font-bold">{formatDbTime(manualStartCheck.start.clock)}</span>,
+                      <span className="font-bold">{formatDateForDisplay(manualStartDate)} {formatDbTime(manualStartCheck.start.clock)}</span>,
                       not now.
                     </li>
                     <li>A station is claimed as this booking is created, so one has to be free.</li>

@@ -7,6 +7,7 @@ import {
 import {
   arenaClockTime,
   arenaDate,
+  arenaDateOffset,
   daysBetweenDates,
   formatClockTime12h,
 } from '@/lib/utils/dates'
@@ -239,15 +240,13 @@ export type BackdatedStartResult =
   | { ok: false; error: string }
 
 /**
- * A hand-entered start time, read against the arena clock.
+ * A hand-entered start time without an explicit date, read against the arena
+ * clock. This remains for callers that only retain a time of day; the counter
+ * form uses resolveBackdatedStartOnDate so yesterday can be selected directly.
  *
- * Only a time of day is entered - there is no date on the field, because staff
- * are recording something that happened during this shift, not picking a day.
- * That leaves one genuine ambiguity, and it is the one that matters at a venue
- * open past midnight: at 00:30, "11:45 PM" is forty-five minutes ago, not
- * twenty-three hours away. So a reading later in the day than right now is taken
- * as last night rather than as the future, which is the only interpretation
- * under which it can already have happened.
+ * At a venue open past midnight, 11:45 PM entered at 00:30 is forty-five
+ * minutes ago, not twenty-three hours away. A time later in the day than now is
+ * therefore read as last night, the only past interpretation.
  *
  * The same rule turns a fat-fingered future time into something roughly a day
  * old, which the ceiling then refuses - so "not in the past" needs no separate
@@ -277,6 +276,34 @@ export function resolveBackdatedStart(
     }
   }
 
+  return { ok: true, start: { clock: clockOf(entered), minutesAgo } }
+}
+
+/** Resolve an explicit staff-entered start for today or yesterday. */
+export function resolveBackdatedStartOnDate(
+  date: string,
+  clock24: string,
+  now: Date = new Date()
+): BackdatedStartResult {
+  const entered = minuteOfDay(clock24)
+  if (entered === null) {
+    return { ok: false, error: 'Enter the time the customer started playing.' }
+  }
+
+  const today = arenaDate(now)
+  const yesterday = arenaDateOffset(-1, now)
+  if (date !== today && date !== yesterday) {
+    return { ok: false, error: 'Choose today or yesterday for the session start date.' }
+  }
+
+  const startedAt = new Date(`${date}T${clockOf(entered)}:00+05:30`)
+  if (!Number.isFinite(startedAt.getTime())) {
+    return { ok: false, error: 'Choose a valid session start date and time.' }
+  }
+  const minutesAgo = Math.ceil((now.getTime() - startedAt.getTime()) / 60_000)
+  if (minutesAgo < 0) {
+    return { ok: false, error: 'The session start cannot be in the future.' }
+  }
   return { ok: true, start: { clock: clockOf(entered), minutesAgo } }
 }
 
@@ -415,6 +442,44 @@ export function resolvePlannedSession(
   }
 }
 
+/** Resolve a planned finish when staff has entered the arena calendar date. */
+export function resolvePlannedSessionOnDate(
+  date: string,
+  startClock24: string,
+  endClock24: string,
+  now: Date = new Date()
+): PlannedSessionResult {
+  const resolvedStart = resolveBackdatedStartOnDate(date, startClock24, now)
+  if (!resolvedStart.ok) return resolvedStart
+
+  const entered = minuteOfDay(endClock24)
+  if (entered === null) {
+    return { ok: false, error: 'Enter the time the customer expects to finish.' }
+  }
+
+  const current = arenaMinuteOfDay(now)
+  const minutesAhead = entered > current ? entered - current : entered - current + 1440
+  const plannedMinutes = resolvedStart.start.minutesAgo + minutesAhead
+
+  if (plannedMinutes > MAX_PLANNED_SESSION_HOURS * 60) {
+    return {
+      ok: false,
+      error:
+        `A session cannot be held for more than ${MAX_PLANNED_SESSION_HOURS} hours. ` +
+        `If they have already finished, check them out instead - and check the AM/PM.`,
+    }
+  }
+
+  return {
+    ok: true,
+    session: {
+      start: resolvedStart.start,
+      end: { clock: clockOf(entered), minutesAhead },
+      plannedMinutes,
+    },
+  }
+}
+
 export interface SessionClaimWindow {
   /** The arena calendar date the claim is filed under, as `slot_date`. */
   slotDate: string
@@ -448,7 +513,7 @@ export interface SessionClaimWindow {
  * decides.
  */
 export function sessionClaimWindow(
-  input: { startedClock?: string | null; plannedEndClock?: string | null },
+  input: { startedClock?: string | null; startedDate?: string | null; plannedEndClock?: string | null },
   now: Date = new Date()
 ): SessionClaimWindow {
   let minutesAgo = 0
@@ -466,12 +531,16 @@ export function sessionClaimWindow(
    * reachable from the screen; it was still the wrong shape.
    */
   if (input.startedClock) {
-    const started = resolveBackdatedStart(input.startedClock, now)
+    const started = input.startedDate
+      ? resolveBackdatedStartOnDate(input.startedDate, input.startedClock, now)
+      : resolveBackdatedStart(input.startedClock, now)
     if (started.ok) minutesAgo = started.start.minutesAgo
   }
 
   if (input.plannedEndClock) {
-    const planned = resolvePlannedSession(input.startedClock ?? null, input.plannedEndClock, now)
+    const planned = input.startedDate && input.startedClock
+      ? resolvePlannedSessionOnDate(input.startedDate, input.startedClock, input.plannedEndClock, now)
+      : resolvePlannedSession(input.startedClock ?? null, input.plannedEndClock, now)
     if (planned.ok) {
       minutesAgo = planned.session.start.minutesAgo
       heldMinutes = planned.session.plannedMinutes
