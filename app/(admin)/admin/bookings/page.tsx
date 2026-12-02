@@ -945,6 +945,7 @@ export default function AdminBookingsPage() {
     if (slot?.slot_date) {
       return new Date(`${slot.slot_date}T${slot.slot_start_time || "00:00:00"}`).getTime();
     }
+    if (booking.checked_in_at) return new Date(booking.checked_in_at).getTime();
     return new Date(booking.created_at).getTime();
   };
 
