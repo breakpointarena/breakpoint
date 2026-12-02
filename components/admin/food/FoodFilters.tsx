@@ -24,50 +24,35 @@ export function FoodFilters({
   const categories = ["All Menu", ...FOOD_CATEGORIES, ...LEGACY_FOOD_CATEGORIES];
 
   return (
-    <div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-center justify-between bg-[var(--surface)] border border-[#27272a]/60 p-4 rounded-xl">
-      <div className="relative flex-1 max-w-md">
-        <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-secondary-content" />
-        <Input
-          type="text"
-          placeholder="Search orders or menu items..."
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          className="pl-9 pr-10 h-10 bg-[var(--background)] border-[#27272a] text-white placeholder:text-muted-content focus-visible:ring-primary"
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            onClick={() => setSearchQuery("")}
-            aria-label="Clear menu search"
-            className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-secondary-content hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-          >
-            <X className="h-4 w-4" />
-          </button>
-        )}
-      </div>
-
-      <div className="flex flex-wrap items-center gap-4">
-        <div className="flex max-w-full items-center gap-1 overflow-x-auto bg-[var(--background)] border border-[#27272a] p-1 rounded-lg">
-          {categories.map((cat) => (
+    <div className="flex min-w-0 flex-col gap-4 rounded-xl border border-[#27272a]/60 bg-[var(--surface)] p-4">
+      <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center">
+        <div className="relative min-w-0 flex-1">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-secondary-content" />
+          <Input
+            type="text"
+            placeholder="Search menu items..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="h-10 w-full border-[#27272a] bg-[var(--background)] pl-9 pr-10 text-white placeholder:text-muted-content focus-visible:ring-primary"
+          />
+          {searchQuery && (
             <button
-              key={cat}
               type="button"
-              onClick={() => setCategoryTab(cat)}
-              className={`shrink-0 px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
-                categoryTab === cat ? "bg-primary text-black" : "text-[#a1a1aa] hover:text-white"
-              }`}
+              onClick={() => setSearchQuery("")}
+              aria-label="Clear menu search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1 text-secondary-content hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
             >
-              {cat === "All Menu" ? "All" : cat}
+              <X className="h-4 w-4" />
             </button>
-          ))}
+          )}
         </div>
 
-        <div className="flex items-center gap-2 bg-[var(--background)] border border-[#27272a] px-3 h-10 rounded-lg">
+        <div className="flex h-10 shrink-0 items-center gap-2 rounded-lg border border-[#27272a] bg-[var(--background)] px-3 sm:w-auto">
           <SlidersHorizontal className="h-3.5 w-3.5 text-secondary-content" />
           <select
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="bg-transparent text-xs font-bold text-[#a1a1aa] outline-none cursor-pointer pr-2 h-full uppercase tracking-wider"
+            className="h-full min-w-28 cursor-pointer bg-transparent pr-2 text-xs font-bold uppercase tracking-wider text-[#a1a1aa] outline-none"
           >
             <option value="All" className="bg-[var(--surface)]">All Status</option>
             <option value="Available" className="bg-[var(--surface)]">Available</option>
@@ -75,6 +60,24 @@ export function FoodFilters({
             <option value="Hidden" className="bg-[var(--surface)]">Hidden</option>
           </select>
         </div>
+      </div>
+
+      <div role="group" aria-label="Food categories" className="flex min-w-0 flex-wrap gap-2">
+        {categories.map((cat) => (
+          <button
+            key={cat}
+            type="button"
+            aria-pressed={categoryTab === cat}
+            onClick={() => setCategoryTab(cat)}
+            className={`rounded-lg border px-3 py-2 text-xs font-bold transition-colors ${
+              categoryTab === cat
+                ? "border-primary bg-primary text-black shadow-sm shadow-primary/20"
+                : "border-[#27272a] bg-[var(--background)] text-[#a1a1aa] hover:border-primary/60 hover:text-white"
+            }`}
+          >
+            {cat === "All Menu" ? "All" : cat}
+          </button>
+        ))}
       </div>
     </div>
   );
