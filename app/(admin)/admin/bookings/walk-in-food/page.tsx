@@ -37,6 +37,7 @@ import { isPlausibleEmail } from "@/lib/utils/forms";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { bookingNotificationId } from "@/lib/hooks/useAdminNotificationPolling";
+import { FOOD_CATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
 
 export default function WalkInFoodOnlyPage() {
   const router = useRouter();
@@ -349,7 +350,7 @@ export default function WalkInFoodOnlyPage() {
   };
 
   // Filter menu items
-  const categories = ["All", "Snacks", "Drinks", "Meals"];
+  const categories = ["All", ...FOOD_CATEGORIES, ...LEGACY_FOOD_CATEGORIES];
   const filteredMenuItems = menuItems.filter(item => {
     const matchesCategory = activeCategory === "All" || item.category === activeCategory;
     const matchesSearch = `${item.name} ${item.description || ""}`

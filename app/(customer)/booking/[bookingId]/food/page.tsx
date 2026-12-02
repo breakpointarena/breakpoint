@@ -8,6 +8,7 @@ import { Card } from "@/components/ui/card";
 import { Plus, Minus, ShoppingCart, UtensilsCrossed, Coffee, Pizza, ShoppingBag , Loader2 } from 'lucide-react';
 import { toast } from "sonner";
 import { getMenuItems, addFoodToBooking } from "./actions";
+import { FOOD_CATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
 
 export default function FoodOrderPage() {
   const router = useRouter();
@@ -37,7 +38,7 @@ export default function FoodOrderPage() {
     setIsLoading(false);
   };
 
-  const categories = ["All", "Snacks", "Drinks", "Meals"];
+  const categories = ["All", ...FOOD_CATEGORIES, ...LEGACY_FOOD_CATEGORIES];
 
   const filteredItems = useMemo(() => {
     const filtered = activeCategory === "All"
@@ -65,7 +66,7 @@ export default function FoodOrderPage() {
   );
 
   const categoryIcon = (category: string) =>
-    category === 'Drinks' ? Coffee : category === 'Meals' ? Pizza : UtensilsCrossed;
+    category === 'Drinks' || category === 'Beverages' ? Coffee : ["Meals", "Burgers", "Sandwiches"].includes(category) ? Pizza : UtensilsCrossed;
 
   const addToCart = (item: any) => {
     const currentQuantity = cart[item.id]?.quantity || 0;

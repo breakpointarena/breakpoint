@@ -2,6 +2,7 @@
 
 import { Input } from "@/components/ui/input";
 import { Search, SlidersHorizontal, X } from "lucide-react";
+import { FOOD_CATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
 
 interface FoodFiltersProps {
   searchQuery: string;
@@ -20,7 +21,7 @@ export function FoodFilters({
   statusFilter,
   setStatusFilter,
 }: FoodFiltersProps) {
-  const categories = ["All Menu", "Snacks", "Drinks", "Meals"];
+  const categories = ["All Menu", ...FOOD_CATEGORIES, ...LEGACY_FOOD_CATEGORIES];
 
   return (
     <div className="flex flex-col lg:flex-row gap-4 items-stretch lg:items-center justify-between bg-[var(--surface)] border border-[#27272a]/60 p-4 rounded-xl">
@@ -46,13 +47,13 @@ export function FoodFilters({
       </div>
 
       <div className="flex flex-wrap items-center gap-4">
-        <div className="flex items-center gap-1 bg-[var(--background)] border border-[#27272a] p-1 rounded-lg">
+        <div className="flex max-w-full items-center gap-1 overflow-x-auto bg-[var(--background)] border border-[#27272a] p-1 rounded-lg">
           {categories.map((cat) => (
             <button
               key={cat}
               type="button"
               onClick={() => setCategoryTab(cat)}
-              className={`px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
+              className={`shrink-0 px-4 py-1.5 rounded-md text-xs font-bold transition-all ${
                 categoryTab === cat ? "bg-primary text-black" : "text-[#a1a1aa] hover:text-white"
               }`}
             >

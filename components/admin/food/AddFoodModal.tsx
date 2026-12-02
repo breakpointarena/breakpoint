@@ -9,6 +9,7 @@ import { PlusCircle, UploadCloud, Utensils, ImageIcon, Loader2, CheckCircle2, Al
 import { createMenuItem } from "@/app/(admin)/admin/food/actions";
 import { uploadImage } from "@/lib/storage/imageUpload";
 import { FoodCategory, FoodStatus } from "@/lib/types/food";
+import { FOOD_CATEGORIES, FOOD_SUBCATEGORIES } from "@/lib/expenses/categories";
 import { toast } from "sonner";
 import { useRequiredFields } from "@/lib/hooks/useRequiredFields";
 
@@ -24,6 +25,7 @@ export function AddFoodModal({ onFormSuccess, open, setOpen }: AddFoodModalProps
 
   const [previewName, setPreviewName] = useState("");
   const [previewCategory, setPreviewCategory] = useState<FoodCategory>("Snacks");
+  const [previewSubcategory, setPreviewSubcategory] = useState(FOOD_SUBCATEGORIES.Snacks[0]);
   const [previewStatus, setPreviewStatus] = useState<FoodStatus>("available");
   const [price, setPrice] = useState("");
   const [description, setDescription] = useState("");
@@ -83,6 +85,7 @@ export function AddFoodModal({ onFormSuccess, open, setOpen }: AddFoodModalProps
         submissionFormData.set('image_url', bucketUrl);
       }
       submissionFormData.set('category', previewCategory);
+      submissionFormData.set('subcategory', previewSubcategory);
       submissionFormData.set('status', previewStatus);
 
       const result = await createMenuItem(submissionFormData);
@@ -147,12 +150,20 @@ export function AddFoodModal({ onFormSuccess, open, setOpen }: AddFoodModalProps
                 <label className="text-xs font-bold text-[#a1a1aa] uppercase tracking-wider">Category <span className="text-red-500">*</span></label>
                 <select
                   value={previewCategory}
-                  onChange={(e) => setPreviewCategory(e.target.value as FoodCategory)}
+                  onChange={(e) => {
+                    const nextCategory = e.target.value as (typeof FOOD_CATEGORIES)[number];
+                    setPreviewCategory(nextCategory);
+                    setPreviewSubcategory(FOOD_SUBCATEGORIES[nextCategory][0]);
+                  }}
                   className="flex h-10 w-full rounded-md border border-[#27272a] bg-[var(--surface)] px-3 text-sm focus:border-primary focus:ring-1 focus:ring-primary outline-none text-white cursor-pointer transition-colors"
                 >
-                  <option value="Snacks">Snacks</option>
-                  <option value="Drinks">Drinks</option>
-                  <option value="Meals">Meals</option>
+                  {FOOD_CATEGORIES.map((itemCategory) => <option key={itemCategory} value={itemCategory}>{itemCategory}</option>)}
+                </select>
+              </div>
+              <div className="space-y-2 sm:col-span-2">
+                <label className="text-xs font-bold text-[#a1a1aa] uppercase tracking-wider">Food type <span className="text-red-500">*</span></label>
+                <select name="subcategory" value={previewSubcategory} onChange={(e) => setPreviewSubcategory(e.target.value)} className="flex h-10 w-full rounded-md border border-[#27272a] bg-[var(--surface)] px-3 text-sm text-white">
+                  {FOOD_SUBCATEGORIES[previewCategory as (typeof FOOD_CATEGORIES)[number]].map((foodType) => <option key={foodType} value={foodType}>{foodType}</option>)}
                 </select>
               </div>
             </div>

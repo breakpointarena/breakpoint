@@ -9,6 +9,7 @@ import { UploadCloud, Utensils, ImageIcon, Loader2, CheckCircle2, AlertCircle, X
 import { updateMenuItem } from "@/app/(admin)/admin/food/actions";
 import { uploadImage } from "@/lib/storage/imageUpload";
 import { MenuItem, FoodCategory, FoodStatus } from "@/lib/types/food";
+import { FOOD_CATEGORIES, FOOD_SUBCATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
 import { toast } from "sonner";
 import { useRequiredFields } from "@/lib/hooks/useRequiredFields";
 
@@ -24,6 +25,7 @@ export function EditFoodModal({ item, onFormSuccess, onClose }: EditFoodModalPro
 
   const [previewName, setPreviewName] = useState(item.name || "");
   const [category, setCategory] = useState<FoodCategory>(item.category || "Snacks");
+  const [subcategory, setSubcategory] = useState(item.subcategory || FOOD_SUBCATEGORIES.Snacks[0]);
   const [price, setPrice] = useState(item.price || "");
   const [isMrpItem, setIsMrpItem] = useState(Boolean(item.is_mrp_item));
   const [quantity, setQuantity] = useState(item.quantity || "0");
@@ -98,6 +100,7 @@ export function EditFoodModal({ item, onFormSuccess, onClose }: EditFoodModalPro
       submissionFormData.set("id", item.id);
       submissionFormData.set("image_url", bucketUrl);
       submissionFormData.set("category", category);
+      submissionFormData.set("subcategory", subcategory);
       submissionFormData.set("status", status);
 
       const result = await updateMenuItem(submissionFormData);
@@ -147,14 +150,27 @@ export function EditFoodModal({ item, onFormSuccess, onClose }: EditFoodModalPro
                 <select 
                   name="category" 
                   value={category} 
-                  onChange={(e) => setCategory(e.target.value as FoodCategory)} 
+                  onChange={(e) => {
+                    const nextCategory = e.target.value as FoodCategory;
+                    setCategory(nextCategory);
+                    if (nextCategory in FOOD_SUBCATEGORIES) setSubcategory(FOOD_SUBCATEGORIES[nextCategory as keyof typeof FOOD_SUBCATEGORIES][0]);
+                  }}
                   className="flex h-10 w-full rounded-md border border-[#27272a] bg-[var(--surface)] px-3 text-sm focus:ring-1 focus:ring-primary focus:border-primary outline-none text-white cursor-pointer transition-colors"
                 >
-                  <option value="Snacks">Snacks</option>
-                  <option value="Drinks">Drinks</option>
-                  <option value="Meals">Meals</option>
+                  {FOOD_CATEGORIES.map((itemCategory) => <option key={itemCategory} value={itemCategory}>{itemCategory}</option>)}
+                  {LEGACY_FOOD_CATEGORIES.includes(category as (typeof LEGACY_FOOD_CATEGORIES)[number]) && (
+                    <option value={category}>{category} (legacy)</option>
+                  )}
                 </select>
               </div>
+              {category in FOOD_SUBCATEGORIES && (
+                <div className="space-y-2 sm:col-span-2">
+                  <label className="text-xs font-bold text-[#a1a1aa] uppercase tracking-wider">Food type <span className="text-red-500">*</span></label>
+                  <select name="subcategory" value={subcategory} onChange={(e) => setSubcategory(e.target.value)} className="flex h-10 w-full rounded-md border border-[#27272a] bg-[var(--surface)] px-3 text-sm text-white">
+                    {FOOD_SUBCATEGORIES[category as keyof typeof FOOD_SUBCATEGORIES].map((foodType) => <option key={foodType} value={foodType}>{foodType}</option>)}
+                  </select>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
