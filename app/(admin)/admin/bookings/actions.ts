@@ -894,8 +894,6 @@ export async function deleteBooking(bookingId: string) {
       .from("bookings")
       .delete()
       .eq("id", bookingId)
-      .neq("status", "completed")
-      .is("completed_at", null)
       .select("id, booking_number")
       .maybeSingle();
 
@@ -908,10 +906,11 @@ export async function deleteBooking(bookingId: string) {
         .maybeSingle();
       if (lookupError) throw lookupError;
       return existing
-        ? { success: false, error: "Completed bookings cannot be deleted." }
+        ? { success: false, error: "Could not delete booking. Refresh and try again." }
         : { success: false, error: "Booking not found." };
     }
 
+    revalidatePath("/admin/bookings");
     return { success: true, bookingNumber: data.booking_number as string };
   } catch (err: any) {
     console.error("Delete booking error:", err);

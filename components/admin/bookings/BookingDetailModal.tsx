@@ -1391,7 +1391,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       )}
                     </div>
                   </div>
-                  {isAdmin && booking.status !== "completed" && !booking.completed_at && (
+                  {isAdmin && (
                     <Button
                       type="button"
                       variant="outline"
