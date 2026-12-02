@@ -12,6 +12,8 @@ import { partitionCancelled, refundPosition } from "@/lib/reports/cancellations"
 import { bookingRevenueDate } from "@/lib/reports/revenueWindow";
 import { arenaDate } from "@/lib/utils/dates";
 import { randomUUID } from "node:crypto";
+import { CAPITAL_ASSET_CATEGORIES, OPERATING_EXPENSE_GROUPS } from "@/lib/expenses/categories";
+import type { ExpenseSubmissionInput } from "@/lib/expenses/types";
 
 /** The money columns, named as `revenueSplit` wants them. */
 function moneyOf(booking: any): BookingMoney {
@@ -1035,6 +1037,28 @@ export interface Expense {
   created_by: string | null;
   created_by_role?: 'admin' | 'staff' | null;
   receipt_image_url?: string | null;
+  expense_group?: string | null;
+  subcategory?: string | null;
+  vendor?: string | null;
+  gst_applicable?: boolean;
+  gstin?: string | null;
+  gst_rate?: number | null;
+  gst_tax_type?: 'intra_state' | 'inter_state' | null;
+  taxable_amount?: number | null;
+  cgst_amount?: number;
+  sgst_amount?: number;
+  igst_amount?: number;
+  payment_method?: string | null;
+  payment_status?: 'paid' | 'pending';
+  invoice_number?: string | null;
+  notes?: string | null;
+  asset_category?: string | null;
+  asset_name?: string | null;
+  brand_model?: string | null;
+  serial_number?: string | null;
+  warranty_expiry?: string | null;
+  asset_location?: string | null;
+  asset_status?: 'active' | 'sold' | 'scrapped' | null;
 }
 
 export interface ExpenseFilters {
@@ -1104,7 +1128,7 @@ export async function getMyExpenses() {
   try {
     const { data, error } = await supabaseAdmin
       .from("expenses")
-      .select("id, date, description, amount, category, created_at, receipt_image_path")
+      .select("*")
       .eq("created_by", actor.userId)
       .order("date", { ascending: false })
       .order("created_at", { ascending: false })
@@ -1145,15 +1169,114 @@ export async function getMyExpenses() {
   }
 }
 
-export async function addExpense(expense: {
-  date: string;
-  description: string;
-  amount: number;
-  category: 'operational' | 'capital';
-  created_by?: string;
-  receiptImagePath?: string | null;
-}) {
+function prepareExpenseRecord(expense: ExpenseSubmissionInput):
+  | { success: true; record: Record<string, unknown> }
+  | { success: false; error: string } {
+  if (!expense || typeof expense !== "object") return { success: false, error: "Enter the expense details." };
+  const dateValue = typeof expense.date === "string" ? expense.date : "";
+  const parsedDate = new Date(`${dateValue}T00:00:00.000Z`);
+  const description = typeof expense.description === "string" ? expense.description.trim() : "";
+  const vendor = typeof expense.vendor === "string" ? expense.vendor.trim() : "";
+  const taxableAmount = Number(expense.taxableAmount);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue) || Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== dateValue) {
+    return { success: false, error: "Choose a valid expense date." };
+  }
+  if (!description || description.length > 500) return { success: false, error: "Enter a description up to 500 characters." };
+  if (!vendor || vendor.length > 200) return { success: false, error: "Enter the vendor or person paid." };
+  if (!Number.isFinite(taxableAmount) || taxableAmount <= 0) return { success: false, error: "Enter an amount greater than zero." };
+  if (expense.category !== "operational" && expense.category !== "capital") return { success: false, error: "Choose OpEx or CapEx." };
+
+  const group = expense.expenseGroup?.trim() || "";
+  const subcategory = expense.subcategory?.trim() || "";
+  const assetCategory = expense.assetCategory?.trim() || "";
+  const assetName = expense.assetName?.trim() || "";
+  if (expense.category === "operational") {
+    if (!(group in OPERATING_EXPENSE_GROUPS)) return { success: false, error: "Choose an operating expense category." };
+    if (!(OPERATING_EXPENSE_GROUPS as Record<string, readonly string[]>)[group]?.includes(subcategory)) {
+      return { success: false, error: "Choose a valid subcategory for the selected expense category." };
+    }
+  } else {
+    if (!(CAPITAL_ASSET_CATEGORIES as readonly string[]).includes(assetCategory)) return { success: false, error: "Choose a valid asset category." };
+    if (!assetName || assetName.length > 200) return { success: false, error: "Enter the asset name." };
+  }
+
+  const paymentMethods = ["Cash", "UPI", "Card", "Bank transfer", "Other"];
+  if (!paymentMethods.includes(expense.paymentMethod)) return { success: false, error: "Choose a valid payment method." };
+  if (expense.paymentStatus !== "paid" && expense.paymentStatus !== "pending") return { success: false, error: "Choose a payment status." };
+  if (typeof expense.gstApplicable !== "boolean") return { success: false, error: "Choose whether GST applies." };
+
+  let gstRate: number | null = null;
+  let gstTaxType: "intra_state" | "inter_state" | null = null;
+  let cgstAmount = 0;
+  let sgstAmount = 0;
+  let igstAmount = 0;
+  let gstTotal = 0;
+  const gstin = expense.gstin?.trim().toUpperCase() || null;
+  if (expense.gstApplicable) {
+    if (gstin && !/^[0-9A-Z]{15}$/.test(gstin)) return { success: false, error: "Enter a valid 15-character GSTIN or leave it blank." };
+    if (expense.gstRate !== null && expense.gstRate !== undefined) {
+      gstRate = Number(expense.gstRate);
+      if (![5, 12, 18, 28].includes(gstRate)) return { success: false, error: "Choose a supported GST rate." };
+      if (gstRate > 0) {
+        if (expense.gstTaxType !== "intra_state" && expense.gstTaxType !== "inter_state") return { success: false, error: "Choose the GST tax type." };
+        gstTaxType = expense.gstTaxType;
+        gstTotal = Math.round(taxableAmount * gstRate) / 100;
+        if (gstTaxType === "intra_state") {
+          cgstAmount = Math.round(gstTotal / 2 * 100) / 100;
+          sgstAmount = Math.round((gstTotal - cgstAmount) * 100) / 100;
+        } else {
+          igstAmount = gstTotal;
+        }
+      }
+    }
+  }
+
+  const money = (value: number) => Math.round(value * 100) / 100;
+  const warrantyExpiry = expense.category === "capital" ? expense.warrantyExpiry || null : null;
+  if (warrantyExpiry) {
+    const parsedExpiry = new Date(`${warrantyExpiry}T00:00:00.000Z`);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(warrantyExpiry) || Number.isNaN(parsedExpiry.getTime()) || parsedExpiry.toISOString().slice(0, 10) !== warrantyExpiry) {
+      return { success: false, error: "Choose a valid warranty expiry date." };
+    }
+  }
+
+  return {
+    success: true,
+    record: {
+      date: dateValue,
+      description,
+      amount: money(taxableAmount + gstTotal),
+      category: expense.category,
+      expense_group: expense.category === "operational" ? group : null,
+      subcategory: expense.category === "operational" ? subcategory : null,
+      vendor,
+      gst_applicable: expense.gstApplicable,
+      gstin: expense.gstApplicable ? gstin : null,
+      gst_rate: expense.gstApplicable ? gstRate : null,
+      gst_tax_type: gstTaxType,
+      taxable_amount: money(taxableAmount),
+      cgst_amount: cgstAmount,
+      sgst_amount: sgstAmount,
+      igst_amount: igstAmount,
+      payment_method: expense.paymentMethod,
+      payment_status: expense.paymentStatus,
+      invoice_number: expense.invoiceNumber?.trim() || null,
+      notes: expense.notes?.trim() || null,
+      asset_category: expense.category === "capital" ? assetCategory : null,
+      asset_name: expense.category === "capital" ? assetName : null,
+      brand_model: expense.category === "capital" ? expense.brandModel?.trim() || null : null,
+      serial_number: expense.category === "capital" ? expense.serialNumber?.trim() || null : null,
+      warranty_expiry: warrantyExpiry,
+      asset_location: expense.category === "capital" ? expense.assetLocation?.trim() || null : null,
+      asset_status: expense.category === "capital" ? expense.assetStatus || "active" : null,
+    },
+  };
+}
+
+export async function addExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireAdmin();
+  const prepared = prepareExpenseRecord(expense);
+  if (!prepared.success) return prepared;
   const receiptImagePath = expense.receiptImagePath || null;
   if (receiptImagePath && !isExpenseReceiptPathForUser(receiptImagePath, actor.userId)) {
     return { success: false, error: "Choose a receipt uploaded from this account." };
@@ -1163,10 +1286,7 @@ export async function addExpense(expense: {
     const { data, error } = await supabaseAdmin
       .from("expenses")
       .insert({
-        date: expense.date,
-        description: expense.description,
-        amount: expense.amount,
-        category: expense.category,
+        ...prepared.record,
         created_by: actor.userId,
         created_by_role: actor.role,
         receipt_image_path: receiptImagePath,
@@ -1183,34 +1303,10 @@ export async function addExpense(expense: {
 }
 
 /** Staff may record an expense, but the action returns no ledger data. */
-export async function submitStaffExpense(expense: {
-  date: string;
-  description: string;
-  amount: number;
-  category: 'operational' | 'capital';
-  receiptImagePath?: string | null;
-}) {
+export async function submitStaffExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireStaff();
-
-  if (!expense || typeof expense !== "object") {
-    return { success: false, error: "Enter the expense details." };
-  }
-  const dateValue = typeof expense.date === "string" ? expense.date : "";
-  const date = new Date(`${dateValue}T00:00:00.000Z`);
-  const description = typeof expense.description === "string" ? expense.description.trim() : "";
-  const amount = Number(expense.amount);
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(dateValue) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== dateValue) {
-    return { success: false, error: "Choose a valid expense date." };
-  }
-  if (!description || description.length > 500) {
-    return { success: false, error: "Enter a description up to 500 characters." };
-  }
-  if (!Number.isFinite(amount) || amount <= 0) {
-    return { success: false, error: "Enter an amount greater than zero." };
-  }
-  if (expense.category !== 'operational' && expense.category !== 'capital') {
-    return { success: false, error: "Choose an expense category." };
-  }
+  const prepared = prepareExpenseRecord(expense);
+  if (!prepared.success) return prepared;
   const receiptImagePath = expense.receiptImagePath || null;
   if (receiptImagePath && !isExpenseReceiptPathForUser(receiptImagePath, actor.userId)) {
     return { success: false, error: "Choose a receipt uploaded from this account." };
@@ -1220,10 +1316,7 @@ export async function submitStaffExpense(expense: {
     const { error } = await supabaseAdmin
       .from("expenses")
       .insert({
-        date: dateValue,
-        description,
-        amount,
-        category: expense.category,
+        ...prepared.record,
         created_by: actor.userId,
         created_by_role: actor.role,
         receipt_image_path: receiptImagePath,

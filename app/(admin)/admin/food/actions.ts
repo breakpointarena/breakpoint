@@ -34,6 +34,7 @@ export async function createMenuItem(formData: FormData) {
   const { error } = await supabaseAdmin.from("menu_items").insert([{
     name: formData.get("name") as string,
     category: formData.get("category") as string,
+    subcategory: (formData.get("subcategory") as string) || null,
     price: Number(formData.get("price") || 0),
     is_mrp_item: formData.get("is_mrp_item") === "on",
     quantity: Math.max(0, parseInt(formData.get("quantity") as string || "0", 10)),
@@ -56,6 +57,7 @@ export async function updateMenuItem(formData: FormData) {
   const { error } = await supabaseAdmin.from("menu_items").update({
     name: formData.get("name") as string,
     category: formData.get("category") as string,
+    subcategory: (formData.get("subcategory") as string) || null,
     price: Number(formData.get("price") || 0),
     is_mrp_item: formData.get("is_mrp_item") === "on",
     quantity: Math.max(0, parseInt(formData.get("quantity") as string || "0", 10)),

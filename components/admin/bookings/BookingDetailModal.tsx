@@ -170,6 +170,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [updatingFoodItemId, setUpdatingFoodItemId] = useState<string | null>(null);
   const [foodSearchQuery, setFoodSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
+  const foodCategoryList = Array.from(new Set(menuItems.map((item: any) => item.category as string)));
   /**
    * The fetch only starts in the effect below, i.e. after the first paint, so
    * without this the first render has `loading === false` and `booking === null`
@@ -2815,7 +2816,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
             <div className="flex items-center gap-2 flex-wrap">
               <Filter className="h-4 w-4 text-muted-content" />
-              {["All", "Snacks", "Drinks", "Meals"].map((category) => (
+              {["All", ...foodCategoryList].map((category) => (
                 <button
                   key={category}
                   onClick={() => setSelectedCategory(category)}
@@ -2833,7 +2834,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
           <div className="flex-1 overflow-y-auto px-6">
           <div className="space-y-4 py-4">
-            {["Snacks", "Drinks", "Meals"].map((category) => {
+            {foodCategoryList.map((category) => {
               // Filter by selected category and search query
               const categoryItems = menuItems.filter((item) => {
                 const matchesCategory = selectedCategory === "All" || item.category === selectedCategory;
@@ -2910,7 +2911,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             )}
 
             {menuItems.length > 0 &&
-              !["Snacks", "Drinks", "Meals"].some((category) => {
+              !foodCategoryList.some((category) => {
                 const categoryItems = menuItems.filter((item) => {
                   const matchesCategory = selectedCategory === "All" || item.category === selectedCategory;
                   const matchesSearch = foodSearchQuery === "" ||
