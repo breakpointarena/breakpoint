@@ -1072,7 +1072,9 @@ export async function setSharedPlayParticipants(
   /** Optional arena-clock time for a participant who sat in earlier this shift. */
   sitInClock: string | null = null,
   /** Optional arena-clock time for a participant who sat out earlier this shift. */
-  sitOutClock: string | null = null
+  sitOutClock: string | null = null,
+  /** Optional arena date for a participant who sat in on a previous day. */
+  sitInDate: string | null = null
 ) {
   const actor = await requireStaff();
   try {
@@ -1101,7 +1103,9 @@ export async function setSharedPlayParticipants(
       }
     }
     if (sitInClock) {
-      const started = resolveBackdatedStart(sitInClock, new Date(), null);
+      const started = sitInDate
+        ? resolveBackdatedStartOnDate(sitInDate, sitInClock)
+        : resolveBackdatedStart(sitInClock, new Date(), null);
       if (!started.ok) return { success: false, error: started.error };
     }
     if (sitOutClock) {
@@ -1201,6 +1205,7 @@ export async function setSharedPlayParticipants(
       p_roster_names: roster,
       p_active_names: active,
       p_sit_in_clock: sitInClock,
+      p_sit_in_date: sitInDate,
       p_sit_out_clock: sitOutClock
     });
     if (error) {
@@ -4086,17 +4091,18 @@ export async function changeCheckedInSharedPlayDevice(bookingId: string, deviceT
   }
 }
 
-/** Correct the recorded start time on an active walk-in session. */
-export async function changeCheckedInWalkInStartTime(bookingId: string, startedClock: string) {
+/** Correct the recorded start date and time on an active walk-in session. */
+export async function changeCheckedInWalkInStartTime(bookingId: string, startedClock: string, startedDate: string) {
   await requireStaff();
 
-  const resolved = resolveBackdatedStart(startedClock);
+  const resolved = resolveBackdatedStartOnDate(startedDate, startedClock);
   if (!resolved.ok) return { success: false, error: resolved.error };
 
   try {
     const { data, error } = await supabaseAdmin.rpc("change_checked_in_walkin_start_v1", {
       p_booking_id: bookingId,
       p_started_clock: resolved.start.clock,
+      p_started_date: startedDate,
     });
     if (error) throw error;
     const result = Array.isArray(data) ? data[0] : data;
