@@ -22,9 +22,9 @@ export { MAX_LIVE_SESSION_HOURS }
  * `checked_in` is the arena's own record that someone is at that station, and it
  * is already the thing check-out clears.
  *
- * The device list follows the same hold as booking availability: one hour from
- * check-in by default, or through a future finish recorded by staff. A confirmed
- * booking whose slot started ten minutes ago is not occupied until check-in.
+ * The device list follows the normal walk-in hold unless a shared-play timer is
+ * open. An open participant period is direct evidence that somebody is still
+ * playing, even when the booking itself started on the previous day.
  */
 export type DeviceOccupancy = {
   deviceId: string
@@ -44,7 +44,9 @@ export async function getOccupancyByDevice(): Promise<Map<string, DeviceOccupanc
     .from('booking_device_slots')
     .select(
       `device_id, slot_date, slot_start_time, slot_end_time,
-       bookings!inner(id, booking_number, customer_name, status, checked_in_at, walk_in_planned_end)`
+       bookings!inner(id, booking_number, customer_name, status, checked_in_at, walk_in_planned_end,
+         shared_play_enabled,
+         shared_play_participants(checked_out_at, shared_play_periods(ended_at)))`
     )
     .eq('bookings.status', 'checked_in')
 
@@ -62,11 +64,17 @@ export async function getOccupancyByDevice(): Promise<Map<string, DeviceOccupanc
     if (!row.device_id || !booking) continue
     const checkedInAt = booking.checked_in_at ? new Date(booking.checked_in_at).getTime() : 0
     const plannedEnd = booking.walk_in_planned_end ? new Date(booking.walk_in_planned_end).getTime() : 0
+    const hasActiveSharedPlayPeriod = booking.shared_play_enabled === true &&
+      (booking.shared_play_participants || []).some((participant: any) =>
+        !participant.checked_out_at &&
+        (participant.shared_play_periods || []).some((period: any) => !period.ended_at)
+      )
     const slotStart = new Date(`${row.slot_date}T${row.slot_start_time}+05:30`).getTime()
     const slotEndDate = new Date(`${row.slot_date}T${row.slot_end_time}+05:30`)
     if (slotEndDate.getTime() <= slotStart) slotEndDate.setDate(slotEndDate.getDate() + 1)
     const slotHoldUntil = slotEndDate.getTime()
     if (
+      !hasActiveSharedPlayPeriod &&
       checkedInAt < liveSince &&
       plannedEnd <= now.getTime() &&
       slotHoldUntil <= now.getTime()
