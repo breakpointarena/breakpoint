@@ -126,7 +126,8 @@ export interface TimelineBooking {
 
 /**
  * The days a booking belongs to on the bookings page: the sessions it reserves.
- * Food-only bookings hold no slot, so they fall back to the day they were
+ * A session with no slot row falls back to its checked-in time; a booking still
+ * waiting for check-in and a food-only booking fall back to when they were
  * raised. Everything is YYYY-MM-DD, which compares correctly as a string.
  */
 function getBookingDates(booking: any): string[] {
@@ -137,18 +138,21 @@ function getBookingDates(booking: any): string[] {
   if (slotDates.length > 0) return slotDates;
 
   /**
-   * No slot: a food-only order, or a walk-in still waiting to be checked in.
+   * No slot: a completed walk-in whose station row is missing, a food-only
+   * order, or a walk-in still waiting to be checked in.
    *
    * `created_at` is a timestamptz, so this has to name the zone to read it in.
    * Slicing the ISO string took the UTC date; `formatLocalDate` then took the
    * *host's*, which is IST on a developer's laptop and UTC on Vercel - the same
    * wrong answer in production, arrived at less obviously. A walk-in raised at
    * half past midnight was filed under yesterday and missing from the Today
-   * filter the front desk works from until check-in gave it a slot row.
+   * filter the front desk works from until check-in gave it a slot row. For a
+   * checked-in session with no slot row, use the actual check-in timestamp.
    *
    * Slot dates never had this problem: `slot_date` is a DATE, already in arena
    * terms.
    */
+  if (booking?.checked_in_at) return [arenaDate(new Date(booking.checked_in_at))];
   return booking?.created_at ? [arenaDate(new Date(booking.created_at))] : [];
 }
 
@@ -2288,7 +2292,7 @@ export async function getBookingStats(
     // bookings; counting them would inflate every tile above the list.
     const { data: allStatuses, error: statusError } = await supabaseAdmin
       .from("bookings")
-      .select("status, created_at, booking_device_slots(slot_date)")
+      .select("status, created_at, checked_in_at, booking_device_slots(slot_date)")
       .not("status", "in", "(locked,expired,draft)");
 
     if (statusError) throw statusError;
@@ -2309,7 +2313,7 @@ export async function getBookingStats(
     ] = await Promise.all([
       supabaseAdmin
         .from("bookings")
-        .select("amount_paid, wallet_amount, payment_status, created_at, updated_at, booking_device_slots(slot_date), payment_groups(paid_at)")
+        .select("amount_paid, wallet_amount, payment_status, created_at, updated_at, checked_in_at, booking_device_slots(slot_date), payment_groups(paid_at)")
         .neq("status", "cancelled"),
       supabaseAdmin
         .from("wallet_transactions")

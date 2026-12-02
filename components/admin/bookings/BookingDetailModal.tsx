@@ -41,7 +41,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
-import { arenaClockTime, formatClockTime12h } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatPlayedDuration, MAX_BACKDATED_START_HOURS, playedMinutes, priceSession, resolveBackdatedStart, resolvePlannedSession } from "@/lib/bookings/walkInSession";
@@ -1523,7 +1523,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       <div className="flex-1">
                         <p className="text-label-enhanced text-muted-content mb-1">Date</p>
                         <p className="text-base text-white font-semibold">
-                          {deviceSlot?.slot_date ? new Date(deviceSlot.slot_date).toLocaleDateString() : "N/A"}
+                          {deviceSlot?.slot_date
+                            ? new Date(deviceSlot.slot_date).toLocaleDateString()
+                            : booking.checked_in_at
+                              ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString()
+                              : "N/A"}
                         </p>
                       </div>
                     </div>
@@ -1534,11 +1538,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         <p className="text-base text-white font-semibold">
                           {isActiveActualWalkIn
                             ? `Playing for ${liveSessionDuration}`
-                            : formatDbTimeRange(deviceSlot?.slot_start_time, deviceSlot?.slot_end_time)}
+                            : deviceSlot
+                              ? formatDbTimeRange(deviceSlot.slot_start_time, deviceSlot.slot_end_time)
+                              : booking.checked_in_at && booking.completed_at
+                                ? `${formatClockTime12h(booking.checked_in_at)} - ${formatClockTime12h(booking.completed_at)}`
+                                : "N/A"}
                         </p>
                         {!isActiveActualWalkIn && (
                           <p className="text-sm-enhanced text-secondary-content mt-1">
-                            Duration: {deviceSlot?.duration_hours}h
+                            Duration: {deviceSlot?.duration_hours != null
+                              ? `${deviceSlot.duration_hours}h`
+                              : booking.checked_in_at && booking.completed_at
+                                ? formatPlayedDuration(Math.ceil((new Date(booking.completed_at).getTime() - new Date(booking.checked_in_at).getTime()) / 60_000))
+                                : "N/A"}
                           </p>
                         )}
                       </div>

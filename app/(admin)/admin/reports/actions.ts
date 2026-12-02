@@ -483,6 +483,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
         status,
         created_at,
         updated_at,
+        checked_in_at,
         booking_device_slots(slot_date, slot_start_time),
         payment_groups(paid_at)
       `)

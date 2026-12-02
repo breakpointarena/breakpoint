@@ -122,7 +122,7 @@ export async function getDashboardData() {
       // slot rows would omit revenue that Reports correctly assigns to today.
       supabaseAdmin
         .from("bookings")
-        .select("amount_paid, wallet_amount, payment_status, created_at, updated_at, booking_device_slots(slot_date), payment_groups(paid_at)")
+        .select("amount_paid, wallet_amount, payment_status, created_at, updated_at, checked_in_at, booking_device_slots(slot_date), payment_groups(paid_at)")
         .neq("status", "cancelled"),
 
 

@@ -9,7 +9,7 @@ import { AttentionBadges } from "./AttentionBadges";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
 import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogOut, UtensilsCrossed, CreditCard, Link2, Ban, Undo2 } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
-import { formatClockTime12h } from "@/lib/utils/dates";
+import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 
 interface BookingsGridProps {
@@ -190,7 +190,9 @@ export function BookingsGrid({
                         <p className="text-sm font-bold text-white">
                           {deviceSlot?.slot_date
                             ? new Date(deviceSlot.slot_date).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })
-                            : new Date(booking.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
+                            : booking.checked_in_at
+                              ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })
+                              : new Date(booking.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
                         </p>
                         {/* The session banner at the top of the card already carries
                             the play times, so only a fixed booking needs this. */}

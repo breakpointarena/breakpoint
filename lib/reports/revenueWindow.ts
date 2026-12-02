@@ -37,6 +37,7 @@ export function effectivePaidAt(booking: {
 /** The reporting day a booking's collected revenue belongs to. */
 export function bookingRevenueDate(booking: {
   booking_device_slots?: Array<{ slot_date?: string | null }> | null;
+  checked_in_at?: string | null;
   payment_status?: string | null;
   payment_groups?: { paid_at?: string | null } | null;
   created_at?: string | null;
@@ -47,6 +48,10 @@ export function bookingRevenueDate(booking: {
     .filter((date): date is string => Boolean(date))
     .sort()[0];
   if (sessionDate) return sessionDate;
+  // A completed walk-in normally has a slot row. If that row was removed with
+  // its device, keep the session under the day it was played rather than the
+  // day food or another edit later touched the booking.
+  if (booking.checked_in_at) return arenaDate(new Date(booking.checked_in_at));
 
   const paidAt = booking.payment_status === "pending"
     ? booking.created_at

@@ -1714,7 +1714,9 @@ export default function AdminBookingsPage() {
                               <p className="text-sm font-bold text-date-visible">
                                 {deviceSlot?.slot_date
                                   ? new Date(deviceSlot.slot_date).toLocaleDateString()
-                                  : new Date(booking.created_at).toLocaleDateString()}
+                                  : booking.checked_in_at
+                                    ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString()
+                                    : new Date(booking.created_at).toLocaleDateString()}
                               </p>
                               <p className="text-sm-readable text-secondary-content">
                                 <BookingTimingCell booking={booking} slot={deviceSlot} />
