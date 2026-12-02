@@ -1101,11 +1101,11 @@ export async function setSharedPlayParticipants(
       }
     }
     if (sitInClock) {
-      const started = resolveBackdatedStart(sitInClock);
+      const started = resolveBackdatedStart(sitInClock, new Date(), null);
       if (!started.ok) return { success: false, error: started.error };
     }
     if (sitOutClock) {
-      const ended = resolveBackdatedStart(sitOutClock);
+      const ended = resolveBackdatedStart(sitOutClock, new Date(), null);
       if (!ended.ok) return { success: false, error: ended.error };
     }
 

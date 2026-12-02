@@ -258,7 +258,8 @@ export type BackdatedStartResult =
  */
 export function resolveBackdatedStart(
   clock24: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  maxBackdateHours: number | null = MAX_BACKDATED_START_HOURS
 ): BackdatedStartResult {
   const entered = minuteOfDay(clock24)
   if (entered === null) {
@@ -267,11 +268,11 @@ export function resolveBackdatedStart(
 
   const minutesAgo = minutesSince(entered, now)
 
-  if (minutesAgo > MAX_BACKDATED_START_HOURS * 60) {
+  if (maxBackdateHours !== null && minutesAgo > maxBackdateHours * 60) {
     return {
       ok: false,
       error:
-        `A start time has to be within the last ${MAX_BACKDATED_START_HOURS} hours. ` +
+        `A start time has to be within the last ${maxBackdateHours} hours. ` +
         `Check the AM/PM.`,
     }
   }

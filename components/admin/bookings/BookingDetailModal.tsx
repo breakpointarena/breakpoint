@@ -41,10 +41,10 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
-import { arenaClockTime, arenaDate, formatClockTime12h } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, formatClockTime12h, formatDateForDisplay } from "@/lib/utils/dates";
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatPlayedDuration, MAX_BACKDATED_START_HOURS, playedMinutes, priceSession, resolveBackdatedStart, resolvePlannedSession } from "@/lib/bookings/walkInSession";
+import { formatPlayedDuration, playedMinutes, priceSession, resolveBackdatedStart, resolvePlannedSession } from "@/lib/bookings/walkInSession";
 import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
@@ -1065,7 +1065,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   const confirmSitIn = () => {
-    const started = resolveBackdatedStart(sitInClockDraft, sharedPlayNow);
+    const started = resolveBackdatedStart(sitInClockDraft, sharedPlayNow, null);
     if (!started.ok) {
       toast.error("Check the sit-in time", { description: started.error });
       return;
@@ -1086,7 +1086,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   const confirmSitOut = () => {
-    const ended = resolveBackdatedStart(sitOutClockDraft, sharedPlayNow);
+    const ended = resolveBackdatedStart(sitOutClockDraft, sharedPlayNow, null);
     if (!ended.ok) {
       toast.error("Check the sit-out time", { description: ended.error });
       return;
@@ -1795,6 +1795,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           );
                           const isActive = activePlayers.some((active) => active.toLowerCase() === name.toLowerCase());
                           const isBookedPlayer = name.trim().toLowerCase() === (booking.customer_name || "Player 1").trim().toLowerCase();
+                          const activePeriod = participant?.shared_play_periods?.find((period) => !period.ended_at);
                           const playedMinutes = Math.floor(
                             (participant?.shared_play_periods || []).reduce((total: number, period) => {
                               const startedAt = new Date(period.started_at).getTime();
@@ -1835,7 +1836,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     <span className="truncate text-sm font-semibold text-white">{name}</span>
                                     {isBookedPlayer && <span className="shrink-0 text-[10px] font-bold uppercase text-primary">Booked</span>}
                                   </div>
-                                  <span className="text-[11px] text-secondary-content">{playedMinutes} min played</span>
+                                  <span className="text-[11px] text-secondary-content">
+                                    {playedMinutes} min played
+                                    {activePeriod && ` · Since ${formatDateForDisplay(arenaDate(new Date(activePeriod.started_at)))} ${formatClockTime12h(activePeriod.started_at)}`}
+                                  </span>
                                   {participant?.customer_id && (
                                     <span className="block text-[11px] font-semibold text-emerald-300">
                                       Customer: {participant.customer?.name || "Linked profile"}
@@ -3072,7 +3076,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               defaultValue={sitInClockDraft}
               onChange={setSitInClockDraft}
             />
-            <p className="text-xs text-secondary-content">You can enter a time up to {MAX_BACKDATED_START_HOURS} hours ago.</p>
           </div>
           <DialogFooter className="flex-row gap-2">
             <Button type="button" variant="ghost" onClick={() => setSitInDialogOpen(false)} disabled={savingSharedPlay}>
@@ -3102,7 +3105,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               defaultValue={sitOutClockDraft}
               onChange={setSitOutClockDraft}
             />
-            <p className="text-xs text-secondary-content">You can enter a time up to {MAX_BACKDATED_START_HOURS} hours ago.</p>
           </div>
           <DialogFooter className="flex-row gap-2">
             <Button type="button" variant="ghost" onClick={() => setSitOutDialogOpen(false)} disabled={savingSharedPlay}>
