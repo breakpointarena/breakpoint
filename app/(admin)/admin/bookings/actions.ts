@@ -738,8 +738,9 @@ export async function getWalkInStationOptions(deviceTypeId: string) {
     const occupancy = await getOccupancyByDevice();
     return {
       success: true as const,
-      stations: (stations || []).map((station) => ({
-        ...station,
+      stations: (stations || []).map((station: { id: string; station_number: string | null }) => ({
+        id: station.id,
+        station_number: station.station_number || "",
         isOccupied: occupancy.has(station.id)
       }))
     };
