@@ -1086,9 +1086,9 @@ export default function AdminBookingsPage() {
               <IndianRupee className="h-5 w-5 text-primary" />
             </div>
             <div>
-              <p className="text-label text-muted-content">Today's Revenue</p>
-              <p className="text-xl font-black text-primary"><RevealAmount amount={stats?.todayRevenue || 0} label="today's revenue" /></p>
-              <p className="mt-1 text-[10px] text-muted-content">Sessions starting today; wallet top-ups by purchase date</p>
+              <p className="text-label text-muted-content">Business Revenue</p>
+              <p className="text-xl font-black text-primary"><RevealAmount amount={stats?.businessDayRevenue || 0} label="business revenue" /></p>
+              <p className="mt-1 text-[10px] text-muted-content">{stats?.businessWindowLabel || "8 AM – 8 AM IST"}</p>
             </div>
           </div>
         </Card>

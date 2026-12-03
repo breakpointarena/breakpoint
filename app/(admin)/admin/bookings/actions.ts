@@ -37,9 +37,9 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaDate, arenaToday } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, arenaDateOffset, arenaToday } from "@/lib/utils/dates";
 import {
-  bookingRevenueDate,
+  effectivePaidAt,
   revenueWindowStart,
 } from "@/lib/reports/revenueWindow";
 import { needsAttention } from "@/lib/bookings/attention";
@@ -2325,10 +2325,25 @@ export async function getBookingStats(
         )
       : (allStatuses || []);
 
-    // Use the Reports page's session-date and payment-date fallback so walk-in
-    // rows without a dated slot are included on the same day in both places.
-    const today = arenaToday();
-    const revenueWindow = revenueWindowStart(today);
+    // Booking Management reports the current business day: 08:00 IST to
+    // 08:00 IST the following day. Before 08:00, that window began yesterday.
+    const now = new Date();
+    const today = arenaToday(now);
+    const businessDayStart = arenaClockTime(now) < "08:00:00"
+      ? arenaDateOffset(-1, now)
+      : today;
+    const [businessYear, businessMonth, businessDate] = businessDayStart.split("-").map(Number);
+    const revenueWindowStartMs = Date.UTC(businessYear, businessMonth - 1, businessDate, 2, 30);
+    const revenueWindowEndMs = revenueWindowStartMs + 24 * 60 * 60 * 1000;
+    const businessWindowDateFormatter = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      day: "numeric",
+      month: "short",
+    });
+    const businessWindowLabel = `${businessWindowDateFormatter.format(new Date(revenueWindowStartMs))}, 8 AM – ${businessWindowDateFormatter.format(new Date(revenueWindowEndMs))}, 8 AM IST`;
+    // Keep a little query slack around the window because DB timestamps are UTC
+    // while the business window is expressed in the arena's IST clock.
+    const revenueWindow = revenueWindowStart(arenaDateOffset(-1, now));
     const [
       { data: revenueBookings, error: revenueBookingsError },
       { data: walletTopUps, error: walletTopUpsError },
@@ -2350,14 +2365,17 @@ export async function getBookingStats(
     if (walletTopUpsError) throw walletTopUpsError;
 
     const bookingRevenueToday = (revenueBookings || []).reduce((sum: number, booking: any) => {
-      if (bookingRevenueDate(booking) !== today) return sum;
+      const paidAt = effectivePaidAt(booking);
+      const paidAtMs = paidAt ? new Date(paidAt).getTime() : NaN;
+      if (paidAtMs < revenueWindowStartMs || paidAtMs >= revenueWindowEndMs) return sum;
       return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
     }, 0);
     const walletRevenueToday = (walletTopUps || []).reduce((sum: number, sale: any) => {
-      if (!sale.created_at || arenaDate(new Date(sale.created_at)) !== today) return sum;
+      const createdAtMs = sale.created_at ? new Date(sale.created_at).getTime() : NaN;
+      if (createdAtMs < revenueWindowStartMs || createdAtMs >= revenueWindowEndMs) return sum;
       return sum + Number(sale.paid_amount || 0);
     }, 0);
-    const todayRevenue = bookingRevenueToday + walletRevenueToday;
+    const businessDayRevenue = bookingRevenueToday + walletRevenueToday;
 
     // Group by status
     const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
@@ -2374,7 +2392,8 @@ export async function getBookingStats(
         completed: grouped.completed || 0,
         cancelled: grouped.cancelled || 0,
         locked: grouped.locked || 0,
-        todayRevenue
+        businessDayRevenue,
+        businessWindowLabel
       }
     };
   } catch (err: any) {
