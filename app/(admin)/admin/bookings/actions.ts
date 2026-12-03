@@ -38,10 +38,6 @@ import {
   toSlotDate
 } from "@/lib/bookings/walkInSession";
 import { arenaClockTime, arenaDate, arenaDateOffset, arenaToday } from "@/lib/utils/dates";
-import {
-  effectivePaidAt,
-  revenueWindowStart,
-} from "@/lib/reports/revenueWindow";
 import { needsAttention } from "@/lib/bookings/attention";
 import {
   CUSTOMER_NAME_MIN_CHARS,
@@ -2341,38 +2337,32 @@ export async function getBookingStats(
       month: "short",
     });
     const businessWindowLabel = `${businessWindowDateFormatter.format(new Date(revenueWindowStartMs))}, 8 AM – ${businessWindowDateFormatter.format(new Date(revenueWindowEndMs))}, 8 AM IST`;
-    // Keep a little query slack around the window because DB timestamps are UTC
-    // while the business window is expressed in the arena's IST clock.
-    const revenueWindow = revenueWindowStart(arenaDateOffset(-1, now));
     const [
-      { data: revenueBookings, error: revenueBookingsError },
+      { data: bookingPaymentEvents, error: bookingPaymentEventsError },
       { data: walletTopUps, error: walletTopUpsError },
     ] = await Promise.all([
       supabaseAdmin
-        .from("bookings")
-        .select("amount_paid, wallet_amount, payment_status, created_at, updated_at, checked_in_at, booking_device_slots(slot_date), payment_groups(paid_at)")
-        .neq("status", "cancelled"),
+        .from("booking_payment_events")
+        .select("amount_paid, wallet_amount, created_at")
+        .gte("created_at", new Date(revenueWindowStartMs).toISOString())
+        .lt("created_at", new Date(revenueWindowEndMs).toISOString()),
       supabaseAdmin
         .from("wallet_transactions")
         .select("paid_amount, created_at")
         .eq("kind", "top_up")
         .eq("direction", "credit")
         .gt("paid_amount", 0)
-        .gte("created_at", revenueWindow),
+        .gte("created_at", new Date(revenueWindowStartMs).toISOString())
+        .lt("created_at", new Date(revenueWindowEndMs).toISOString()),
     ]);
 
-    if (revenueBookingsError) throw revenueBookingsError;
+    if (bookingPaymentEventsError) throw bookingPaymentEventsError;
     if (walletTopUpsError) throw walletTopUpsError;
 
-    const bookingRevenueToday = (revenueBookings || []).reduce((sum: number, booking: any) => {
-      const paidAt = effectivePaidAt(booking);
-      const paidAtMs = paidAt ? new Date(paidAt).getTime() : NaN;
-      if (paidAtMs < revenueWindowStartMs || paidAtMs >= revenueWindowEndMs) return sum;
-      return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
+    const bookingRevenueToday = (bookingPaymentEvents || []).reduce((sum: number, event: any) => {
+      return sum + Math.max(0, Number(event.amount_paid || 0) - Number(event.wallet_amount || 0));
     }, 0);
     const walletRevenueToday = (walletTopUps || []).reduce((sum: number, sale: any) => {
-      const createdAtMs = sale.created_at ? new Date(sale.created_at).getTime() : NaN;
-      if (createdAtMs < revenueWindowStartMs || createdAtMs >= revenueWindowEndMs) return sum;
       return sum + Number(sale.paid_amount || 0);
     }, 0);
     const businessDayRevenue = bookingRevenueToday + walletRevenueToday;

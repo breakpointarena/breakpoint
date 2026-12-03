@@ -1,7 +1,8 @@
 export const OPERATING_EXPENSE_GROUPS = {
   Inventory: ["Food Stock", "Beverage Stock", "Packaged Snacks", "Kitchen Supplies"],
   Utilities: ["Rent", "Electricity", "Water", "Internet", "Gas"],
-  Employee: ["Salaries", "Wages", "Incentives"],
+  Employee: ["Salaries", "Wages", "Incentives", "Food"],
+  Employer: ["Food"],
   Maintenance: ["Gaming Equipment", "Snooker Tables", "AC Service", "Furniture Repairs", "Cleaning"],
   Marketing: ["Posters", "Digital Ads", "Events", "Printing"],
   Office: ["Stationery", "Software Subscriptions", "POS Supplies"],
