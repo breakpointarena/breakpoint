@@ -517,10 +517,11 @@ export async function getBookingDetails(bookingId: string) {
     const promoDiscount = Number(data.promo_discount || 0);
     const happyHourDiscount = Number(data.happy_hour_discount || 0);
     const hourPassDiscount = Number(data.hour_pass_discount || 0);
+    const manualDiscount = Number(data.manual_discount || 0);
     const amountPaid = Number(data.amount_paid || 0);
 
     const correctTotal = roundToTwo(
-      deviceSubtotal + foodSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount
+      deviceSubtotal + foodSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
     );
     const balanceDue = roundToTwo(correctTotal - amountPaid);
 
