@@ -128,7 +128,7 @@ export default function SnookerShopAdminPage() {
       <h2 className="text-lg font-black">Recent sales</h2>
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
-          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Price','Discount','Final','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
+          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Price','Discount','Sale total','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
           <tbody>{sales.map(sale => <tr key={sale.id} className="border-t border-zinc-800">
             <td className="whitespace-nowrap px-4 py-3"><span className="font-semibold">{sale.sale_number}</span><span className="mt-1 block text-xs text-zinc-500">{new Date(sale.created_at).toLocaleString('en-IN')}</span></td>
             <td className="px-4 py-3">{sale.customer_name}<span className="mt-1 block text-xs text-zinc-500">{sale.customer_phone}</span></td>
