@@ -903,6 +903,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
         deviceRevenuePercentage: totalRevenue ? (deviceRevenue / totalRevenue) * 100 : 0,
         walletRevenuePercentage: totalRevenue ? (walletRevenue / totalRevenue) * 100 : 0,
         eventRevenuePercentage: totalRevenue ? (eventRevenue / totalRevenue) * 100 : 0,
+        accessoryRevenuePercentage: totalRevenue ? (accessoryRevenue / totalRevenue) * 100 : 0,
         // Payment method breakdown
         totalCash,
         totalCard,

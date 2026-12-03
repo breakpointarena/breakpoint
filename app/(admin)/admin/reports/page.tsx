@@ -1218,6 +1218,13 @@ export default function AdminReportsPage() {
                       </div>
                       <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${revenueData.summary.eventRevenuePercentage || 0}%` }} /></div>
                     </div>
+                    <div>
+                      <div className="flex justify-between items-center mb-1">
+                        <span className="text-xs text-data-placeholder">Snooker Accessories</span>
+                        <span className="text-sm font-black text-violet-300"><CountUp end={revenueData.summary.accessoryRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
+                      </div>
+                      <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.accessoryRevenuePercentage || 0}%` }} /></div>
+                    </div>
                   </div>
                 </Card>
               </div>
