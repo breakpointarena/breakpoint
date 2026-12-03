@@ -22,6 +22,8 @@ interface ExpenseEntryFormProps {
   onSaved?: () => void | Promise<void>;
   onCancel?: () => void | Promise<void>;
   submitLabel?: string;
+  initialValues?: Partial<ExpenseSubmissionInput>;
+  existingReceiptUrl?: string | null;
 }
 
 const inputClass = "border-zinc-800 bg-[var(--background)] text-white";
@@ -30,31 +32,38 @@ const GST_RATES = [5, 12, 18, 28];
 const PAYMENT_METHODS = ["Cash", "UPI", "Card", "Bank transfer", "Other"];
 const ASSET_LOCATIONS = ["Gaming Area", "Snooker Area", "Reception", "Kitchen", "Office", "Storage", "Other"];
 
-export function ExpenseEntryForm({ onSubmit, onSaved, onCancel, submitLabel = "Submit Expense" }: ExpenseEntryFormProps) {
-  const [date, setDate] = useState(() => formatLocalDate(new Date()));
-  const [category, setCategory] = useState<"operational" | "capital">("operational");
-  const [expenseGroup, setExpenseGroup] = useState<OperatingExpenseGroup | "">("");
-  const [subcategory, setSubcategory] = useState("");
-  const [vendor, setVendor] = useState("");
-  const [description, setDescription] = useState("");
-  const [taxableAmount, setTaxableAmount] = useState("");
-  const [gstApplicable, setGstApplicable] = useState(false);
-  const [gstin, setGstin] = useState("");
-  const [gstRate, setGstRate] = useState("");
-  const [gstTaxType, setGstTaxType] = useState<"intra_state" | "inter_state">("intra_state");
-  const [paymentMethod, setPaymentMethod] = useState("UPI");
-  const [paymentStatus, setPaymentStatus] = useState<"paid" | "pending">("paid");
-  const [invoiceNumber, setInvoiceNumber] = useState("");
-  const [notes, setNotes] = useState("");
-  const [assetCategory, setAssetCategory] = useState("");
-  const [assetName, setAssetName] = useState("");
-  const [brandModel, setBrandModel] = useState("");
-  const [serialNumber, setSerialNumber] = useState("");
-  const [warrantyExpiry, setWarrantyExpiry] = useState("");
-  const [assetLocation, setAssetLocation] = useState("");
-  const [assetStatus, setAssetStatus] = useState<"active" | "sold" | "scrapped">("active");
+export function ExpenseEntryForm({
+  onSubmit,
+  onSaved,
+  onCancel,
+  submitLabel = "Submit Expense",
+  initialValues,
+  existingReceiptUrl,
+}: ExpenseEntryFormProps) {
+  const [date, setDate] = useState(() => initialValues?.date || formatLocalDate(new Date()));
+  const [category, setCategory] = useState<"operational" | "capital">(initialValues?.category || "operational");
+  const [expenseGroup, setExpenseGroup] = useState<OperatingExpenseGroup | "">((initialValues?.expenseGroup as OperatingExpenseGroup | "") || "");
+  const [subcategory, setSubcategory] = useState(initialValues?.subcategory || "");
+  const [vendor, setVendor] = useState(initialValues?.vendor || "");
+  const [description, setDescription] = useState(initialValues?.description || "");
+  const [taxableAmount, setTaxableAmount] = useState(initialValues?.taxableAmount == null ? "" : String(initialValues.taxableAmount));
+  const [gstApplicable, setGstApplicable] = useState(initialValues?.gstApplicable || false);
+  const [gstin, setGstin] = useState(initialValues?.gstin || "");
+  const [gstRate, setGstRate] = useState(initialValues?.gstRate == null ? "" : String(initialValues.gstRate));
+  const [gstTaxType, setGstTaxType] = useState<"intra_state" | "inter_state">(initialValues?.gstTaxType || "intra_state");
+  const [paymentMethod, setPaymentMethod] = useState(initialValues?.paymentMethod || "UPI");
+  const [paymentStatus, setPaymentStatus] = useState<"paid" | "pending">(initialValues?.paymentStatus || "paid");
+  const [invoiceNumber, setInvoiceNumber] = useState(initialValues?.invoiceNumber || "");
+  const [notes, setNotes] = useState(initialValues?.notes || "");
+  const [assetCategory, setAssetCategory] = useState(initialValues?.assetCategory || "");
+  const [assetName, setAssetName] = useState(initialValues?.assetName || "");
+  const [brandModel, setBrandModel] = useState(initialValues?.brandModel || "");
+  const [serialNumber, setSerialNumber] = useState(initialValues?.serialNumber || "");
+  const [warrantyExpiry, setWarrantyExpiry] = useState(initialValues?.warrantyExpiry || "");
+  const [assetLocation, setAssetLocation] = useState(initialValues?.assetLocation || "");
+  const [assetStatus, setAssetStatus] = useState<"active" | "sold" | "scrapped">(initialValues?.assetStatus || "active");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
-  const [receiptPath, setReceiptPath] = useState<string | null>(null);
+  const [receiptPath, setReceiptPath] = useState<string | null>(initialValues?.receiptImagePath || null);
   const [receiptPreviewUrl, setReceiptPreviewUrl] = useState<string | null>(null);
   const [uploadingReceipt, setUploadingReceipt] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -82,7 +91,7 @@ export function ExpenseEntryForm({ onSubmit, onSaved, onCancel, submitLabel = "S
 
   const removeReceipt = async () => {
     if (uploadingReceipt) return false;
-    if (receiptPath) {
+    if (receiptPath && receiptPath !== (initialValues?.receiptImagePath || null)) {
       const result = await deleteExpenseReceiptUpload(receiptPath);
       if (!result.success) {
         toast.error(result.error || "Could not remove the receipt image.");
@@ -127,7 +136,7 @@ export function ExpenseEntryForm({ onSubmit, onSaved, onCancel, submitLabel = "S
       const oldPath = receiptPath;
       setReceiptPath(grant.path);
       setReceiptFile(file);
-      if (oldPath) {
+      if (oldPath && oldPath !== (initialValues?.receiptImagePath || null)) {
         const removed = await deleteExpenseReceiptUpload(oldPath);
         if (!removed.success) toast.error(removed.error || "The previous receipt could not be removed.");
       }
@@ -402,8 +411,9 @@ export function ExpenseEntryForm({ onSubmit, onSaved, onCancel, submitLabel = "S
           {receiptFile && <>
             <img src={receiptPreviewUrl || ""} alt="Receipt preview" className="h-12 w-16 rounded-md border border-zinc-700 object-cover" />
             <span className="max-w-48 truncate text-xs text-secondary-content">{receiptFile.name}</span>
-            <Button type="button" variant="ghost" size="sm" disabled={saving || uploadingReceipt} onClick={() => void removeReceipt()} className="text-secondary-content hover:text-white"><X className="mr-1 h-4 w-4" />Remove</Button>
           </>}
+          {!receiptFile && receiptPath && existingReceiptUrl && <a href={existingReceiptUrl} target="_blank" rel="noopener noreferrer" className="text-sm font-semibold text-primary hover:underline">View current receipt</a>}
+          {receiptPath && <Button type="button" variant="ghost" size="sm" disabled={saving || uploadingReceipt} onClick={() => void removeReceipt()} className="text-secondary-content hover:text-white"><X className="mr-1 h-4 w-4" />Remove</Button>}
         </div>
         <p className="text-xs text-secondary-content">JPG, PNG, WebP, or AVIF · up to 8 MB.</p>
       </div>

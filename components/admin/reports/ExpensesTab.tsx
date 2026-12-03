@@ -4,11 +4,11 @@ import { useState, useEffect } from 'react'
 import { formatCurrency } from "@/lib/currency"
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
-import { Input } from '@/components/ui/input'
-import { Trash2, Edit2, Plus, Save, X, CalendarDays } from 'lucide-react'
+import { Trash2, Edit2, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { getExpenses, addExpense, updateExpense, deleteExpense, type Expense } from '@/app/(admin)/admin/reports/actions'
 import { ExpenseEntryForm } from '@/components/admin/expenses/ExpenseEntryForm'
+import type { ExpenseSubmissionInput } from '@/lib/expenses/types'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
   AlertDialog,
@@ -21,9 +21,6 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
 } from "@/components/ui/alert-dialog"
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover"
-import { Calendar } from "@/components/ui/calendar"
-import { format } from "date-fns"
 
 interface ExpensesTabProps {
   dateFrom: string
@@ -33,14 +30,9 @@ interface ExpensesTabProps {
 export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
   const [expenses, setExpenses] = useState<Expense[]>([])
   const [loading, setLoading] = useState(true)
-  const [editingId, setEditingId] = useState<string | null>(null)
+  const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [showAddForm, setShowAddForm] = useState(false)
 
-  // Form states
-  const [formDate, setFormDate] = useState('')
-  const [formDescription, setFormDescription] = useState('')
-  const [formAmount, setFormAmount] = useState('')
-  const [formCategory, setFormCategory] = useState<'operational' | 'capital'>('operational')
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'operational' | 'capital'>('all')
   useEffect(() => {
     loadExpenses()
@@ -57,27 +49,8 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
     setLoading(false)
   }
 
-  const handleUpdate = async (id: string) => {
-    if (!formDate || !formDescription || !formAmount) {
-      toast.error('Please fill all fields')
-      return
-    }
-
-    const result = await updateExpense(id, {
-      date: formDate,
-      description: formDescription,
-      amount: parseFloat(formAmount),
-      category: formCategory,
-    })
-
-    if (result.success) {
-      toast.success('Expense updated successfully')
-      setEditingId(null)
-      loadExpenses()
-    } else {
-      toast.error(result.error || 'Failed to update expense')
-    }
-  }
+  const handleUpdate = async (id: string, values: ExpenseSubmissionInput) =>
+    updateExpense(id, values)
 
   const handleDelete = async (id: string) => {
     const result = await deleteExpense(id)
@@ -89,20 +62,41 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
     }
   }
 
-  const startEdit = (expense: Expense) => {
-    setEditingId(expense.id)
-    setFormDate(expense.date)
-    setFormDescription(expense.description)
-    setFormAmount(expense.amount.toString())
-    setFormCategory(expense.category)
-  }
+  const toExpenseInput = (expense: Expense): ExpenseSubmissionInput => {
+    const paymentMethod = String(expense.payment_method || '').toLowerCase()
+    const normalizedPaymentMethod: Record<string, string> = {
+      cash: 'Cash',
+      upi: 'UPI',
+      card: 'Card',
+      'bank transfer': 'Bank transfer',
+      other: 'Other',
+    }
 
-  const cancelEdit = () => {
-    setEditingId(null)
-    setFormDate('')
-    setFormDescription('')
-    setFormAmount('')
-    setFormCategory('operational')
+    return {
+      date: expense.date,
+      description: expense.description,
+      category: expense.category,
+      expenseGroup: expense.expense_group || null,
+      subcategory: expense.subcategory || null,
+      vendor: expense.vendor || '',
+      taxableAmount: Number(expense.taxable_amount ?? expense.amount),
+      gstApplicable: Boolean(expense.gst_applicable),
+      gstin: expense.gstin || null,
+      gstRate: expense.gst_rate == null ? null : Number(expense.gst_rate),
+      gstTaxType: expense.gst_tax_type || null,
+      paymentMethod: normalizedPaymentMethod[paymentMethod] || 'Other',
+      paymentStatus: expense.payment_status || 'paid',
+      invoiceNumber: expense.invoice_number || null,
+      notes: expense.notes || null,
+      assetCategory: expense.asset_category || null,
+      assetName: expense.asset_name || null,
+      brandModel: expense.brand_model || null,
+      serialNumber: expense.serial_number || null,
+      warrantyExpiry: expense.warranty_expiry || null,
+      assetLocation: expense.asset_location || null,
+      assetStatus: expense.asset_status || null,
+      receiptImagePath: expense.receipt_image_path || null,
+    }
   }
 
   const totalExpenses = expenses.reduce((sum, e) => sum + Number(e.amount), 0)
@@ -180,6 +174,25 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
           />
         </DialogContent>
       </Dialog>
+      <Dialog open={Boolean(editingExpense)} onOpenChange={(open) => { if (!open) setEditingExpense(null) }}>
+        <DialogContent className="max-h-[90vh] w-[95vw] max-w-3xl overflow-y-auto border-[#27272a] bg-[var(--surface)] p-5 text-white sm:p-6">
+          <div className="mb-1 space-y-1">
+            <DialogTitle className="text-xl font-black uppercase">Edit Expense</DialogTitle>
+            <DialogDescription className="text-sm text-secondary-content">Update the full expense record, including payment, tax, asset, and receipt details.</DialogDescription>
+          </div>
+          {editingExpense && (
+            <ExpenseEntryForm
+              key={editingExpense.id}
+              initialValues={toExpenseInput(editingExpense)}
+              existingReceiptUrl={editingExpense.receipt_image_url}
+              onSubmit={(values) => handleUpdate(editingExpense.id, values)}
+              onSaved={() => { setEditingExpense(null); void loadExpenses(); }}
+              onCancel={() => setEditingExpense(null)}
+              submitLabel="Save Changes"
+            />
+          )}
+        </DialogContent>
+      </Dialog>
       {/* Expenses Table */}
       <Card className="bg-[var(--surface)] border-[#27272a] overflow-hidden">
         <div className="overflow-x-auto">
@@ -205,74 +218,9 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
               ) : (
                 expenses.map((expense) => (
                   <tr key={expense.id} className="hover:bg-[var(--surface-hover)] transition-colors">
-                    {editingId === expense.id ? (
-                      <>
-                        <td className="py-3 px-4">
-                          <Popover>
-                            <PopoverTrigger asChild>
-                              <button
-                                type="button"
-                                className="w-full bg-[var(--background)] border border-zinc-800 h-8 rounded-md px-2 text-sm font-medium text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary"
-                              >
-                                <span className="truncate mr-1 text-xs">{formDate ? format(new Date(formDate), "dd-MM-yyyy") : <span className="text-muted-content">Select</span>}</span>
-                                <CalendarDays className="h-3 w-3 text-primary flex-shrink-0" />
-                              </button>
-                            </PopoverTrigger>
-                            <PopoverContent className="w-auto p-3 bg-[var(--background)] border border-zinc-800 rounded-xl shadow-2xl" align="start">
-                              <Calendar
-                                mode="single"
-                                selected={formDate ? new Date(formDate) : undefined}
-                                onSelect={(date) => date && setFormDate(format(date, 'yyyy-MM-dd'))}
-                                className="text-white"
-                              />
-                            </PopoverContent>
-                          </Popover>
-                        </td>
-                        <td className="py-3 px-4">
-                          <select
-                            value={formCategory}
-                            onChange={(e) => setFormCategory(e.target.value as 'operational' | 'capital')}
-                            className="h-8 px-2 bg-[var(--background)] border border-zinc-800 text-white rounded-md text-sm"
-                          >
-                            <option value="operational">OpEx</option>
-                            <option value="capital">CapEx</option>
-                          </select>
-                        </td>
-                        <td className="py-3 px-4">
-                          <Input
-                            value={formDescription}
-                            onChange={(e) => setFormDescription(e.target.value)}
-                            className="bg-[var(--background)] border-zinc-800 text-white h-8 text-sm"
-                          />
-                        </td>
-                        <td className="py-3 px-4">
-                          <Input
-                            type="number"
-                            value={formAmount}
-                            onChange={(e) => setFormAmount(e.target.value)}
-                            className="bg-[var(--background)] border-zinc-800 text-white h-8 text-sm text-right"
-                          />
-                        </td>
-                        <td className="py-3 px-4">
-                          <div className="flex justify-end gap-2">
-                            <Button
-                              size="sm"
-                              onClick={() => handleUpdate(expense.id)}
-                              className="h-7 px-2 bg-primary text-black"
-                            >
-                              <Save className="h-3 w-3" />
-                            </Button>
-                            <Button size="sm" onClick={cancelEdit} variant="ghost" className="h-7 px-2">
-                              <X className="h-3 w-3" />
-                            </Button>
-                          </div>
-                        </td>
-                      </>
-                    ) : (
-                      <>
-                        <td className="py-3 px-4 text-sm-enhanced text-secondary-content">
-                          {new Date(expense.date).toLocaleDateString()}
-                        </td>
+                    <td className="py-3 px-4 text-sm-enhanced text-secondary-content">
+                      {new Date(expense.date).toLocaleDateString()}
+                    </td>
                         <td className="py-3 px-4">
                           <span className={`px-3 py-1 rounded-full text-xs font-bold uppercase ${
                             expense.category === 'operational'
@@ -327,7 +275,7 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
                           <div className="flex justify-end gap-2">
                             <Button
                               size="sm"
-                              onClick={() => startEdit(expense)}
+                              onClick={() => setEditingExpense(expense)}
                               variant="ghost"
                               className="h-7 w-7 p-0 text-primary hover:text-primary-hover"
                             >
@@ -365,8 +313,6 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
                             </AlertDialog>
                           </div>
                         </td>
-                      </>
-                    )}
                   </tr>
                 ))
               )}

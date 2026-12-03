@@ -1081,6 +1081,7 @@ export interface Expense {
   created_at: string;
   created_by: string | null;
   created_by_role?: 'admin' | 'staff' | null;
+  receipt_image_path?: string | null;
   receipt_image_url?: string | null;
   expense_group?: string | null;
   subcategory?: string | null;
@@ -1157,8 +1158,11 @@ export async function getExpenses(filters?: ExpenseFilters) {
     return {
       success: true,
       expenses: expenses.map((expense: any) => {
-        const { receipt_image_path, ...visibleExpense } = expense;
-        return { ...visibleExpense, receipt_image_url: receipt_image_path ? receiptUrls.get(receipt_image_path) || null : null };
+        const { receipt_image_path } = expense;
+        return {
+          ...expense,
+          receipt_image_url: receipt_image_path ? receiptUrls.get(receipt_image_path) || null : null,
+        };
       }),
     };
   } catch (error: any) {
@@ -1434,22 +1438,31 @@ export async function deleteExpenseReceiptUpload(path: string) {
   return { success: true };
 }
 
-export async function updateExpense(
-  id: string,
-  updates: {
-    date?: string;
-    description?: string;
-    amount?: number;
-    category?: 'operational' | 'capital';
-  }
-) {
-  await requireAdmin();
+export async function updateExpense(id: string, updates: ExpenseSubmissionInput) {
+  const actor = await requireAdmin();
+  const prepared = prepareExpenseRecord(updates);
+  if (!prepared.success) return prepared;
 
   try {
-    const { data, error} = await supabaseAdmin
+    const { data: existing, error: existingError } = await supabaseAdmin
+      .from("expenses")
+      .select("receipt_image_path")
+      .eq("id", id)
+      .maybeSingle();
+    if (existingError) throw existingError;
+    if (!existing) return { success: false, error: "Expense not found." };
+
+    const oldReceiptPath = existing.receipt_image_path as string | null;
+    const newReceiptPath = updates.receiptImagePath || null;
+    if (newReceiptPath && newReceiptPath !== oldReceiptPath && !isExpenseReceiptPathForUser(newReceiptPath, actor.userId)) {
+      return { success: false, error: "Choose a receipt uploaded from this account." };
+    }
+
+    const { data, error } = await supabaseAdmin
       .from("expenses")
       .update({
-        ...updates,
+        ...prepared.record,
+        receipt_image_path: newReceiptPath,
         updated_at: new Date().toISOString(),
       })
       .eq("id", id)
@@ -1457,6 +1470,13 @@ export async function updateExpense(
       .single();
 
     if (error) throw error;
+
+    if (oldReceiptPath && oldReceiptPath !== newReceiptPath) {
+      const { error: receiptError } = await supabaseAdmin.storage
+        .from("expense-receipts")
+        .remove([oldReceiptPath]);
+      if (receiptError) console.error("Could not remove replaced expense receipt:", receiptError);
+    }
 
     return { success: true, expense: data };
   } catch (error: any) {
