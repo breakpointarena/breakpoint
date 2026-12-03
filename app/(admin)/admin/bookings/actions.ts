@@ -1074,7 +1074,9 @@ export async function setSharedPlayParticipants(
   /** Optional arena-clock time for a participant who sat out earlier this shift. */
   sitOutClock: string | null = null,
   /** Optional arena date for a participant who sat in on a previous day. */
-  sitInDate: string | null = null
+  sitInDate: string | null = null,
+  /** Optional arena date for a participant who sat out on a previous day. */
+  sitOutDate: string | null = null
 ) {
   const actor = await requireStaff();
   try {
@@ -1109,7 +1111,9 @@ export async function setSharedPlayParticipants(
       if (!started.ok) return { success: false, error: started.error };
     }
     if (sitOutClock) {
-      const ended = resolveBackdatedStart(sitOutClock, new Date(), null);
+      const ended = sitOutDate
+        ? resolveBackdatedStartOnDate(sitOutDate, sitOutClock)
+        : resolveBackdatedStart(sitOutClock, new Date(), null);
       if (!ended.ok) return { success: false, error: ended.error };
     }
 
@@ -1206,7 +1210,8 @@ export async function setSharedPlayParticipants(
       p_active_names: active,
       p_sit_in_clock: sitInClock,
       p_sit_in_date: sitInDate,
-      p_sit_out_clock: sitOutClock
+      p_sit_out_clock: sitOutClock,
+      p_sit_out_date: sitOutDate
     });
     if (error) {
       if (historyId) await supabaseAdmin.from("shared_play_change_history").delete().eq("id", historyId);

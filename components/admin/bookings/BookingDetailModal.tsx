@@ -44,7 +44,7 @@ import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { arenaClockTime, arenaDate, arenaDateOffset, formatClockTime12h, formatDateForDisplay } from "@/lib/utils/dates";
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatPlayedDuration, playedMinutes, priceSession, resolveBackdatedStart, resolveBackdatedStartOnDate, resolvePlannedSession } from "@/lib/bookings/walkInSession";
+import { formatPlayedDuration, playedMinutes, priceSession, resolveBackdatedStartOnDate, resolvePlannedSession } from "@/lib/bookings/walkInSession";
 import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
@@ -211,6 +211,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [sitInDateDraft, setSitInDateDraft] = useState("");
   const [sitOutDialogOpen, setSitOutDialogOpen] = useState(false);
   const [sitOutClockDraft, setSitOutClockDraft] = useState("");
+  const [sitOutDateDraft, setSitOutDateDraft] = useState("");
   const [participantCustomerDrafts, setParticipantCustomerDrafts] = useState<Record<string, string>>({});
   const [linkingParticipantCustomer, setLinkingParticipantCustomer] = useState<string | null>(null);
   const [sharedPlayNow, setSharedPlayNow] = useState(() => new Date());
@@ -856,7 +857,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     rosterCustomers: Array<{ customerId: string; name: string }> = [],
     sitInClock: string | null = null,
     sitOutClock: string | null = null,
-    sitInDate: string | null = null
+    sitInDate: string | null = null,
+    sitOutDate: string | null = null
   ): Promise<boolean> => {
     if (!bookingId) return false;
     const roster = rosterOverride ?? sharedRoster;
@@ -870,7 +872,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       rosterCustomers,
       sitInClock,
       sitOutClock,
-      sitInDate
+      sitInDate,
+      sitOutDate
     );
     setSavingSharedPlay(false);
     if (!result.success) {
@@ -1026,7 +1029,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     sitInClock: string | null = null,
     sitOutClock: string | null = null,
     selectedNamesOverride?: string[],
-    sitInDate: string | null = null
+    sitInDate: string | null = null,
+    sitOutDate: string | null = null
   ): Promise<boolean> => {
     if (savingSharedPlay) return false;
     const selectedNames = selectedNamesOverride ?? sharedRoster.filter((name) =>
@@ -1055,7 +1059,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       [],
       sitInClock,
       sitOutClock,
-      sitInDate
+      sitInDate,
+      sitOutDate
     );
     if (saved) {
       setSelectedParticipants([]);
@@ -1082,6 +1087,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
   const openSitOutDialog = () => {
     setSitOutClockDraft(arenaClockTime(sharedPlayNow).slice(0, 5));
+    setSitOutDateDraft(getSelectedOpenPlayDate());
     setSitOutDialogOpen(true);
   };
 
@@ -1089,16 +1095,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (activePlayers.length === 0) return;
     setSelectedParticipants([...activePlayers]);
     setSitOutClockDraft(arenaClockTime(sharedPlayNow).slice(0, 5));
+    setSitOutDateDraft(getSelectedOpenPlayDate(activePlayers));
     setSitOutDialogOpen(true);
   };
 
+  const getSelectedOpenPlayDate = (names = selectedParticipants) => {
+    const selected = new Set(names.map((name) => name.toLocaleLowerCase()));
+    const openPeriods = (booking?.shared_play_participants || [])
+      .filter((participant: SharedPlayParticipant) => selected.has(participant.name.toLocaleLowerCase()))
+      .flatMap((participant: SharedPlayParticipant) => participant.shared_play_periods || [])
+      .filter((period: { started_at: string; ended_at: string | null }) => !period.ended_at)
+      .sort((a: { started_at: string }, b: { started_at: string }) => b.started_at.localeCompare(a.started_at));
+    const start = openPeriods[0]?.started_at || booking?.checked_in_at;
+    return start ? arenaDate(new Date(start)) : arenaDate(sharedPlayNow);
+  };
+
   const confirmSitOut = () => {
-    const ended = resolveBackdatedStart(sitOutClockDraft, sharedPlayNow, null);
+    const ended = resolveBackdatedStartOnDate(sitOutDateDraft, sitOutClockDraft, sharedPlayNow);
     if (!ended.ok) {
       toast.error("Check the sit-out time", { description: ended.error });
       return;
     }
-    void handleSetSelectedParticipantsPlaying(false, null, sitOutClockDraft);
+    void handleSetSelectedParticipantsPlaying(false, null, sitOutClockDraft, undefined, null, sitOutDateDraft);
   };
 
   const deviceSlot = booking?.booking_device_slots?.[0];
@@ -3130,20 +3148,36 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               Set when the selected participant{selectedParticipants.length === 1 ? " stopped playing" : "s stopped playing"}. The current time is filled in; adjust it if they sat out earlier.
             </DialogDescription>
           </DialogHeader>
-          <div className="space-y-2">
-            <Label className="text-xs font-bold uppercase text-secondary-content">Time</Label>
-            <TimeOfDayField
-              name="shared-play-sit-out-time"
-              label="Sit-out time"
-              defaultValue={sitOutClockDraft}
-              onChange={setSitOutClockDraft}
-            />
+          <div className="space-y-3">
+            <div className="space-y-2">
+              <Label htmlFor="shared-play-sit-out-date" className="text-xs font-bold uppercase text-secondary-content">Date</Label>
+              <Input
+                id="shared-play-sit-out-date"
+                name="shared-play-sit-out-date"
+                type="date"
+                min={arenaDateOffset(-1, sharedPlayNow)}
+                max={arenaDate(sharedPlayNow)}
+                value={sitOutDateDraft}
+                onChange={(event) => setSitOutDateDraft(event.target.value)}
+                className="border-[#3f3f46] bg-[var(--background)] text-white [color-scheme:dark]"
+              />
+              <p className="text-xs text-secondary-content">Defaults to the selected player’s active sit-in date.</p>
+            </div>
+            <div className="space-y-2">
+              <Label className="text-xs font-bold uppercase text-secondary-content">Time</Label>
+              <TimeOfDayField
+                name="shared-play-sit-out-time"
+                label="Sit-out time"
+                defaultValue={sitOutClockDraft}
+                onChange={setSitOutClockDraft}
+              />
+            </div>
           </div>
           <DialogFooter className="flex-row gap-2">
             <Button type="button" variant="ghost" onClick={() => setSitOutDialogOpen(false)} disabled={savingSharedPlay}>
               Cancel
             </Button>
-            <Button type="button" onClick={confirmSitOut} disabled={savingSharedPlay || !sitOutClockDraft} className="border-zinc-700 text-white" variant="outline">
+            <Button type="button" onClick={confirmSitOut} disabled={savingSharedPlay || !sitOutDateDraft || !sitOutClockDraft} className="border-zinc-700 text-white" variant="outline">
               {savingSharedPlay ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pause className="mr-2 h-4 w-4" />}
               Save sit-out time
             </Button>
