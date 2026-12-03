@@ -1578,7 +1578,21 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
       return sum + Number(payment.amount || 0) * (payment.entry_type === 'refund' ? -1 : 1);
     }, 0);
 
-    const revenue = deviceRevenue + foodRevenue + eventRevenue;
+    const { data: accessorySaleRows, error: accessorySalesError } = await supabaseAdmin
+      .from('accessory_sales')
+      .select('paid_amount, created_at')
+      .gte('created_at', new Date(`${filters.dateFrom}T00:00:00+05:30`).toISOString())
+      .lte('created_at', new Date(`${filters.dateTo}T23:59:59.999+05:30`).toISOString());
+    if (accessorySalesError) throw accessorySalesError;
+    const filteredAccessorySales = (accessorySaleRows || []).filter((sale: any) => {
+      const saleDate = sale.created_at ? arenaDate(new Date(sale.created_at)) : '';
+      return saleDate >= filters.dateFrom && saleDate <= filters.dateTo;
+    });
+    const accessoryRevenue = filteredAccessorySales.reduce(
+      (sum: number, sale: any) => sum + Math.max(0, Number(sale.paid_amount || 0)), 0
+    );
+
+    const revenue = deviceRevenue + foodRevenue + eventRevenue + accessoryRevenue;
 
     // Get expenses with category breakdown
     const { data: expenses, error: expensesError } = await supabaseAdmin
@@ -1607,6 +1621,7 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
         deviceRevenue,
         foodRevenue,
         eventRevenue,
+        accessoryRevenue,
         totalExpenses,
         opexExpenses,
         capexExpenses,
@@ -1615,6 +1630,7 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
         profit: netProfit, // For backward compatibility
         profitMargin,
         bookingCount: paidBookings.length,
+        accessorySaleCount: filteredAccessorySales.length,
         expenseCount: expenses?.length || 0,
       },
     };

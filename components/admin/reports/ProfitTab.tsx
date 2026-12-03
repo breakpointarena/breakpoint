@@ -65,7 +65,7 @@ export function ProfitTab({ dateFrom, dateTo }: ProfitTabProps) {
             <CurrencyCountUp amount={data.revenue} duration={1500} />
           </p>
           <p className="text-xs text-secondary-content mt-2">
-            <CountUp end={data.bookingCount} duration={800} /> completed booking(s)
+            <CountUp end={data.bookingCount} duration={800} /> booking(s) · <CountUp end={data.accessorySaleCount || 0} duration={800} /> accessory sale(s)
           </p>
         </Card>
 
@@ -216,6 +216,15 @@ export function ProfitTab({ dateFrom, dateTo }: ProfitTabProps) {
                 <div className="h-full bg-emerald-500 transition-all duration-[1500ms] ease-out" style={{ width: `${data.revenue > 0 ? Math.max(0, data.eventRevenue || 0) / data.revenue * 100 : 0}%` }} />
               </div>
             </div>
+            <div>
+              <div className="flex justify-between items-center mb-2">
+                <p className="text-xs text-secondary-content">Snooker Accessory Sales</p>
+                <p className="text-sm font-black text-white"><CurrencyCountUp amount={data.accessoryRevenue || 0} duration={1100} /></p>
+              </div>
+              <div className="h-2 overflow-hidden rounded-full bg-zinc-900">
+                <div className="h-full bg-violet-400 transition-all duration-[1500ms] ease-out" style={{ width: `${data.revenue > 0 ? Math.max(0, data.accessoryRevenue || 0) / data.revenue * 100 : 0}%` }} />
+              </div>
+            </div>
             <div className="pt-2 border-t border-zinc-800">
               <div className="flex justify-between items-center">
                 <p className="text-xs font-black text-primary uppercase">Total Revenue</p>
@@ -267,12 +276,12 @@ export function ProfitTab({ dateFrom, dateTo }: ProfitTabProps) {
       {/* Insights */}
       <Card className="bg-gradient-to-br from-[#111] via-zinc-950 to-[#111] border-primary/20 p-6">
         <h3 className="text-sm font-black uppercase text-white mb-4">Insights</h3>
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div>
             <p className="text-xs text-secondary-content mb-1">Average Revenue per Booking</p>
             <p className="text-xl font-black text-white">
               <CurrencyCountUp
-                amount={data.bookingCount > 0 ? data.revenue / data.bookingCount : 0}
+                amount={data.bookingCount > 0 ? (data.revenue - (data.accessoryRevenue || 0)) / data.bookingCount : 0}
                 duration={1000}
               />
             </p>
@@ -297,6 +306,12 @@ export function ProfitTab({ dateFrom, dateTo }: ProfitTabProps) {
                 decimals={1}
                 suffix="%"
               />
+            </p>
+          </div>
+          <div>
+            <p className="text-xs text-secondary-content mb-1">Accessory Sales %</p>
+            <p className="text-xl font-black text-white">
+              <CountUp end={data.revenue > 0 ? ((data.accessoryRevenue || 0) / data.revenue) * 100 : 0} duration={1000} decimals={1} suffix="%" />
             </p>
           </div>
         </div>
