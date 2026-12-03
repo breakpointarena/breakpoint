@@ -242,7 +242,8 @@ export async function getDeviceReports(filters?: ReportFilters) {
   await requireAdmin();
 
   try {
-    // Get all bookings with device revenue from PAID and PARTIAL bookings
+    // Fetch booking amounts and slots so this tab can use the same collected
+    // revenue and session-date rules as the Overview tab.
     const { data: allData, error } = await supabaseAdmin
       .from("bookings")
       .select(`
@@ -261,6 +262,7 @@ export async function getDeviceReports(filters?: ReportFilters) {
         payment_status,
         created_at,
         updated_at,
+        checked_in_at,
         payment_groups(paid_at),
         booking_device_slots(
           id,
@@ -278,22 +280,18 @@ export async function getDeviceReports(filters?: ReportFilters) {
         )
       `)
       .neq("status", "cancelled")
-      .in("payment_status", ["paid", "partial"])
       .order("created_at", { ascending: false });
 
     if (error) throw error;
 
-    // Filter by payment date (use paid_at if available, otherwise use updated_at as fallback)
-    let data = allData;
+    // Use the same session-date attribution as the Overview revenue card.
+    let data = allData || [];
     if (filters?.dateFrom || filters?.dateTo) {
       data = (allData || []).filter((booking: any) => {
-        // Use paid_at from payment_groups, fallback to booking updated_at
-        const paidAt = booking.payment_groups?.paid_at || booking.updated_at || booking.created_at;
-        if (!paidAt) return false;
-
-        const paidDate = paidAt.split('T')[0];
-        if (filters.dateFrom && paidDate < filters.dateFrom) return false;
-        if (filters.dateTo && paidDate > filters.dateTo) return false;
+        const revenueDate = bookingRevenueDate(booking);
+        if (!revenueDate) return false;
+        if (filters.dateFrom && revenueDate < filters.dateFrom) return false;
+        if (filters.dateTo && revenueDate > filters.dateTo) return false;
 
         return true;
       });
@@ -315,6 +313,10 @@ export async function getDeviceReports(filters?: ReportFilters) {
      * dropped out of device revenue.
      */
     const deviceBookings = (data || []).filter((booking: any) => {
+      // Match Overview's collected-money rule rather than relying on a stored
+      // payment_status label, which can lag behind payment edits.
+      const collected = Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0);
+      if (collected <= 0) return false;
       const hasSlots = (booking.booking_device_slots || []).length > 0;
       return hasSlots || Number(booking.device_subtotal || 0) > 0;
     });
