@@ -2,18 +2,19 @@
 
 import { useEffect, useState, useTransition } from 'react'
 import { toast } from 'sonner'
-import { getRecentAccessorySales, getShopInventory, saveShopAccessory, setShopAccessoryStatus } from './actions'
+import { deleteAccessorySale, deleteShopAccessory, getRecentAccessorySales, getShopInventory, saveShopAccessory, setShopAccessoryStatus } from './actions'
 import { AccessorySaleDialog } from '@/components/admin/shop/AccessorySaleDialog'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { Plus } from 'lucide-react'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { AlertTriangle, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react'
 
 type Product = { id: string; name: string; category: string; price: number; stock_quantity: number; description: string; image_url: string | null; status: 'available' | 'hidden' }
 type Sale = {
   id: string; sale_number: string; customer_name: string; customer_phone: string; product_name: string
   category: string; unit_price: number; discount_amount: number
   total_amount: number; paid_amount: number; payment_method: string | null
-  payment_status: string; sold_by_email: string | null; created_at: string
+  payment_status: string; sold_by_label: string; created_at: string
 }
 const inputClass = 'mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white'
 const money = (value: number) => `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -21,14 +22,20 @@ const money = (value: number) => `₹${Number(value).toLocaleString('en-IN', { m
 export default function SnookerShopAdminPage() {
   const [products, setProducts] = useState<Product[]>([])
   const [sales, setSales] = useState<Sale[]>([])
+  const [canDeleteSales, setCanDeleteSales] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
   const [accessoryDialogOpen, setAccessoryDialogOpen] = useState(false)
+  const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
+  const [saleDeleteTarget, setSaleDeleteTarget] = useState<Sale | null>(null)
   const [pending, startTransition] = useTransition()
 
   const refresh = async () => {
     const [inventory, recentSales] = await Promise.all([getShopInventory(), getRecentAccessorySales()])
     if (inventory.success) setProducts(inventory.products as Product[])
-    if (recentSales.success) setSales(recentSales.sales as Sale[])
+    if (recentSales.success) {
+      setSales(recentSales.sales as Sale[])
+      setCanDeleteSales(recentSales.canDeleteSales)
+    }
   }
 
   useEffect(() => { void refresh() }, [])
@@ -54,6 +61,30 @@ export default function SnookerShopAdminPage() {
     toast.success(status === 'available' ? 'Accessory made available' : 'Accessory hidden')
     await refresh()
   })
+
+  const confirmDeleteAccessory = () => {
+    if (!deleteTarget) return
+    const target = deleteTarget
+    startTransition(async () => {
+      const result = await deleteShopAccessory(target.id)
+      if (!result.success) { toast.error('Could not delete accessory', { description: result.error }); return }
+      toast.success('Accessory deleted')
+      setDeleteTarget(null)
+      await refresh()
+    })
+  }
+
+  const confirmDeleteSale = () => {
+    if (!saleDeleteTarget) return
+    const target = saleDeleteTarget
+    startTransition(async () => {
+      const result = await deleteAccessorySale(target.id)
+      if (!result.success) { toast.error('Could not delete sale', { description: result.error }); return }
+      toast.success('Sale deleted and stock restored')
+      setSaleDeleteTarget(null)
+      await refresh()
+    })
+  }
 
   return <section className="min-h-full space-y-7 bg-[var(--background)] p-6 text-white md:p-8">
     <div>
@@ -87,7 +118,7 @@ export default function SnookerShopAdminPage() {
           <tbody>{products.map(item => <tr key={item.id} className="border-t border-zinc-800">
             <td className="px-4 py-3 font-semibold">{item.name}</td><td className="px-4 py-3">{item.category}</td><td className="px-4 py-3">{money(Number(item.price))}</td>
             <td className="px-4 py-3">{item.stock_quantity}</td><td className="px-4 py-3 capitalize">{item.status}</td>
-            <td className="flex items-center gap-3 px-4 py-3">{item.status === 'available' && <AccessorySaleDialog product={item} onSaleRecorded={refresh} />}<button onClick={() => { setEditing(item); setAccessoryDialogOpen(true) }} className="text-primary">Edit</button><button onClick={() => toggleProductStatus(item)} className={item.status === 'available' ? 'text-red-400' : 'text-emerald-400'}>{item.status === 'available' ? 'Hide' : 'Show'}</button></td>
+            <td className="flex items-center gap-2 px-4 py-3">{item.status === 'available' && <AccessorySaleDialog product={item} onSaleRecorded={refresh} />}<button type="button" onClick={() => { setEditing(item); setAccessoryDialogOpen(true) }} aria-label={`Edit ${item.name}`} title="Edit" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-primary transition-colors hover:bg-primary/10"><Pencil className="h-4 w-4" /></button><button type="button" onClick={() => toggleProductStatus(item)} aria-label={`${item.status === 'available' ? 'Hide' : 'Show'} ${item.name}`} title={item.status === 'available' ? 'Hide' : 'Show'} className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-white/5 ${item.status === 'available' ? 'text-red-400' : 'text-emerald-400'}`}>{item.status === 'available' ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button><button type="button" onClick={() => setDeleteTarget(item)} aria-label={`Delete ${item.name}`} title="Delete" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button></td>
           </tr>)}{products.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-zinc-500">No accessories in inventory yet.</td></tr>}</tbody>
         </table>
       </div>
@@ -97,7 +128,7 @@ export default function SnookerShopAdminPage() {
       <h2 className="text-lg font-black">Recent sales</h2>
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
-          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Price','Discount','Final','Paid','Method / status','Staff'].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
+          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Price','Discount','Final','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
           <tbody>{sales.map(sale => <tr key={sale.id} className="border-t border-zinc-800">
             <td className="whitespace-nowrap px-4 py-3"><span className="font-semibold">{sale.sale_number}</span><span className="mt-1 block text-xs text-zinc-500">{new Date(sale.created_at).toLocaleString('en-IN')}</span></td>
             <td className="px-4 py-3">{sale.customer_name}<span className="mt-1 block text-xs text-zinc-500">{sale.customer_phone}</span></td>
@@ -106,11 +137,38 @@ export default function SnookerShopAdminPage() {
             <td className="whitespace-nowrap px-4 py-3 text-emerald-300">−{money(Number(sale.discount_amount))}</td>
             <td className="whitespace-nowrap px-4 py-3 font-bold">{money(Number(sale.total_amount))}</td>
             <td className="whitespace-nowrap px-4 py-3">{money(Number(sale.paid_amount))}</td>
-            <td className="whitespace-nowrap px-4 py-3">{sale.payment_method || '—'}<span className="mt-1 block text-xs uppercase text-zinc-500">{sale.payment_status}</span></td>
-            <td className="px-4 py-3 text-zinc-400">{sale.sold_by_email || 'Staff'}</td>
-          </tr>)}{sales.length === 0 && <tr><td colSpan={9} className="px-4 py-8 text-center text-zinc-500">No accessory sales recorded yet.</td></tr>}</tbody>
+            <td className="whitespace-nowrap px-4 py-3 capitalize">{sale.payment_status}</td>
+            <td className="px-4 py-3 text-zinc-400">{sale.sold_by_label}</td>
+            {canDeleteSales && <td className="px-4 py-3"><button type="button" onClick={() => setSaleDeleteTarget(sale)} aria-label={`Delete sale ${sale.sale_number}`} title="Delete sale" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button></td>}
+          </tr>)}{sales.length === 0 && <tr><td colSpan={canDeleteSales ? 10 : 9} className="px-4 py-8 text-center text-zinc-500">No accessory sales recorded yet.</td></tr>}</tbody>
         </table>
       </div>
     </section>
+
+    <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !pending) setDeleteTarget(null) }}>
+      <AlertDialogContent className="border-zinc-800 bg-zinc-950 text-white">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-red-400" />Delete accessory?</AlertDialogTitle>
+          <AlertDialogDescription className="text-zinc-400">Delete {deleteTarget?.name ? `“${deleteTarget.name}”` : 'this accessory'} from inventory? Accessories with recorded sales cannot be deleted.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending} className="border-zinc-700 bg-transparent text-white">Cancel</AlertDialogCancel>
+          <AlertDialogAction disabled={pending} onClick={(event) => { event.preventDefault(); confirmDeleteAccessory() }} className="bg-red-500 font-bold text-white hover:bg-red-400">{pending ? 'Deleting…' : 'Delete accessory'}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+
+    <AlertDialog open={Boolean(saleDeleteTarget)} onOpenChange={(open) => { if (!open && !pending) setSaleDeleteTarget(null) }}>
+      <AlertDialogContent className="border-zinc-800 bg-zinc-950 text-white">
+        <AlertDialogHeader>
+          <AlertDialogTitle className="flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-red-400" />Delete sale?</AlertDialogTitle>
+          <AlertDialogDescription className="text-zinc-400">Delete sale {saleDeleteTarget?.sale_number}? The sale will be removed from reports and the accessory will be returned to inventory.</AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel disabled={pending} className="border-zinc-700 bg-transparent text-white">Cancel</AlertDialogCancel>
+          <AlertDialogAction disabled={pending} onClick={(event) => { event.preventDefault(); confirmDeleteSale() }} className="bg-red-500 font-bold text-white hover:bg-red-400">{pending ? 'Deleting…' : 'Delete sale'}</AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
   </section>
 }

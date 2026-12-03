@@ -16,7 +16,7 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { ChevronDown, IndianRupee, Percent, Search, UserPlus } from 'lucide-react'
+import { ChevronDown, IndianRupee, Percent, Search, ShoppingCart, UserPlus } from 'lucide-react'
 import { createAccessorySale, searchAccessoryCustomers } from '@/app/(admin)/admin/snooker-shop/actions'
 
 type Product = { id: string; name: string; category: string; price: number; stock_quantity: number }
@@ -36,7 +36,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
   const [discountType, setDiscountType] = useState<'value' | 'percentage'>('value')
   const [discountValue, setDiscountValue] = useState('0')
   const [paidAmount, setPaidAmount] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'other'>('cash')
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'other'>('upi')
   const [notes, setNotes] = useState('')
   const [requestId, setRequestId] = useState<string | null>(null)
   const price = Number(product.price)
@@ -49,7 +49,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
   const reset = () => {
     setCustomerQuery(''); setCustomers([]); setSelectedCustomer(null)
     setCustomerPickerOpen(false); setAddCustomerOpen(false)
-    setDiscountType('value'); setDiscountValue('0'); setPaidAmount(''); setPaymentMethod('cash')
+    setDiscountType('value'); setDiscountValue('0'); setPaidAmount(''); setPaymentMethod('upi')
     setNotes(''); setRequestId(null)
   }
 
@@ -114,7 +114,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
 
   return <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) reset(); setOpen(nextOpen) }}>
     <DialogTrigger asChild>
-      <Button size="sm" className="bg-primary font-bold text-black" disabled={product.stock_quantity < 1}>Sell</Button>
+      <Button size="icon" aria-label={`Sell ${product.name}`} title="Sell" className="h-8 w-8 bg-transparent text-emerald-400 shadow-none transition-colors hover:bg-emerald-500/10 hover:text-emerald-300 disabled:bg-transparent disabled:text-zinc-600 disabled:shadow-none" disabled={product.stock_quantity < 1}><ShoppingCart className="h-4 w-4" /></Button>
     </DialogTrigger>
     <DialogContent className="max-h-[90dvh] overflow-y-auto border-zinc-800 bg-zinc-950 text-white sm:max-w-xl">
       <DialogHeader>

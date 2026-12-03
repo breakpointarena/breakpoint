@@ -1,7 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requireStaff } from '@/lib/auth/require-admin'
+import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
 import { supabaseAdmin } from '@/lib/supabase/server'
 
 const categories = [
@@ -51,6 +51,20 @@ export async function setShopAccessoryStatus(id: string, status: 'available' | '
   if (!/^[0-9a-f-]{36}$/i.test(id) || !['available', 'hidden'].includes(status)) return { success: false as const, error: 'Invalid accessory update.' }
   const { data, error } = await supabaseAdmin.from('snooker_accessories').update({ status }).eq('id', id).select('id').maybeSingle()
   if (error) return { success: false as const, error: 'Could not update this accessory.' }
+  if (!data) return { success: false as const, error: 'This accessory no longer exists.' }
+  revalidatePath('/admin/snooker-shop')
+  return { success: true as const }
+}
+
+export async function deleteShopAccessory(id: string) {
+  await requireStaff()
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false as const, error: 'Invalid accessory.' }
+  const { data: sale, error: saleError } = await supabaseAdmin.from('accessory_sales')
+    .select('id').eq('accessory_id', id).limit(1).maybeSingle()
+  if (saleError) return { success: false as const, error: 'Could not check this accessory’s sales history.' }
+  if (sale) return { success: false as const, error: 'This accessory has recorded sales and cannot be deleted. Hide it instead.' }
+  const { data, error } = await supabaseAdmin.from('snooker_accessories').delete().eq('id', id).select('id').maybeSingle()
+  if (error) return { success: false as const, error: 'Could not delete this accessory.' }
   if (!data) return { success: false as const, error: 'This accessory no longer exists.' }
   revalidatePath('/admin/snooker-shop')
   return { success: true as const }
@@ -109,7 +123,7 @@ export async function createAccessorySale(input: AccessorySaleInput) {
       p_payment_method: input.paymentMethod,
       p_notes: String(input.notes || '').trim().slice(0, 500),
       p_sold_by_user_id: actor.userId,
-      p_sold_by_email: null,
+      p_sold_by_email: actor.role === 'admin' ? 'Admin' : 'Staff',
     })
     if (error) throw error
     const sale = Array.isArray(data) ? data[0] : data
@@ -122,10 +136,38 @@ export async function createAccessorySale(input: AccessorySaleInput) {
 }
 
 export async function getRecentAccessorySales() {
-  await requireStaff()
+  const actor = await requireStaff()
   const { data, error } = await supabaseAdmin.from('accessory_sales')
-    .select('id,sale_number,customer_name,customer_phone,product_name,category,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,created_at')
+    .select('id,sale_number,customer_name,customer_phone,product_name,category,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,created_at')
     .order('created_at', { ascending: false }).limit(100)
   if (error) return { success: false as const, error: 'Could not load accessory sales.', sales: [] }
-  return { success: true as const, sales: data || [] }
+  const sales: any[] = data || []
+  const userIds = [...new Set<string>(sales
+    .filter((sale: any) => !['Admin', 'Staff'].includes(sale.sold_by_email || '') && sale.sold_by_user_id)
+    .map((sale: any) => String(sale.sold_by_user_id)))]
+  const roles = new Map<string, string>()
+  await Promise.all(userIds.map(async (userId: string) => {
+    const { data: result } = await supabaseAdmin.auth.admin.getUserById(userId)
+    roles.set(userId, result.user?.app_metadata?.role === 'admin' ? 'Admin' : 'Staff')
+  }))
+  return {
+    success: true as const,
+    canDeleteSales: actor.role === 'admin',
+    sales: sales.map(({ sold_by_user_id, sold_by_email, ...sale }: any) => ({
+      ...sale,
+      sold_by_label: ['Admin', 'Staff'].includes(sold_by_email || '')
+        ? sold_by_email
+        : roles.get(sold_by_user_id || '') || 'Staff',
+    })),
+  }
+}
+
+export async function deleteAccessorySale(id: string) {
+  await requireAdmin()
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false as const, error: 'Invalid sale.' }
+  const { error } = await supabaseAdmin.rpc('delete_snooker_accessory_sale', { p_sale_id: id })
+  if (error) return { success: false as const, error: error.message || 'Could not delete this sale.' }
+  revalidatePath('/admin/snooker-shop')
+  revalidatePath('/admin/reports')
+  return { success: true as const }
 }
