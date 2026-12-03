@@ -80,6 +80,7 @@ export default function AdminBookingsPage() {
   const [dateTo, setDateTo] = useState(() => arenaToday());
   const [activeQuickFilter, setActiveQuickFilter] = useState<string>("today");
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
+  const [participantBillingBookingId, setParticipantBillingBookingId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [deletingBooking, setDeletingBooking] = useState(false);
@@ -473,6 +474,7 @@ export default function AdminBookingsPage() {
 
   const handleBookingDetailClose = () => {
     setSelectedBooking(null);
+    setParticipantBillingBookingId(null);
     setOpenFoodModal(false);
     // Reload data when closing booking detail modal
     refreshAll();
@@ -822,7 +824,7 @@ export default function AdminBookingsPage() {
   };
 
   const handleCheckoutBillingClick = async (bookingId: string) => {
-    // First, check if there are pending payments
+    // Load the final totals before choosing the right billing surface.
     const billingResult = await getBookingBillingDetails(bookingId);
 
     if (!billingResult.success || !billingResult.booking) {
@@ -832,27 +834,22 @@ export default function AdminBookingsPage() {
 
     const { booking } = billingResult;
     if (booking.shared_play_enabled) {
+      if (booking.status === "completed" && booking.billed_on_actual_time === true) {
+        const finalized = await checkOutWalkInSession(booking.id);
+        if (!finalized.success) {
+          toast.error("Could not prepare participant billing", { description: finalized.error });
+          return;
+        }
+      }
+      setParticipantBillingBookingId(booking.id);
       setSelectedBooking({ id: booking.id });
       return;
     }
-    const balanceDue = Number(booking.balance_due || 0);
 
-    // If there's a balance due (pending payment), show warning modal first
-    if (balanceDue > 0 && booking.payment_status !== "paid") {
-      setPendingPaymentModal({
-        open: true,
-        bookingId: booking.id,
-        balanceDue: balanceDue,
-        bookingNumber: booking.booking_number,
-        isCheckout: false, // This is for billing modal, not direct checkout
-        walletBalance: Number(booking.wallet_balance || 0),
-        paymentRequestId: crypto.randomUUID()
-      });
-    } else {
-      // No pending payment, proceed directly to checkout billing modal
-      setCheckoutBookingId(bookingId);
-      setOpenCheckoutModal(true);
-    }
+    // The Checkout & Billing action always opens the final bill. Payment is a
+    // separate, explicit action inside that modal.
+    setCheckoutBookingId(bookingId);
+    setOpenCheckoutModal(true);
   };
 
   const handleMarkAsPaidAndProceed = async () => {
@@ -1883,6 +1880,7 @@ export default function AdminBookingsPage() {
           refreshAll();
         }}
         openFoodModalDirectly={openFoodModal}
+        openSharedParticipantBilling={participantBillingBookingId === selectedBooking?.id}
         onPendingPayment={async (bookingId, balanceDue, bookingNumber) => {
           // Show the pending payment modal (from checkout attempt)
           const billingResult = await getBookingBillingDetails(bookingId);

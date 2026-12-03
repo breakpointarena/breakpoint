@@ -84,7 +84,9 @@ function derivePaymentStatus(
    * pay - and "nothing to collect" below would otherwise stamp it Paid the moment
    * it was created, which is the one thing it certainly is not.
    */
-  awaitingBill = false
+  awaitingBill = false,
+  /** A zero charge on an actual-time session still needs an explicit payment. */
+  zeroTotalRequiresExplicitPayment = false
 ): string {
   if (storedStatus === "refunded" || storedStatus === "failed") {
     return storedStatus;
@@ -92,8 +94,11 @@ function derivePaymentStatus(
 
   if (awaitingBill) return amountPaid > MONEY_EPSILON ? "partial" : "pending";
 
-  // Nothing to collect - a free or fully discounted booking is settled.
-  if (correctTotal <= MONEY_EPSILON) return "paid";
+  // A free booking is settled, but a zero-cost walk-in is not a payment event.
+  // Keep it pending until staff explicitly records settlement.
+  if (correctTotal <= MONEY_EPSILON) {
+    return zeroTotalRequiresExplicitPayment && storedStatus !== "paid" ? "pending" : "paid";
+  }
 
   if (amountPaid >= correctTotal - MONEY_EPSILON) return "paid";
   if (amountPaid > MONEY_EPSILON) return "partial";
@@ -275,7 +280,8 @@ function withComputedTotals(booking: any) {
       correctTotal,
       amountPaid,
       booking.payment_status,
-      booking.billed_on_actual_time === true && !booking.completed_at
+      booking.billed_on_actual_time === true && !booking.completed_at,
+      booking.billed_on_actual_time === true
     )
   };
 }
@@ -443,7 +449,7 @@ export async function getBookingDetails(bookingId: string) {
     if (data.shared_play_enabled || data.status === "checked_in") {
       const { data: participants, error: participantError } = await supabaseAdmin
         .from("shared_play_participants")
-        .select("id, name, customer_id, customer:customers(id, name, phone, email), billed_amount, checked_out_at, settled_amount, wallet_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players)")
+        .select("id, name, customer_id, customer:customers(id, name, phone, email), billed_amount, charge_amount, checked_out_at, settled_amount, wallet_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players)")
         .eq("booking_id", bookingId)
         .order("created_at", { ascending: true });
       if (participantError) throw participantError;
@@ -541,7 +547,8 @@ export async function getBookingDetails(bookingId: string) {
           correctTotal,
           amountPaid,
           data.payment_status,
-          data.billed_on_actual_time === true && !data.completed_at
+          data.billed_on_actual_time === true && !data.completed_at,
+          data.billed_on_actual_time === true
         )
       }
     };
@@ -2004,7 +2011,7 @@ export async function getHourPackCustomersForSharedPlay(bookingId: string) {
 async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
   const { data: booking, error: bookingError } = await supabaseAdmin
     .from("bookings")
-    .select("customer_phone, customer_name, checked_in_at, shared_play_enabled, device_subtotal, food_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, total_amount, amount_paid, payment_status, booking_device_slots(id, hourly_rate, player_count, included_players, extra_player_charge, duration_hours, slot_total, extra_players_total)")
+    .select("customer_phone, customer_name, checked_in_at, billed_on_actual_time, shared_play_enabled, device_subtotal, food_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, total_amount, amount_paid, payment_status, booking_device_slots(id, hourly_rate, player_count, included_players, extra_player_charge, duration_hours, slot_total, extra_players_total)")
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError) throw bookingError;
@@ -2124,10 +2131,12 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
         .update({
           hour_pass_discount: hourPassDiscount,
           total_amount: totalAmount,
-          payment_status: settlementStatus({
-            amountPaid: Number(booking.amount_paid || 0),
-            total: totalAmount
-          }),
+          payment_status: booking.billed_on_actual_time === true && totalAmount <= MONEY_EPSILON && Number(booking.amount_paid || 0) <= MONEY_EPSILON
+            ? "pending"
+            : settlementStatus({
+                amountPaid: Number(booking.amount_paid || 0),
+                total: totalAmount
+              }),
           updated_at: new Date().toISOString()
         })
         .eq("id", bookingId);
@@ -2198,10 +2207,12 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
       device_subtotal: sharedDeviceSubtotal,
       hour_pass_discount: hourPassDiscount,
       total_amount: totalAmount,
-      payment_status: settlementStatus({
-        amountPaid: Number(booking.amount_paid || 0),
-        total: totalAmount
-      }),
+      payment_status: booking.billed_on_actual_time === true && totalAmount <= MONEY_EPSILON && Number(booking.amount_paid || 0) <= MONEY_EPSILON
+        ? "pending"
+        : settlementStatus({
+            amountPaid: Number(booking.amount_paid || 0),
+            total: totalAmount
+          }),
       updated_at: new Date().toISOString()
     })
     .eq("id", bookingId);
@@ -2400,7 +2411,8 @@ export async function addFoodToBooking(
       Number(subject.total_amount || 0),
       Number(subject.amount_paid || 0),
       subject.payment_status,
-      subject.billed_on_actual_time === true && !subject.completed_at
+      subject.billed_on_actual_time === true && !subject.completed_at,
+      subject.billed_on_actual_time === true
     );
     if (
       subject.status === "cancelled" ||
@@ -2691,7 +2703,8 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
       Number(booking.total_amount || 0),
       Number(booking.amount_paid || 0),
       booking.payment_status,
-      booking.billed_on_actual_time === true && !booking.completed_at
+      booking.billed_on_actual_time === true && !booking.completed_at,
+      booking.billed_on_actual_time === true
     );
     if (booking.status === "cancelled" || paymentStatus === "paid" || paymentStatus === "refunded") {
       return {
@@ -2846,7 +2859,8 @@ export async function decreaseFoodItemQuantity(bookingId: string, foodItemId: st
       Number(booking.total_amount || 0),
       Number(booking.amount_paid || 0),
       booking.payment_status,
-      booking.billed_on_actual_time === true && !booking.completed_at
+      booking.billed_on_actual_time === true && !booking.completed_at,
+      booking.billed_on_actual_time === true
     );
     if (booking.status === "cancelled" || paymentStatus === "paid" || paymentStatus === "refunded") {
       return {
@@ -2990,7 +3004,8 @@ export async function removeFoodItemFromBooking(bookingId: string, foodItemId: s
       Number(booking.total_amount || 0),
       Number(booking.amount_paid || 0),
       booking.payment_status,
-      booking.billed_on_actual_time === true && !booking.completed_at
+      booking.billed_on_actual_time === true && !booking.completed_at,
+      booking.billed_on_actual_time === true
     );
     if (
       booking.status === "cancelled" ||
@@ -4188,6 +4203,38 @@ export async function setWalkInPlannedEnd(
 }
 
 /**
+ * Stop every participant's timer when a shared-play walk-in is checked out.
+ * This records no payment; it only finalizes the play window and leaves its
+ * charge available for later settlement.
+ */
+async function closeOpenSharedPlayParticipants(bookingId: string, endedAt: Date) {
+  const { data: participants, error: participantsError } = await supabaseAdmin
+    .from("shared_play_participants")
+    .select("id")
+    .eq("booking_id", bookingId);
+  if (participantsError) throw participantsError;
+
+  const participantIds = (participants || []).map((participant: { id: string }) => participant.id);
+  if (participantIds.length === 0) return;
+
+  const checkoutAt = endedAt.toISOString();
+  const { error: periodsError } = await supabaseAdmin
+    .from("shared_play_periods")
+    .update({ ended_at: checkoutAt })
+    .in("participant_id", participantIds)
+    .is("ended_at", null)
+    .lt("started_at", checkoutAt);
+  if (periodsError) throw periodsError;
+
+  const { error: participantsUpdateError } = await supabaseAdmin
+    .from("shared_play_participants")
+    .update({ checked_out_at: checkoutAt })
+    .in("id", participantIds)
+    .is("checked_out_at", null);
+  if (participantsUpdateError) throw participantsUpdateError;
+}
+
+/**
  * The customer is leaving: stop the clock and work out what they owe.
  *
  * The two timestamps come back from `checkout_walkin_session`, which is also what
@@ -4255,7 +4302,7 @@ export async function checkOutWalkInSession(
       // The RPC refuses anything that is not a session in progress; say which.
       const { data: booking } = await supabaseAdmin
         .from("bookings")
-        .select("status, billed_on_actual_time, completed_at")
+        .select("status, billed_on_actual_time, completed_at, shared_play_enabled")
         .eq("id", bookingId)
         .maybeSingle();
 
@@ -4271,6 +4318,9 @@ export async function checkOutWalkInSession(
       }
       if (booking.status === "completed") {
         if (booking.billed_on_actual_time && booking.completed_at) {
+          if (booking.shared_play_enabled) {
+            await closeOpenSharedPlayParticipants(bookingId, new Date(booking.completed_at));
+          }
           await saveSharedPlayShares(bookingId, new Date(booking.completed_at));
           const { data: completedBooking, error: completedError } = await supabaseAdmin
             .from("bookings")
@@ -4331,6 +4381,12 @@ export async function checkOutWalkInSession(
       .single();
 
     if (currentError) throw currentError;
+
+    if (current.shared_play_enabled) {
+      // Ending a shared-play session closes each participant's timer and leaves
+      // the resulting bill due. Checkout itself does not record payment.
+      await closeOpenSharedPlayParticipants(bookingId, endedAt);
+    }
 
     let sharedPlayCalculation: ReturnType<typeof calculateSharedPlayShares> | null = null;
     let billedPricing = pricing;
@@ -4782,7 +4838,8 @@ export async function updatePlayerCount(slotId: string, newPlayerCount: number, 
       Number(slot.bookings.total_amount || 0),
       Number(slot.bookings.amount_paid || 0),
       slot.bookings.payment_status,
-      slot.bookings.billed_on_actual_time === true && !slot.bookings.completed_at
+      slot.bookings.billed_on_actual_time === true && !slot.bookings.completed_at,
+      slot.bookings.billed_on_actual_time === true
     );
     if (
       slot.bookings.status === "cancelled" ||
@@ -5110,7 +5167,8 @@ export async function getBookingBillingDetails(bookingId: string) {
           correctTotal,
           amountPaid,
           data.payment_status,
-          data.billed_on_actual_time === true && !data.completed_at
+          data.billed_on_actual_time === true && !data.completed_at,
+          data.billed_on_actual_time === true
         )
       }
     };

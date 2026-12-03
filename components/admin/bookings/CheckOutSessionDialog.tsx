@@ -130,7 +130,7 @@ export function CheckOutSessionDialog({
           <DialogDescription className="text-secondary-content">
             {mode === "edit"
               ? "Correct the recorded checkout time. The bill is recalculated from the session duration."
-              : <>The bill uses the time between check-in and checkout. You can round the checkout time forward by up to 30 minutes.</>}
+              : <>The bill uses the time between check-in and checkout. You can round the checkout time forward by up to 30 minutes. Payment can be recorded later.</>}
           </DialogDescription>
         </DialogHeader>
 
