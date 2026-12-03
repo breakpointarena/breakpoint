@@ -9,6 +9,9 @@
  */
 
 import { createClient } from '@supabase/supabase-js'
+import { loadEnvConfig } from '@next/env'
+
+loadEnvConfig(process.cwd())
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL
 const supabaseServiceKey = process.env.SUPABASE_SERVICE_ROLE_KEY
@@ -71,7 +74,6 @@ async function seedAdmin() {
 
     console.log('✅ Admin user created successfully!')
     console.log('📧 Email:', email)
-    console.log('🔑 Password:', password)
     console.log('👤 User ID:', data.user?.id)
   } catch (error) {
     console.error('❌ Unexpected error:', error)

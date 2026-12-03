@@ -244,9 +244,10 @@ export async function getDeviceReports(filters?: ReportFilters) {
   try {
     // Fetch booking amounts and slots so this tab can use the same collected
     // revenue and session-date rules as the Overview tab.
-    const { data: allData, error } = await supabaseAdmin
-      .from("bookings")
-      .select(`
+    const [bookingsResult, devicesResult] = await Promise.all([
+      supabaseAdmin
+        .from("bookings")
+        .select(`
         id,
         booking_number,
         customer_name,
@@ -279,10 +280,18 @@ export async function getDeviceReports(filters?: ReportFilters) {
           created_at
         )
       `)
-      .neq("status", "cancelled")
-      .order("created_at", { ascending: false });
+        .neq("status", "cancelled")
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("devices")
+        .select("station_number, device_type:device_types(display_name)")
+        .order("station_number", { ascending: true }),
+    ]);
 
-    if (error) throw error;
+    if (bookingsResult.error) throw bookingsResult.error;
+    if (devicesResult.error) throw devicesResult.error;
+    const allData = bookingsResult.data;
+    const devices = devicesResult.data || [];
 
     // Use the same session-date attribution as the Overview revenue card.
     let data = allData || [];
@@ -321,15 +330,42 @@ export async function getDeviceReports(filters?: ReportFilters) {
       return hasSlots || Number(booking.device_subtotal || 0) > 0;
     });
 
-    // Aggregate by device type
-    const deviceTypeStats: Record<string, {
+    // Aggregate by physical device so stations with the same type stay separate.
+    type DeviceStat = {
       deviceType: string;
+      stationNumber: string | null;
       totalBookings: number;
       totalRevenue: number;
       totalHours: number;
-      averagePlayersPerBooking: number;
       extraPlayerRevenue: number;
-    }> = {};
+      totalPlayers: number;
+      slotCount: number;
+    };
+    const deviceStats = new Map<string, DeviceStat>();
+    const getDeviceStats = (deviceType: string, stationNumber: string | null) => {
+      const key = JSON.stringify([deviceType, stationNumber]);
+      let stats = deviceStats.get(key);
+      if (!stats) {
+        stats = {
+          deviceType,
+          stationNumber,
+          totalBookings: 0,
+          totalRevenue: 0,
+          totalHours: 0,
+          extraPlayerRevenue: 0,
+          totalPlayers: 0,
+          slotCount: 0,
+        };
+        deviceStats.set(key, stats);
+      }
+      return stats;
+    };
+
+    devices.forEach((device: any) => {
+      const deviceType = device.device_type?.display_name || "Unknown";
+      const stationNumber = String(device.station_number || "").trim() || null;
+      getDeviceStats(deviceType, stationNumber);
+    });
 
     let totalRevenue = 0;
     let totalBookings = 0;
@@ -349,33 +385,25 @@ export async function getDeviceReports(filters?: ReportFilters) {
       const collectedFraction =
         split.deviceCharged > 0 ? split.deviceCollected / split.deviceCharged : 0;
 
-      // Get slots for detailed breakdown by device type
+      // Get slots for detailed breakdown by physical device.
       const slots = booking.booking_device_slots || [];
 
       if (slots.length > 0) {
         // Has slots - distribute revenue proportionally
         slots.forEach((slot: any) => {
           const deviceType = slot.device_type || "Unknown";
+          const stationNumber = String(slot.device_station_number || "").trim() || null;
           const slotSubtotal = Number(slot.slot_total) + Number(slot.extra_players_total || 0);
 
           // Proportional revenue for this slot
           const slotProportion = deviceSubtotal > 0 ? slotSubtotal / deviceSubtotal : 0;
           const slotRevenue = bookingDeviceRevenue * slotProportion;
-
-          if (!deviceTypeStats[deviceType]) {
-            deviceTypeStats[deviceType] = {
-              deviceType,
-              totalBookings: 0,
-              totalRevenue: 0,
-              totalHours: 0,
-              averagePlayersPerBooking: 0,
-              extraPlayerRevenue: 0
-            };
-          }
-
-          deviceTypeStats[deviceType].totalBookings += 1;
-          deviceTypeStats[deviceType].totalRevenue += slotRevenue;
-          deviceTypeStats[deviceType].totalHours += slot.duration_hours;
+          const stats = getDeviceStats(deviceType, stationNumber);
+          stats.totalBookings += 1;
+          stats.totalRevenue += slotRevenue;
+          stats.totalHours += Number(slot.duration_hours || 0);
+          stats.totalPlayers += Number(slot.player_count || 0);
+          stats.slotCount += 1;
           /**
            * Earned, not charged.
            *
@@ -384,44 +412,33 @@ export async function getDeviceReports(filters?: ReportFilters) {
            * one figure of money that was merely owed - and an unpaid booking
            * could show more extra-player revenue than total revenue.
            */
-          deviceTypeStats[deviceType].extraPlayerRevenue +=
+          stats.extraPlayerRevenue +=
             Number(slot.extra_players_total || 0) * collectedFraction;
 
-          totalHours += slot.duration_hours;
+          totalHours += Number(slot.duration_hours || 0);
           totalPlayers += slot.player_count || 0;
         });
       } else {
         // No slots - add to "Unknown" category
-        const deviceType = "Unknown";
-        if (!deviceTypeStats[deviceType]) {
-          deviceTypeStats[deviceType] = {
-            deviceType,
-            totalBookings: 0,
-            totalRevenue: 0,
-            totalHours: 0,
-            averagePlayersPerBooking: 0,
-            extraPlayerRevenue: 0
-          };
-        }
-
-        deviceTypeStats[deviceType].totalBookings += 1;
-        deviceTypeStats[deviceType].totalRevenue += bookingDeviceRevenue;
+        const stats = getDeviceStats("Unknown", null);
+        stats.totalBookings += 1;
+        stats.totalRevenue += bookingDeviceRevenue;
       }
 
       totalRevenue += bookingDeviceRevenue;
       totalBookings += 1;
     });
 
-    // Calculate average players per booking for each device type
-    Object.keys(deviceTypeStats).forEach(deviceType => {
-      const allSlots = deviceBookings.flatMap((b: any) => b.booking_device_slots || []);
-      const deviceSlots = allSlots.filter((s: any) => s.device_type === deviceType);
-      const totalPlayersForDevice = deviceSlots.reduce((sum: number, s: any) => sum + (s.player_count || 0), 0);
-      deviceTypeStats[deviceType].averagePlayersPerBooking = deviceSlots.length > 0 ? totalPlayersForDevice / deviceSlots.length : 0;
-    });
-
-    const deviceBreakdown = Object.values(deviceTypeStats)
-      .sort((a, b) => b.totalRevenue - a.totalRevenue);
+    const deviceBreakdown = Array.from(deviceStats.values())
+      .map(({ totalPlayers: players, slotCount, ...device }) => ({
+        ...device,
+        averagePlayersPerBooking: slotCount > 0 ? players / slotCount : 0,
+      }))
+      .sort((a, b) =>
+        b.totalRevenue - a.totalRevenue ||
+        a.deviceType.localeCompare(b.deviceType) ||
+        (a.stationNumber || "").localeCompare(b.stationNumber || "")
+      );
 
     // Daily utilization (bookings per day)
     const dailyBookings: Record<string, number> = {};

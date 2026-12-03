@@ -982,14 +982,14 @@ export default function AdminReportsPage() {
                 </Card>
               </div>
 
-              {/* Device Type Breakdown */}
+              {/* Device Breakdown */}
               <Card className="bg-[var(--surface)] border-[#27272a] p-6">
                 <div className="flex items-center gap-2 mb-6">
                   <div className="p-2 bg-blue-500/10 rounded-lg">
                     <Gamepad2 className="h-5 w-5 text-blue-500" />
                   </div>
                   <h3 className="text-sm font-black uppercase text-white">
-                    Device Type Performance
+                    Device Performance
                   </h3>
                 </div>
                 <div className="space-y-4">
@@ -1004,7 +1004,7 @@ export default function AdminReportsPage() {
 
                     return (
                       <div
-                        key={device.deviceType}
+                        key={`${device.deviceType}:${device.stationNumber || "unassigned"}`}
                         className={`p-5 bg-gradient-to-r ${color.bg} border ${color.border} rounded-xl hover:scale-[1.01] transition-all`}
                       >
                         <div className="flex items-center justify-between mb-4">
@@ -1012,9 +1012,16 @@ export default function AdminReportsPage() {
                             <div className={`p-2 ${color.icon} rounded-lg`}>
                               <Gamepad2 className={`h-5 w-5 ${color.iconColor}`} />
                             </div>
-                            <h4 className={`text-base font-black ${color.text}`}>
-                              {device.deviceType}
-                            </h4>
+                            <div>
+                              <h4 className={`text-base font-black ${color.text}`}>
+                                {device.deviceType}
+                              </h4>
+                              {device.stationNumber && (
+                                <p className="text-xs font-semibold text-secondary-content mt-1">
+                                  {device.stationNumber}
+                                </p>
+                              )}
+                            </div>
                           </div>
                           <p className="text-xl font-black text-white">
                             <CurrencyCountUp amount={device.totalRevenue} duration={1200} />

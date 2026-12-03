@@ -10,6 +10,7 @@ DECLARE
   v_crlf TEXT := chr(13) || chr(10);
   v_declaration TEXT;
   v_lock_block TEXT;
+  v_device_type_lock TEXT;
 BEGIN
   IF v_oid IS NOT NULL THEN
     v_definition := pg_get_functiondef(v_oid);
@@ -23,16 +24,19 @@ BEGIN
     v_updated := replace(v_definition, v_declaration, '  v_device RECORD;' || v_crlf || 'BEGIN');
 
     v_lock_block := '  FOR v_lock_device_type_id IN' || v_crlf ||
-      '    SELECT DISTINCT pool_id FROM unnest(v_inventory_device_type_ids) AS pool_ids(pool_id) ORDER BY pool_id' || v_crlf ||
+      '    SELECT DISTINCT pool_id FROM unnest(v_inventory_device_type_ids) AS pool_id ORDER BY pool_id' || v_crlf ||
       '  LOOP' || v_crlf ||
-      '    PERFORM pg_advisory_xact_lock(hashtext(v_lock_device_type_id::TEXT || '':'' || p_slot_date::TEXT));' || v_crlf ||
+      '    PERFORM pg_advisory_xact_lock(' || v_crlf ||
+      '      hashtext(v_lock_device_type_id::TEXT || '':'' || p_slot_date::TEXT)' || v_crlf ||
+      '    );' || v_crlf ||
       '  END LOOP;';
+    v_device_type_lock := '  PERFORM pg_advisory_xact_lock(' || v_crlf ||
+      '    hashtext(p_device_type_id::TEXT || '':'' || p_slot_date::TEXT)' || v_crlf ||
+      '  );';
     v_updated := replace(
       v_updated,
       v_lock_block,
-      '  PERFORM pg_advisory_xact_lock(' || v_crlf ||
-      '    hashtext(p_device_type_id::TEXT || '':'' || p_slot_date::TEXT)' || v_crlf ||
-      '  );'
+      v_device_type_lock
     );
     v_updated := replace(v_updated, 'WHERE d.device_type_id = ANY(v_inventory_device_type_ids)', 'WHERE d.device_type_id = p_device_type_id');
 
