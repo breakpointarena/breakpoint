@@ -525,7 +525,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
         .select('id, amount, entry_type, payment_method, paid_at'),
       supabaseAdmin
         .from('accessory_sales')
-        .select('id, paid_amount, discount_amount, payment_method, created_at'),
+        .select('id, paid_amount, discount_amount, payment_method, sale_date'),
     ]);
     if (onlineWalletError) throw onlineWalletError;
     if (adminWalletError) throw adminWalletError;
@@ -569,7 +569,10 @@ export async function getRevenueReports(filters?: ReportFilters) {
     const walletOnlineSales = (onlineWalletOrders || []).filter((row: any) => isInDateRange(row.paid_at));
     const walletAdminSales = (adminWalletSales || []).filter((row: any) => isInDateRange(row.created_at));
     const eventPayments = (eventRegistrationPayments || []).filter((row: any) => isInDateRange(row.paid_at));
-    const accessorySalesInRange = (accessorySales || []).filter((row: any) => isInDateRange(row.created_at));
+    const accessorySalesInRange = (accessorySales || []).filter((row: any) => {
+      const date = String(row.sale_date || '');
+      return (!filters?.dateFrom || date >= filters.dateFrom) && (!filters?.dateTo || date <= filters.dateTo);
+    });
 
     /**
      * Money actually received. Every revenue figure is measured over these, so
@@ -807,7 +810,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
 
     const addAccessorySaleRevenue = (sale: any) => {
       const amount = Number(sale.paid_amount || 0);
-      const date = arenaDate(new Date(sale.created_at));
+      const date = String(sale.sale_date || '');
       if (!Number.isFinite(amount) || amount < 0 || !date) return;
       totalDiscountsGiven += Number(sale.discount_amount || 0);
       totalRevenue += amount;
@@ -1581,14 +1584,11 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
 
     const { data: accessorySaleRows, error: accessorySalesError } = await supabaseAdmin
       .from('accessory_sales')
-      .select('paid_amount, created_at')
-      .gte('created_at', new Date(`${filters.dateFrom}T00:00:00+05:30`).toISOString())
-      .lte('created_at', new Date(`${filters.dateTo}T23:59:59.999+05:30`).toISOString());
+      .select('paid_amount, sale_date')
+      .gte('sale_date', filters.dateFrom)
+      .lte('sale_date', filters.dateTo);
     if (accessorySalesError) throw accessorySalesError;
-    const filteredAccessorySales = (accessorySaleRows || []).filter((sale: any) => {
-      const saleDate = sale.created_at ? arenaDate(new Date(sale.created_at)) : '';
-      return saleDate >= filters.dateFrom && saleDate <= filters.dateTo;
-    });
+    const filteredAccessorySales = accessorySaleRows || [];
     const accessoryRevenue = filteredAccessorySales.reduce(
       (sum: number, sale: any) => sum + Math.max(0, Number(sale.paid_amount || 0)), 0
     );

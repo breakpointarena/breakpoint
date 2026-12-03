@@ -18,6 +18,7 @@ import {
 } from '@/components/ui/dialog'
 import { ChevronDown, IndianRupee, Percent, Search, ShoppingCart, UserPlus } from 'lucide-react'
 import { createAccessorySale, searchAccessoryCustomers } from '@/app/(admin)/admin/snooker-shop/actions'
+import { arenaDate } from '@/lib/utils/dates'
 
 type Product = { id: string; name: string; category: string; price: number; stock_quantity: number }
 type Customer = { id: string; name: string; phone: string }
@@ -37,6 +38,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
   const [discountValue, setDiscountValue] = useState('0')
   const [paidAmount, setPaidAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'other'>('upi')
+  const [saleDate, setSaleDate] = useState(() => arenaDate(new Date()))
   const [notes, setNotes] = useState('')
   const [requestId, setRequestId] = useState<string | null>(null)
   const price = Number(product.price)
@@ -50,6 +52,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
     setCustomerQuery(''); setCustomers([]); setSelectedCustomer(null)
     setCustomerPickerOpen(false); setAddCustomerOpen(false)
     setDiscountType('value'); setDiscountValue('0'); setPaidAmount(''); setPaymentMethod('upi')
+    setSaleDate(arenaDate(new Date()))
     setNotes(''); setRequestId(null)
   }
 
@@ -93,6 +96,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
         requestId: key,
         accessoryId: product.id,
         customerId: selectedCustomer.id,
+        saleDate,
         discountType,
         discountValue: discountNumber,
         paidAmount: amountPaid,
@@ -125,6 +129,10 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
           <div className="font-bold">{product.name}</div>
           <div className="mt-1 text-zinc-400">{product.category} · {money(price)} · {product.stock_quantity} in stock</div>
         </div>
+
+        <label className="block text-sm text-zinc-300">Sale date
+          <Input type="date" required max={arenaDate(new Date())} value={saleDate} onChange={event => setSaleDate(event.target.value)} className={inputClass} />
+        </label>
 
         <div className="space-y-2">
           <Label className="text-sm text-zinc-300">Customer</Label>

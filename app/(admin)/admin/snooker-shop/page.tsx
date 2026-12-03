@@ -14,7 +14,7 @@ type Sale = {
   id: string; sale_number: string; customer_name: string; customer_phone: string; product_name: string
   category: string; unit_price: number; discount_amount: number
   total_amount: number; paid_amount: number; payment_method: string | null
-  payment_status: string; sold_by_label: string; created_at: string
+  payment_status: string; sold_by_label: string; sale_date: string; created_at: string
 }
 const inputClass = 'mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white'
 const money = (value: number) => `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -130,7 +130,7 @@ export default function SnookerShopAdminPage() {
         <table className="w-full text-left text-sm">
           <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Price','Discount','Sale total','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
           <tbody>{sales.map(sale => <tr key={sale.id} className="border-t border-zinc-800">
-            <td className="whitespace-nowrap px-4 py-3"><span className="font-semibold">{sale.sale_number}</span><span className="mt-1 block text-xs text-zinc-500">{new Date(sale.created_at).toLocaleString('en-IN')}</span></td>
+            <td className="whitespace-nowrap px-4 py-3"><span className="font-semibold">{sale.sale_number}</span><span className="mt-1 block text-xs text-zinc-500">Sold {new Date(`${sale.sale_date}T00:00:00`).toLocaleDateString('en-IN')}</span></td>
             <td className="px-4 py-3">{sale.customer_name}<span className="mt-1 block text-xs text-zinc-500">{sale.customer_phone}</span></td>
             <td className="px-4 py-3">{sale.product_name}<span className="mt-1 block text-xs text-zinc-500">{sale.category}</span></td>
             <td className="whitespace-nowrap px-4 py-3">{money(Number(sale.unit_price))}</td>

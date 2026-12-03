@@ -89,6 +89,7 @@ export type AccessorySaleInput = {
   requestId: string
   accessoryId: string
   customerId: string
+  saleDate: string
   discountType: 'value' | 'percentage'
   discountValue: number
   paidAmount: number
@@ -104,6 +105,10 @@ export async function createAccessorySale(input: AccessorySaleInput) {
   if (!/^[0-9a-f-]{36}$/i.test(input.customerId)) {
     return { success: false as const, error: 'Select a customer from the database.' }
   }
+  const parsedSaleDate = new Date(`${input.saleDate}T00:00:00.000Z`)
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(input.saleDate) || Number.isNaN(parsedSaleDate.getTime()) || parsedSaleDate.toISOString().slice(0, 10) !== input.saleDate) {
+    return { success: false as const, error: 'Choose a valid sale date.' }
+  }
   if (!['value', 'percentage'].includes(input.discountType) || !Number.isFinite(input.discountValue) || input.discountValue < 0 ||
       (input.discountType === 'percentage' && input.discountValue > 100) || !Number.isFinite(input.paidAmount) || input.paidAmount < 0) {
     return { success: false as const, error: 'Check the discount and payment amounts.' }
@@ -115,6 +120,7 @@ export async function createAccessorySale(input: AccessorySaleInput) {
   try {
     const { data, error } = await supabaseAdmin.rpc('record_snooker_accessory_sale', {
       p_request_id: input.requestId,
+      p_sale_date: input.saleDate,
       p_customer_id: input.customerId,
       p_accessory_id: input.accessoryId,
       p_discount_type: input.discountType,
@@ -138,7 +144,7 @@ export async function createAccessorySale(input: AccessorySaleInput) {
 export async function getRecentAccessorySales() {
   const actor = await requireStaff()
   const { data, error } = await supabaseAdmin.from('accessory_sales')
-    .select('id,sale_number,customer_name,customer_phone,product_name,category,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,created_at')
+    .select('id,sale_number,customer_name,customer_phone,product_name,category,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,sale_date,created_at')
     .order('created_at', { ascending: false }).limit(100)
   if (error) return { success: false as const, error: 'Could not load accessory sales.', sales: [] }
   const sales: any[] = data || []
