@@ -22,7 +22,7 @@ const navItems = [
   { name: "Timeline", href: "/admin/timeline", icon: Clock },
   { name: "Devices", href: "/admin/devices", icon: Monitor },
   { name: "Food", href: "/admin/food", icon: Utensils },
-  { name: "Snooker Shop", href: "/admin/snooker-shop", icon: ShoppingBag },
+  { name: "Accessories", href: "/admin/snooker-shop", icon: ShoppingBag },
   { name: "Customers", href: "/admin/customers", icon: User2Icon },
   { name: "Subscription", href: "/admin/subscription", icon: Crown },
   { name: "Wallet Credits", href: "/admin/wallet-credits", icon: WalletCards },

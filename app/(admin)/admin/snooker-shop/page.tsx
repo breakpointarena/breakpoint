@@ -89,7 +89,7 @@ export default function SnookerShopAdminPage() {
   return <section className="min-h-full space-y-7 bg-[var(--background)] p-6 text-white md:p-8">
     <div>
       <p className="text-xs font-bold uppercase tracking-[.2em] text-primary">Staff only · Retail inventory</p>
-      <h1 className="mt-2 text-2xl font-black">Snooker Accessories</h1>
+      <h1 className="mt-2 text-2xl font-black">Accessories</h1>
     </div>
 
     <Dialog open={accessoryDialogOpen} onOpenChange={(open) => { setAccessoryDialogOpen(open); if (!open) setEditing(null) }}>
