@@ -5,7 +5,7 @@ import Image from "next/image";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import {
-  LayoutDashboard, Calendar, Monitor, Utensils, Tag,
+  LayoutDashboard, Calendar, Monitor, Utensils, Tag, ShoppingBag,
   PartyPopper, BarChart2, LogOut, ChevronLeft,
   User2Icon, Crown, Clock, Loader2, WalletCards, ReceiptIndianRupee
 } from "lucide-react";
@@ -22,6 +22,7 @@ const navItems = [
   { name: "Timeline", href: "/admin/timeline", icon: Clock },
   { name: "Devices", href: "/admin/devices", icon: Monitor },
   { name: "Food", href: "/admin/food", icon: Utensils },
+  { name: "Snooker Shop", href: "/admin/snooker-shop", icon: ShoppingBag },
   { name: "Customers", href: "/admin/customers", icon: User2Icon },
   { name: "Subscription", href: "/admin/subscription", icon: Crown },
   { name: "Wallet Credits", href: "/admin/wallet-credits", icon: WalletCards },
