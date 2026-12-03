@@ -1,9 +1,12 @@
 'use client'
 
-import { useMemo, useState, useTransition } from 'react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { createCustomerAction } from '@/app/(admin)/admin/customers/actions'
 import {
   Dialog,
   DialogContent,
@@ -13,30 +16,27 @@ import {
   DialogTitle,
   DialogTrigger,
 } from '@/components/ui/dialog'
-import { createAccessorySale, lookupAccessoryCustomer } from '@/app/(admin)/admin/snooker-shop/actions'
+import { ChevronDown, IndianRupee, Percent, Search, UserPlus } from 'lucide-react'
+import { createAccessorySale, searchAccessoryCustomers } from '@/app/(admin)/admin/snooker-shop/actions'
 
 type Product = { id: string; name: string; category: string; price: number; stock_quantity: number }
-const cueCategories = new Set(['Snooker Cues', 'Pool Cues', 'Cues', 'Cue & Case Sets'])
-const normalisePhone = (value: string) => {
-  const digits = value.replace(/\D/g, '')
-  return digits.length === 12 && digits.startsWith('91') ? digits.slice(-10) : digits
-}
+type Customer = { id: string; name: string; phone: string }
 const inputClass = 'mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white'
 const money = (value: number) => `₹${value.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
 export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Product; onSaleRecorded: () => void }) {
   const [open, setOpen] = useState(false)
   const [pending, startTransition] = useTransition()
-  const [customerName, setCustomerName] = useState('')
-  const [customerPhone, setCustomerPhone] = useState('')
-  const [customerEmail, setCustomerEmail] = useState('')
-  const [customerState, setCustomerState] = useState<'unchecked' | 'existing' | 'new'>('unchecked')
-  const [checkingCustomer, setCheckingCustomer] = useState(false)
+  const [customerQuery, setCustomerQuery] = useState('')
+  const [customers, setCustomers] = useState<Customer[]>([])
+  const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
+  const [searchingCustomers, setSearchingCustomers] = useState(false)
+  const [customerPickerOpen, setCustomerPickerOpen] = useState(false)
+  const [addCustomerOpen, setAddCustomerOpen] = useState(false)
   const [discountType, setDiscountType] = useState<'value' | 'percentage'>('value')
   const [discountValue, setDiscountValue] = useState('0')
   const [paidAmount, setPaidAmount] = useState('')
   const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'other'>('cash')
-  const [serialNumber, setSerialNumber] = useState('')
   const [notes, setNotes] = useState('')
   const [requestId, setRequestId] = useState<string | null>(null)
   const price = Number(product.price)
@@ -46,40 +46,43 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
     return Math.round((discountType === 'percentage' ? price * discountNumber / 100 : discountNumber) * 100) / 100
   }, [discountNumber, discountType, price])
   const total = Math.max(0, Math.round((price - discountAmount) * 100) / 100)
-  const needsSerial = cueCategories.has(product.category)
-
   const reset = () => {
-    setCustomerName(''); setCustomerPhone(''); setCustomerEmail(''); setCustomerState('unchecked')
+    setCustomerQuery(''); setCustomers([]); setSelectedCustomer(null)
+    setCustomerPickerOpen(false); setAddCustomerOpen(false)
     setDiscountType('value'); setDiscountValue('0'); setPaidAmount(''); setPaymentMethod('cash')
-    setSerialNumber(''); setNotes(''); setRequestId(null)
+    setNotes(''); setRequestId(null)
   }
 
-  const checkCustomer = async () => {
-    const phone = normalisePhone(customerPhone)
-    if (phone.length !== 10) {
-      setCustomerState('unchecked')
-      return
-    }
-    setCheckingCustomer(true)
-    const result = await lookupAccessoryCustomer(phone)
-    setCheckingCustomer(false)
-    if (!result.success) {
-      toast.error(result.error)
-      return
-    }
-    if (result.customer) {
-      setCustomerName(result.customer.name || '')
-      setCustomerEmail(result.customer.email || '')
-      setCustomerState('existing')
-    } else {
-      setCustomerState('new')
-    }
+  useEffect(() => {
+    if (customerQuery.trim().length < 2 || selectedCustomer) { setCustomers([]); setSearchingCustomers(false); return }
+    let active = true
+    const timer = setTimeout(async () => {
+      setSearchingCustomers(true)
+      const result = await searchAccessoryCustomers(customerQuery)
+      if (!active) return
+      setSearchingCustomers(false)
+      if (!result.success) { toast.error(result.error); return }
+      setCustomers(result.customers as Customer[])
+    }, 250)
+    return () => { active = false; clearTimeout(timer) }
+  }, [customerQuery, selectedCustomer])
+
+  const addCustomer = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    const result = await createCustomerAction({ name: String(form.get('name') || ''), phone: String(form.get('phone') || ''), email: '' })
+    if (!result.success) { toast.error('Could not add customer', { description: result.error }); return }
+    const customer = result.customer as Customer
+    setSelectedCustomer(customer)
+    setCustomerPickerOpen(false)
+    setAddCustomerOpen(false)
+    toast.success('Customer added and selected')
   }
 
   const submit = (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault()
-    if (needsSerial && !serialNumber.trim()) {
-      toast.error('Enter the cue serial number to register it to the customer.')
+    if (!selectedCustomer) {
+      toast.error('Select a customer from the customer database.')
       return
     }
     const amountPaid = Number(paidAmount === '' ? total : paidAmount)
@@ -89,12 +92,9 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
       const result = await createAccessorySale({
         requestId: key,
         accessoryId: product.id,
-        customerName,
-        customerPhone,
-        customerEmail,
+        customerId: selectedCustomer.id,
         discountType,
         discountValue: discountNumber,
-        serialNumber,
         paidAmount: amountPaid,
         paymentMethod: amountPaid > 0 ? paymentMethod : null,
         notes,
@@ -103,7 +103,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
         toast.error('Could not record sale', { description: result.error })
         return
       }
-      toast.success(`Sale ${result.sale.sale_number} registered to ${customerName}`, {
+      toast.success(`Sale ${result.sale.sale_number} registered to ${selectedCustomer.name}`, {
         description: `${money(Number(result.sale.total_amount))} after ${money(Number(result.sale.discount_amount))} discount`,
       })
       reset()
@@ -119,7 +119,6 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
     <DialogContent className="max-h-[90dvh] overflow-y-auto border-zinc-800 bg-zinc-950 text-white sm:max-w-xl">
       <DialogHeader>
         <DialogTitle>Register accessory sale</DialogTitle>
-        <DialogDescription className="text-zinc-400">Record the customer, discount, payment, and cue serial number. Stock updates when the sale is saved.</DialogDescription>
       </DialogHeader>
       <form onSubmit={submit} className="space-y-4">
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-3 text-sm">
@@ -127,32 +126,31 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
           <div className="mt-1 text-zinc-400">{product.category} · {money(price)} · {product.stock_quantity} in stock</div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm text-zinc-300">Customer phone
-            <Input required inputMode="tel" maxLength={14} value={customerPhone} onChange={(event) => { setCustomerPhone(event.target.value); setCustomerState('unchecked') }} onBlur={checkCustomer} className={inputClass} placeholder="10-digit phone" />
-            <span className="mt-1 block text-xs text-zinc-500">{checkingCustomer ? 'Looking up customer…' : customerState === 'existing' ? 'Existing customer found' : customerState === 'new' ? 'New customer; profile will be created' : 'We’ll find or create their customer profile.'}</span>
-          </label>
-          <label className="text-sm text-zinc-300">Customer name
-            <Input required minLength={2} maxLength={100} value={customerName} onChange={(event) => setCustomerName(event.target.value)} className={inputClass} />
-          </label>
-          <label className="text-sm text-zinc-300 sm:col-span-2">Email (optional)
-            <Input type="email" value={customerEmail} onChange={(event) => setCustomerEmail(event.target.value)} className={inputClass} />
-          </label>
+        <div className="space-y-2">
+          <Label className="text-sm text-zinc-300">Customer</Label>
+          <div className="flex gap-2">
+            <Popover open={customerPickerOpen} onOpenChange={(value) => { setCustomerPickerOpen(value); if (!value) setCustomerQuery('') }}>
+              <PopoverTrigger asChild><Button type="button" variant="outline" className="min-w-0 flex-1 justify-between border-zinc-700 bg-zinc-900 text-left text-white"><span className="truncate">{selectedCustomer ? `${selectedCustomer.name} · ${selectedCustomer.phone}` : 'Select customer'}</span><ChevronDown className="ml-2 h-4 w-4 shrink-0" /></Button></PopoverTrigger>
+              <PopoverContent side="bottom" align="start" sideOffset={4} className="z-[80] w-[var(--radix-popover-trigger-width)] min-w-[var(--radix-popover-trigger-width)] border-zinc-700 bg-zinc-950 p-2 text-white">
+                <div className="relative"><Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" /><Input autoFocus value={customerQuery} onChange={event => setCustomerQuery(event.target.value)} placeholder="Search name or phone..." className="h-9 w-full border-zinc-700 bg-zinc-900 pl-9 text-white" /></div>
+                <div className="mt-2 max-h-[40vh] min-h-0 overflow-y-auto">
+                  {searchingCustomers ? <p className="p-3 text-center text-sm text-zinc-400">Searching customers…</p> : customers.length ? customers.map(customer => <button key={customer.id} type="button" onClick={() => { setSelectedCustomer(customer); setCustomerPickerOpen(false); setCustomerQuery('') }} className="flex w-full flex-col rounded px-3 py-2 text-left hover:bg-zinc-800"><span className="text-sm font-semibold">{customer.name}</span><span className="text-xs text-zinc-400">{customer.phone}</span></button>) : <p className="p-3 text-center text-xs text-zinc-400">{customerQuery.trim().length < 2 ? 'Type at least 2 characters to search.' : 'No matching customer. Use + to create a profile.'}</p>}
+                </div>
+              </PopoverContent>
+            </Popover>
+            {selectedCustomer && <Button type="button" variant="outline" onClick={() => setSelectedCustomer(null)} className="border-zinc-700">Change</Button>}
+            <Button type="button" variant="outline" size="icon" aria-label="Create customer" title="Create customer" onClick={() => setAddCustomerOpen(true)} className="border-primary/40 text-primary"><UserPlus className="h-4 w-4" /></Button>
+          </div>
+          <Dialog open={addCustomerOpen} onOpenChange={setAddCustomerOpen}><DialogContent className="border-zinc-800 bg-zinc-950 text-white sm:max-w-md"><DialogHeader><DialogTitle>Add customer</DialogTitle><DialogDescription className="text-zinc-400">Create a customer profile and select it for this sale.</DialogDescription></DialogHeader><form onSubmit={addCustomer} className="space-y-4"><label className="block text-sm text-zinc-300">Name<Input name="name" required maxLength={100} className={inputClass} /></label><label className="block text-sm text-zinc-300">Mobile number<Input name="phone" required type="tel" inputMode="numeric" maxLength={15} className={inputClass} /></label><DialogFooter><Button type="submit" className="bg-primary font-bold text-black"><UserPlus className="mr-2 h-4 w-4" />Create customer</Button></DialogFooter></form></DialogContent></Dialog>
         </div>
 
-        {needsSerial && <label className="block text-sm text-zinc-300">Cue serial number <span className="text-red-400">*</span>
-          <Input required maxLength={100} value={serialNumber} onChange={(event) => setSerialNumber(event.target.value)} className={inputClass} placeholder="Enter the serial printed on the cue" />
-        </label>}
-
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm text-zinc-300">Discount type
-            <select value={discountType} onChange={(event) => { setDiscountType(event.target.value as 'value' | 'percentage'); setPaidAmount('') }} className={inputClass}>
-              <option value="value">Fixed amount (₹)</option><option value="percentage">Percentage (%)</option>
-            </select>
-          </label>
-          <label className="text-sm text-zinc-300">Discount value
-            <Input type="number" min="0" max={discountType === 'percentage' ? '100' : undefined} step="0.01" value={discountValue} onChange={(event) => { setDiscountValue(event.target.value); setPaidAmount('') }} className={inputClass} />
-          </label>
+        <div className="space-y-2">
+          <Label className="text-sm text-zinc-300">Discount</Label>
+          <div className="flex gap-3">
+            <Input aria-label={discountType === 'value' ? 'Discount in rupees' : 'Discount percentage'} type="number" min="0" max={discountType === 'percentage' ? '100' : undefined} step="0.01" value={discountValue} onChange={(event) => { setDiscountValue(event.target.value); setPaidAmount('') }} className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white" />
+            <Button type="button" variant="outline" aria-pressed={discountType === 'value'} onClick={() => { setDiscountType('value'); setPaidAmount('') }} className={`h-10 shrink-0 gap-1.5 px-3 ${discountType === 'value' ? 'border-primary bg-primary/15 text-primary' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}><IndianRupee className="h-4 w-4" /><span>Amount</span></Button>
+            <Button type="button" variant="outline" aria-pressed={discountType === 'percentage'} onClick={() => { setDiscountType('percentage'); setPaidAmount('') }} className={`h-10 shrink-0 gap-1.5 px-3 ${discountType === 'percentage' ? 'border-primary bg-primary/15 text-primary' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}><Percent className="h-4 w-4" /><span>Percent</span></Button>
+          </div>
         </div>
 
         <div className="space-y-1 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm">
@@ -176,7 +174,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
         </label>
         <DialogFooter>
           <Button type="button" variant="ghost" onClick={() => setOpen(false)} disabled={pending}>Cancel</Button>
-          <Button type="submit" disabled={pending || checkingCustomer} className="bg-primary font-bold text-black">{pending ? 'Saving sale…' : 'Register sale'}</Button>
+          <Button type="submit" disabled={pending || !selectedCustomer} className="bg-primary font-bold text-black">{pending ? 'Saving sale…' : 'Register sale'}</Button>
         </DialogFooter>
       </form>
     </DialogContent>

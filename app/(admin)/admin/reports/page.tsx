@@ -601,6 +601,13 @@ export default function AdminReportsPage() {
                   </div>
                 </Card>
 
+                <Card className="bg-gradient-to-br from-violet-500/10 to-violet-600/5 border-violet-500/20 p-5">
+                  <div className="flex items-start justify-between">
+                    <div><p className="mb-1 text-xs font-black uppercase text-violet-300/80">Snooker Accessories</p><h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.accessoryRevenue || 0} duration={1300} /></h3></div>
+                    <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300"><ShoppingBag className="h-5 w-5" /></div>
+                  </div>
+                </Card>
+
                 <Card className="bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border-emerald-500/20 p-5">
                   <div className="flex items-start justify-between">
                     <div>
@@ -1078,6 +1085,7 @@ export default function AdminReportsPage() {
                         <CurrencyCountUp amount={revenueData.summary.walletRevenue || 0} duration={1200} />
                       </span>
                     </div>
+                    <div className="flex justify-between"><span className="text-data-placeholder">Snooker Accessories:</span><span className="font-bold text-white"><CurrencyCountUp amount={revenueData.summary.accessoryRevenue || 0} duration={1200} /></span></div>
                   </div>
                 </Card>
 
@@ -1226,13 +1234,13 @@ export default function AdminReportsPage() {
                       className="p-4 bg-[var(--background)] border border-[#27272a] rounded-lg"
                     >
                       <p className="text-xs font-black uppercase text-white mb-2">
-                        {source.source === "event_registration" ? "Event Registrations" : source.source === "wallet_online" ? "Online Wallet Top-Ups" : source.source === "wallet_admin" ? "Admin Wallet Sales" : source.source === "walk-in" ? "Walk-In Booking" : "Pre-Booking"}
+                        {source.source === "snooker_accessory_sales" ? "Snooker Accessories" : source.source === "event_registration" ? "Event Registrations" : source.source === "wallet_online" ? "Online Wallet Top-Ups" : source.source === "wallet_admin" ? "Admin Wallet Sales" : source.source === "walk-in" ? "Walk-In Booking" : "Pre-Booking"}
                       </p>
                       <h4 className="text-xl font-black text-primary mb-1">
                         <CurrencyCountUp amount={source.totalRevenue} duration={1200} />
                       </h4>
                       <p className="text-xs text-data-placeholder">
-                        <CountUp end={source.transactionCount || source.bookingCount} duration={800} /> {source.source === "event_registration" ? "payments" : source.source.startsWith("wallet_") ? "sales" : "bookings"}
+                        <CountUp end={source.transactionCount || source.bookingCount} duration={800} /> {source.source === "event_registration" ? "payments" : source.source.startsWith("wallet_") || source.source === "snooker_accessory_sales" ? "sales" : "bookings"}
                       </p>
                     </div>
                   ))}
@@ -1345,6 +1353,7 @@ export default function AdminReportsPage() {
                               style={{ width: `${(day.walletRevenue / day.totalRevenue) * percentage}%` }}
                             />
                             <div className="bg-emerald-500 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.eventRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            <div className="bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.accessoryRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
                           </div>
                         </div>
                         <div className="flex justify-between text-xs mt-1">
@@ -1358,6 +1367,7 @@ export default function AdminReportsPage() {
                             Wallet: <CurrencyCountUp amount={day.walletRevenue || 0} duration={800} />
                           </span>
                           <span className="text-emerald-400">Events: <CurrencyCountUp amount={day.eventRevenue || 0} duration={800} /></span>
+                          <span className="text-violet-300">Accessories: <CurrencyCountUp amount={day.accessoryRevenue || 0} duration={800} /></span>
                         </div>
                       </div>
                     );

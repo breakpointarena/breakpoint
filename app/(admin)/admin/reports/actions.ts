@@ -506,6 +506,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
       { data: onlineWalletOrders, error: onlineWalletError },
       { data: adminWalletSales, error: adminWalletError },
       { data: eventRegistrationPayments, error: eventRegistrationPaymentsError },
+      { data: accessorySales, error: accessorySalesError },
     ] = await Promise.all([
       supabaseAdmin
         .from('payment_orders')
@@ -522,10 +523,14 @@ export async function getRevenueReports(filters?: ReportFilters) {
       supabaseAdmin
         .from('event_registration_payments')
         .select('id, amount, entry_type, payment_method, paid_at'),
+      supabaseAdmin
+        .from('accessory_sales')
+        .select('id, paid_amount, discount_amount, payment_method, created_at'),
     ]);
     if (onlineWalletError) throw onlineWalletError;
     if (adminWalletError) throw adminWalletError;
     if (eventRegistrationPaymentsError) throw eventRegistrationPaymentsError;
+    if (accessorySalesError) throw accessorySalesError;
 
     const reportDate = bookingRevenueDate;
 
@@ -564,6 +569,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
     const walletOnlineSales = (onlineWalletOrders || []).filter((row: any) => isInDateRange(row.paid_at));
     const walletAdminSales = (adminWalletSales || []).filter((row: any) => isInDateRange(row.created_at));
     const eventPayments = (eventRegistrationPayments || []).filter((row: any) => isInDateRange(row.paid_at));
+    const accessorySalesInRange = (accessorySales || []).filter((row: any) => isInDateRange(row.created_at));
 
     /**
      * Money actually received. Every revenue figure is measured over these, so
@@ -630,7 +636,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
       0
     );
 
-    const totalDiscountsGiven = activeData.reduce((sum: number, booking: any) =>
+    let totalDiscountsGiven = activeData.reduce((sum: number, booking: any) =>
       sum + Number(booking.subscription_discount || 0)
         + Number(booking.promo_discount || 0)
         + Number(booking.happy_hour_discount || 0)
@@ -643,6 +649,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
     let foodRevenue = 0;
     let walletRevenue = 0;
     let eventRevenue = 0;
+    let accessoryRevenue = 0;
     /** Received beyond anything charged, so it belongs to neither half above. */
     let unallocatedRevenue = 0;
 
@@ -667,6 +674,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
       foodRevenue: number;
       walletRevenue: number;
       eventRevenue: number;
+      accessoryRevenue: number;
       totalRevenue: number;
     }> = {};
 
@@ -725,6 +733,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
           foodRevenue: 0,
           walletRevenue: 0,
           eventRevenue: 0,
+          accessoryRevenue: 0,
           totalRevenue: 0
         };
       }
@@ -765,6 +774,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
           foodRevenue: 0,
           walletRevenue: 0,
           eventRevenue: 0,
+          accessoryRevenue: 0,
           totalRevenue: 0,
         };
       }
@@ -789,9 +799,32 @@ export async function getRevenueReports(filters?: ReportFilters) {
       sourceBreakdown[source].transactionCount += 1;
 
       if (!dailyRevenue[date]) dailyRevenue[date] = {
-        date, deviceRevenue: 0, foodRevenue: 0, walletRevenue: 0, eventRevenue: 0, totalRevenue: 0,
+        date, deviceRevenue: 0, foodRevenue: 0, walletRevenue: 0, eventRevenue: 0, accessoryRevenue: 0, totalRevenue: 0,
       };
       dailyRevenue[date].eventRevenue += amount;
+      dailyRevenue[date].totalRevenue += amount;
+    };
+
+    const addAccessorySaleRevenue = (sale: any) => {
+      const amount = Number(sale.paid_amount || 0);
+      const date = arenaDate(new Date(sale.created_at));
+      if (!Number.isFinite(amount) || amount < 0 || !date) return;
+      totalDiscountsGiven += Number(sale.discount_amount || 0);
+      totalRevenue += amount;
+      accessoryRevenue += amount;
+      if (sale.payment_method === 'cash') totalCash += amount;
+      else if (sale.payment_method === 'card') totalCard += amount;
+      else if (sale.payment_method === 'upi') totalUpi += amount;
+
+      const source = 'snooker_accessory_sales';
+      if (!sourceBreakdown[source]) sourceBreakdown[source] = { source, totalRevenue: 0, bookingCount: 0, transactionCount: 0 };
+      sourceBreakdown[source].totalRevenue += amount;
+      sourceBreakdown[source].transactionCount += 1;
+
+      if (!dailyRevenue[date]) dailyRevenue[date] = {
+        date, deviceRevenue: 0, foodRevenue: 0, walletRevenue: 0, eventRevenue: 0, accessoryRevenue: 0, totalRevenue: 0,
+      };
+      dailyRevenue[date].accessoryRevenue += amount;
       dailyRevenue[date].totalRevenue += amount;
     };
 
@@ -812,6 +845,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
       });
     });
     eventPayments.forEach(addEventPaymentRevenue);
+    accessorySalesInRange.forEach(addAccessorySaleRevenue);
 
     const sourceBreakdownArray = Object.values(sourceBreakdown)
       .sort((a, b) => b.totalRevenue - a.totalRevenue);
@@ -827,6 +861,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
         foodRevenue,
         walletRevenue,
         eventRevenue,
+        accessoryRevenue,
         totalDiscountsGiven,
         walletTopUps: walletOnlineSales.length + walletAdminSales.length,
         // Bookings that produced revenue. Left as it was, on purpose: the
@@ -932,6 +967,7 @@ export async function getMonthlyRevenueReports(fromMonth?: string, toMonth?: str
         foodRevenue: 0,
         walletRevenue: 0,
         eventRevenue: 0,
+        accessoryRevenue: 0,
       };
     });
     const byMonth = new Map(months.map((item) => [item.month, item]));
@@ -944,6 +980,7 @@ export async function getMonthlyRevenueReports(fromMonth?: string, toMonth?: str
       bucket.foodRevenue += Number(dayRevenue.foodRevenue || 0);
       bucket.walletRevenue += Number(dayRevenue.walletRevenue || 0);
       bucket.eventRevenue += Number(dayRevenue.eventRevenue || 0);
+      bucket.accessoryRevenue += Number(dayRevenue.accessoryRevenue || 0);
     }
 
     const currentKey = toKey;
@@ -1005,6 +1042,7 @@ export async function getDashboardSummary(filters?: ReportFilters) {
         foodRevenue: revenueResult.summary?.foodRevenue || 0,
         walletRevenue: revenueResult.summary?.walletRevenue || 0,
         eventRevenue: revenueResult.summary?.eventRevenue || 0,
+        accessoryRevenue: revenueResult.summary?.accessoryRevenue || 0,
         totalDiscountsGiven: revenueResult.summary?.totalDiscountsGiven || 0,
         totalBookings: revenueResult.summary?.totalBookings || 0,
         averageRevenuePerBooking: revenueResult.summary?.averageRevenuePerBooking || 0,

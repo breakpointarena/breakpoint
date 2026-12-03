@@ -16,6 +16,8 @@ type MonthRevenue = {
   deviceRevenue: number;
   foodRevenue: number;
   walletRevenue: number;
+  eventRevenue: number;
+  accessoryRevenue: number;
 };
 
 type MonthlyReport = {
@@ -36,6 +38,8 @@ const SERIES = [
   { key: "deviceRevenue", label: "Devices", color: "bg-primary" },
   { key: "foodRevenue", label: "Food", color: "bg-amber-400" },
   { key: "walletRevenue", label: "Wallet top-ups", color: "bg-sky-400" },
+  { key: "eventRevenue", label: "Events", color: "bg-emerald-500" },
+  { key: "accessoryRevenue", label: "Snooker accessories", color: "bg-violet-400" },
 ] as const;
 
 export function MonthlyAnalyticsTab({ report: initialReport }: { report: MonthlyReport }) {
@@ -136,7 +140,7 @@ export function MonthlyAnalyticsTab({ report: initialReport }: { report: Monthly
                 <span className={`h-2.5 w-2.5 rounded-sm ${series.color}`} /> {series.label}
               </span>
             ))}
-            {report.months.some((month) => month.totalRevenue > month.deviceRevenue + month.foodRevenue + month.walletRevenue) && (
+            {report.months.some((month) => month.totalRevenue > month.deviceRevenue + month.foodRevenue + month.walletRevenue + month.eventRevenue + month.accessoryRevenue) && (
               <span className="flex items-center gap-2 text-xs text-secondary-content">
                 <span className="h-2.5 w-2.5 rounded-sm bg-zinc-400" /> Other
               </span>
@@ -162,10 +166,12 @@ export function MonthlyAnalyticsTab({ report: initialReport }: { report: Monthly
                 </span>
                 <span className="flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t-sm" style={{ height: `${totalHeight}%` }}>
                   {month.walletRevenue > 0 && <span className="min-h-[2px] bg-sky-400" style={{ height: `${(month.walletRevenue / month.totalRevenue) * 100}%` }} />}
+                  {month.eventRevenue > 0 && <span className="min-h-[2px] bg-emerald-500" style={{ height: `${(month.eventRevenue / month.totalRevenue) * 100}%` }} />}
+                  {month.accessoryRevenue > 0 && <span className="min-h-[2px] bg-violet-400" style={{ height: `${(month.accessoryRevenue / month.totalRevenue) * 100}%` }} />}
                   {month.foodRevenue > 0 && <span className="min-h-[2px] bg-amber-400" style={{ height: `${(month.foodRevenue / month.totalRevenue) * 100}%` }} />}
                   {month.deviceRevenue > 0 && <span className="min-h-[2px] bg-primary" style={{ height: `${(month.deviceRevenue / month.totalRevenue) * 100}%` }} />}
-                  {month.totalRevenue > month.deviceRevenue + month.foodRevenue + month.walletRevenue && (
-                    <span className="min-h-[2px] bg-zinc-400" style={{ height: `${((month.totalRevenue - month.deviceRevenue - month.foodRevenue - month.walletRevenue) / month.totalRevenue) * 100}%` }} />
+                  {month.totalRevenue > month.deviceRevenue + month.foodRevenue + month.walletRevenue + month.eventRevenue + month.accessoryRevenue && (
+                    <span className="min-h-[2px] bg-zinc-400" style={{ height: `${((month.totalRevenue - month.deviceRevenue - month.foodRevenue - month.walletRevenue - month.eventRevenue - month.accessoryRevenue) / month.totalRevenue) * 100}%` }} />
                   )}
                 </span>
                 <span className={`whitespace-nowrap text-[10px] font-bold ${isSelected ? "text-primary" : "text-muted-content"}`}>
@@ -184,6 +190,8 @@ export function MonthlyAnalyticsTab({ report: initialReport }: { report: Monthly
               <span>Devices <strong className="ml-1 text-white">₹{formatCurrency(selected.deviceRevenue)}</strong></span>
               <span>Food <strong className="ml-1 text-white">₹{formatCurrency(selected.foodRevenue)}</strong></span>
               <span>Wallet <strong className="ml-1 text-white">₹{formatCurrency(selected.walletRevenue)}</strong></span>
+              <span>Events <strong className="ml-1 text-white">₹{formatCurrency(selected.eventRevenue)}</strong></span>
+              <span>Accessories <strong className="ml-1 text-white">₹{formatCurrency(selected.accessoryRevenue)}</strong></span>
             </div>
           </div>
           <div className="rounded-lg border border-zinc-800 px-4 py-3 md:text-right">
