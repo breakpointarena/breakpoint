@@ -197,7 +197,7 @@ export default function AdminReportsPage() {
     loadData();
   };
 
-  const setQuickDateRange = (preset: "today" | "7days" | "30days" | "month" | "90days" | "all") => {
+  const setQuickDateRange = (preset: "today" | "yesterday" | "7days" | "30days" | "month" | "90days" | "all") => {
     const today = new Date();
     const todayStr = getLocalDateString(today);
 
@@ -208,6 +208,14 @@ export default function AdminReportsPage() {
         setDateFrom(todayStr);
         setDateTo(todayStr);
         break;
+      case "yesterday": {
+        const yesterday = new Date(today);
+        yesterday.setDate(yesterday.getDate() - 1);
+        const yesterdayStr = getLocalDateString(yesterday);
+        setDateFrom(yesterdayStr);
+        setDateTo(yesterdayStr);
+        break;
+      }
       case "7days":
         const week = new Date(today);
         week.setDate(week.getDate() - 7);
@@ -340,6 +348,18 @@ export default function AdminReportsPage() {
               }`}
             >
               Today
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setQuickDateRange("yesterday")}
+              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
+                activeQuickFilter === "yesterday"
+                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
+                  : "text-primary"
+              }`}
+            >
+              Yesterday
             </Button>
             <Button
               size="sm"
