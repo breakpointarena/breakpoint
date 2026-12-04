@@ -9,10 +9,10 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { AlertTriangle, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react'
 
-type Product = { id: string; name: string; category: string; price: number; stock_quantity: number; description: string; image_url: string | null; status: 'available' | 'hidden' }
+type Product = { id: string; name: string; category: string; price: number; inventory_rate?: number; stock_quantity: number; description: string; image_url: string | null; status: 'available' | 'hidden' }
 type Sale = {
   id: string; sale_number: string; customer_name: string; customer_phone: string; product_name: string
-  category: string; unit_price: number; discount_amount: number
+  category: string; quantity: number; unit_price: number; discount_amount: number
   total_amount: number; paid_amount: number; payment_method: string | null
   payment_status: string; sold_by_label: string; sale_date: string; created_at: string
 }
@@ -22,6 +22,7 @@ const money = (value: number) => `₹${Number(value).toLocaleString('en-IN', { m
 export default function SnookerShopAdminPage() {
   const [products, setProducts] = useState<Product[]>([])
   const [sales, setSales] = useState<Sale[]>([])
+  const [isAdmin, setIsAdmin] = useState(false)
   const [canDeleteSales, setCanDeleteSales] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
   const [accessoryDialogOpen, setAccessoryDialogOpen] = useState(false)
@@ -31,6 +32,7 @@ export default function SnookerShopAdminPage() {
 
   const refresh = async () => {
     const [inventory, recentSales] = await Promise.all([getShopInventory(), getRecentAccessorySales()])
+    setIsAdmin(inventory.isAdmin)
     if (inventory.success) setProducts(inventory.products as Product[])
     if (recentSales.success) {
       setSales(recentSales.sales as Sale[])
@@ -88,17 +90,18 @@ export default function SnookerShopAdminPage() {
 
   return <section className="min-h-full space-y-7 bg-[var(--background)] p-6 text-white md:p-8">
     <div>
-      <p className="text-xs font-bold uppercase tracking-[.2em] text-primary">Staff only · Retail inventory</p>
+      <p className="text-xs font-bold uppercase tracking-[.2em] text-primary">{isAdmin ? 'Admin catalog management' : 'Staff sales'} · Retail inventory</p>
       <h1 className="mt-2 text-2xl font-black">Accessories</h1>
     </div>
 
-    <Dialog open={accessoryDialogOpen} onOpenChange={(open) => { setAccessoryDialogOpen(open); if (!open) setEditing(null) }}>
+    {isAdmin && <Dialog open={accessoryDialogOpen} onOpenChange={(open) => { setAccessoryDialogOpen(open); if (!open) setEditing(null) }}>
       <DialogContent className="max-h-[90dvh] overflow-y-auto border-zinc-800 bg-zinc-950 text-white sm:max-w-2xl">
         <DialogHeader><DialogTitle>{editing ? 'Edit accessory' : 'Add accessory'}</DialogTitle><DialogDescription className="text-zinc-400">Update the internal snooker accessories inventory.</DialogDescription></DialogHeader>
         <form key={editing?.id || 'new'} onSubmit={submit} className="grid gap-4 md:grid-cols-2">
       <label className="text-sm text-zinc-300">Name<input name="name" required defaultValue={editing?.name} className={inputClass} /></label>
       <label className="text-sm text-zinc-300">Category<select name="category" defaultValue={editing?.category || 'Snooker Cues'} className={inputClass}>{['Snooker Cues','Pool Cues','Cues','Cue & Case Sets','Cue Cases','Chalks','Cue Extensions','Cue Tips','Player Accessories','Shaft Care','Spare Shafts','Tip Maintenance','Ball Accessories','Balls','American Pool','Table Accessories','Chalk','Gloves','Tips','Other'].map(x => <option key={x}>{x}</option>)}</select></label>
-      <label className="text-sm text-zinc-300">Price (₹)<input name="price" type="number" min="0.01" step="0.01" required defaultValue={editing?.price} className={inputClass} /></label>
+      <label className="text-sm text-zinc-300">Inventory Rate (INR)<input name="inventory_rate" type="number" min="0" step="0.01" required defaultValue={editing?.inventory_rate ?? 0} className={inputClass} /></label>
+      <label className="text-sm text-zinc-300">Market Selling Price (INR)<input name="price" type="number" min="0.01" step="0.01" required defaultValue={editing?.price} className={inputClass} /></label>
       <label className="text-sm text-zinc-300">Stock<input name="stock_quantity" type="number" min="0" step="1" required defaultValue={editing?.stock_quantity ?? 0} className={inputClass} /></label>
       <label className="text-sm text-zinc-300">Image URL<input name="image_url" type="url" defaultValue={editing?.image_url || ''} className={inputClass} /></label>
       <label className="text-sm text-zinc-300">Description<input name="description" defaultValue={editing?.description} className={inputClass} /></label>
@@ -108,18 +111,49 @@ export default function SnookerShopAdminPage() {
       </div>
         </form>
       </DialogContent>
-    </Dialog>
+    </Dialog>}
 
     <section className="space-y-3">
-      <div className="flex items-center justify-between gap-3"><h2 className="text-lg font-black">Inventory</h2><Button onClick={() => { setEditing(null); setAccessoryDialogOpen(true) }} className="bg-primary font-bold text-black"><Plus className="mr-2 h-4 w-4" />Add accessory</Button></div>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-lg font-black">Inventory</h2>
+        {isAdmin && <Button onClick={() => { setEditing(null); setAccessoryDialogOpen(true) }} className="bg-primary font-bold text-black"><Plus className="mr-2 h-4 w-4" />Add accessory</Button>}
+      </div>
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
-          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Product','Category','Price','Stock','Status','Actions'].map(x => <th key={x} className="px-4 py-3">{x}</th>)}</tr></thead>
-          <tbody>{products.map(item => <tr key={item.id} className="border-t border-zinc-800">
-            <td className="px-4 py-3 font-semibold">{item.name}</td><td className="px-4 py-3">{item.category}</td><td className="px-4 py-3">{money(Number(item.price))}</td>
-            <td className="px-4 py-3">{item.stock_quantity}</td><td className="px-4 py-3 capitalize">{item.status}</td>
-            <td className="flex items-center gap-2 px-4 py-3">{item.status === 'available' && <AccessorySaleDialog product={item} onSaleRecorded={refresh} />}<button type="button" onClick={() => { setEditing(item); setAccessoryDialogOpen(true) }} aria-label={`Edit ${item.name}`} title="Edit" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-primary transition-colors hover:bg-primary/10"><Pencil className="h-4 w-4" /></button><button type="button" onClick={() => toggleProductStatus(item)} aria-label={`${item.status === 'available' ? 'Hide' : 'Show'} ${item.name}`} title={item.status === 'available' ? 'Hide' : 'Show'} className={`inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-white/5 ${item.status === 'available' ? 'text-red-400' : 'text-emerald-400'}`}>{item.status === 'available' ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}</button><button type="button" onClick={() => setDeleteTarget(item)} aria-label={`Delete ${item.name}`} title="Delete" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button></td>
-          </tr>)}{products.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-zinc-500">No accessories in inventory yet.</td></tr>}</tbody>
+          <thead className="bg-zinc-900 text-zinc-400">
+            <tr>
+              <th className="px-4 py-3">Product</th>
+              <th className="px-4 py-3">Category</th>
+              {isAdmin && <th className="px-4 py-3">Inventory Rate</th>}
+              <th className="px-4 py-3">Market Selling Price</th>
+              <th className="px-4 py-3">Stock</th>
+              {isAdmin && <th className="px-4 py-3">Status</th>}
+              <th className="px-4 py-3">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {products.map(item => (
+              <tr key={item.id} className="border-t border-zinc-800">
+                <td className="px-4 py-3 font-semibold">{item.name}</td>
+                <td className="px-4 py-3">{item.category}</td>
+                {isAdmin && <td className="px-4 py-3">{money(Number(item.inventory_rate || 0))}</td>}
+                <td className="px-4 py-3">{money(Number(item.price))}</td>
+                <td className="px-4 py-3">{item.stock_quantity}</td>
+                {isAdmin && <td className="px-4 py-3 capitalize">{item.status}</td>}
+                <td className="flex items-center gap-2 px-4 py-3">
+                  {item.status === 'available' && <AccessorySaleDialog product={item} onSaleRecorded={refresh} />}
+                  {isAdmin && <>
+                    <button type="button" onClick={() => { setEditing(item); setAccessoryDialogOpen(true) }} aria-label={'Edit ' + item.name} title="Edit" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-primary transition-colors hover:bg-primary/10"><Pencil className="h-4 w-4" /></button>
+                    <button type="button" onClick={() => toggleProductStatus(item)} aria-label={'Toggle availability ' + item.name} title={item.status === 'available' ? 'Hide' : 'Show'} className={'inline-flex h-8 w-8 items-center justify-center rounded-md transition-colors hover:bg-white/5 ' + (item.status === 'available' ? 'text-red-400' : 'text-emerald-400')}>
+                      {item.status === 'available' ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                    <button type="button" onClick={() => setDeleteTarget(item)} aria-label={'Delete ' + item.name} title="Delete" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button>
+                  </>}
+                </td>
+              </tr>
+            ))}
+            {products.length === 0 && <tr><td colSpan={isAdmin ? 7 : 5} className="px-4 py-8 text-center text-zinc-500">No accessories in inventory yet.</td></tr>}
+          </tbody>
         </table>
       </div>
     </section>
@@ -128,11 +162,12 @@ export default function SnookerShopAdminPage() {
       <h2 className="text-lg font-black">Recent sales</h2>
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
-          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Price','Discount','Sale total','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
+          <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Qty','Unit price','Discount','Sale total','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
           <tbody>{sales.map(sale => <tr key={sale.id} className="border-t border-zinc-800">
             <td className="whitespace-nowrap px-4 py-3"><span className="font-semibold">{sale.sale_number}</span><span className="mt-1 block text-xs text-zinc-500">Sold {new Date(`${sale.sale_date}T00:00:00`).toLocaleDateString('en-IN')}</span></td>
             <td className="px-4 py-3">{sale.customer_name}<span className="mt-1 block text-xs text-zinc-500">{sale.customer_phone}</span></td>
             <td className="px-4 py-3">{sale.product_name}<span className="mt-1 block text-xs text-zinc-500">{sale.category}</span></td>
+            <td className="whitespace-nowrap px-4 py-3">{sale.quantity}</td>
             <td className="whitespace-nowrap px-4 py-3">{money(Number(sale.unit_price))}</td>
             <td className="whitespace-nowrap px-4 py-3 text-emerald-300">−{money(Number(sale.discount_amount))}</td>
             <td className="whitespace-nowrap px-4 py-3 font-bold">{money(Number(sale.total_amount))}</td>
@@ -140,12 +175,12 @@ export default function SnookerShopAdminPage() {
             <td className="whitespace-nowrap px-4 py-3 capitalize">{sale.payment_status}</td>
             <td className="px-4 py-3 text-zinc-400">{sale.sold_by_label}</td>
             {canDeleteSales && <td className="px-4 py-3"><button type="button" onClick={() => setSaleDeleteTarget(sale)} aria-label={`Delete sale ${sale.sale_number}`} title="Delete sale" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button></td>}
-          </tr>)}{sales.length === 0 && <tr><td colSpan={canDeleteSales ? 10 : 9} className="px-4 py-8 text-center text-zinc-500">No accessory sales recorded yet.</td></tr>}</tbody>
+          </tr>)}{sales.length === 0 && <tr><td colSpan={canDeleteSales ? 11 : 10} className="px-4 py-8 text-center text-zinc-500">No accessory sales recorded yet.</td></tr>}</tbody>
         </table>
       </div>
     </section>
 
-    <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !pending) setDeleteTarget(null) }}>
+    {isAdmin && <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !pending) setDeleteTarget(null) }}>
       <AlertDialogContent className="border-zinc-800 bg-zinc-950 text-white">
         <AlertDialogHeader>
           <AlertDialogTitle className="flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-red-400" />Delete accessory?</AlertDialogTitle>
@@ -156,7 +191,7 @@ export default function SnookerShopAdminPage() {
           <AlertDialogAction disabled={pending} onClick={(event) => { event.preventDefault(); confirmDeleteAccessory() }} className="bg-red-500 font-bold text-white hover:bg-red-400">{pending ? 'Deleting…' : 'Delete accessory'}</AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>
-    </AlertDialog>
+    </AlertDialog>}
 
     <AlertDialog open={Boolean(saleDeleteTarget)} onOpenChange={(open) => { if (!open && !pending) setSaleDeleteTarget(null) }}>
       <AlertDialogContent className="border-zinc-800 bg-zinc-950 text-white">

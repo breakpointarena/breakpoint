@@ -8,6 +8,7 @@ import { Trash2, Edit2, Plus } from 'lucide-react'
 import { toast } from 'sonner'
 import { getExpenses, addExpense, updateExpense, deleteExpense, type Expense } from '@/app/(admin)/admin/reports/actions'
 import { ExpenseEntryForm } from '@/components/admin/expenses/ExpenseEntryForm'
+import { getUserRole } from '@/lib/auth/roles'
 import type { ExpenseSubmissionInput } from '@/lib/expenses/types'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '@/components/ui/dialog'
 import {
@@ -32,8 +33,14 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
   const [loading, setLoading] = useState(true)
   const [editingExpense, setEditingExpense] = useState<Expense | null>(null)
   const [showAddForm, setShowAddForm] = useState(false)
+  const [isAdmin, setIsAdmin] = useState(false)
 
   const [categoryFilter, setCategoryFilter] = useState<'all' | 'operational' | 'capital'>('all')
+  useEffect(() => {
+    let active = true
+    void getUserRole().then(role => { if (active) setIsAdmin(role === 'admin') })
+    return () => { active = false }
+  }, [])
   useEffect(() => {
     loadExpenses()
   }, [dateFrom, dateTo, categoryFilter])
@@ -281,7 +288,7 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
                             >
                               <Edit2 className="h-3 w-3" />
                             </Button>
-                            <AlertDialog>
+                            {isAdmin && <AlertDialog>
                               <AlertDialogTrigger asChild>
                                 <Button
                                   size="sm"
@@ -310,7 +317,7 @@ export function ExpensesTab({ dateFrom, dateTo }: ExpensesTabProps) {
                                   </AlertDialogAction>
                                 </AlertDialogFooter>
                               </AlertDialogContent>
-                            </AlertDialog>
+                            </AlertDialog>}
                           </div>
                         </td>
                   </tr>
