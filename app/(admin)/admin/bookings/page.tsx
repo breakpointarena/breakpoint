@@ -21,7 +21,7 @@ import { CheckoutModal } from "@/components/admin/bookings/CheckoutModal";
 import { CheckOutSessionDialog, type CheckOutTarget } from "@/components/admin/bookings/CheckOutSessionDialog";
 import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
-import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2 } from "lucide-react";
+import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { useDebounce } from "@/lib/hooks/useDebounce";
@@ -1055,7 +1055,7 @@ export default function AdminBookingsPage() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
         <Card className="bg-[var(--surface)] border-[#27272a] p-4">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-blue-500/10 rounded-lg">
@@ -1089,6 +1089,19 @@ export default function AdminBookingsPage() {
               <p className="text-label text-muted-content">Business Revenue</p>
               <p className="text-xl font-black text-primary"><RevealAmount amount={stats?.businessDayRevenue || 0} label="business revenue" /></p>
               <p className="mt-1 text-[10px] text-muted-content">{stats?.businessWindowLabel || "8 AM – 8 AM IST"}</p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="bg-[var(--surface)] border-[#27272a] p-4">
+          <div className="flex items-center gap-3">
+            <div className="p-2 bg-violet-500/10 rounded-lg">
+              <ShoppingBag className="h-5 w-5 text-violet-400" />
+            </div>
+            <div>
+              <p className="text-label text-muted-content">Accessory Revenue</p>
+              <p className="text-xl font-black text-violet-400"><RevealAmount amount={stats?.accessoryRevenueToday || 0} label="accessory revenue" /></p>
+              <p className="mt-1 text-[10px] text-muted-content">Same 8 AM–8 AM IST window</p>
             </div>
           </div>
         </Card>

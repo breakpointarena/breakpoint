@@ -2343,6 +2343,7 @@ export async function getBookingStats(
     const [
       { data: businessDayBookings, error: businessDayBookingsError },
       { data: walletTopUps, error: walletTopUpsError },
+      { data: accessorySales, error: accessorySalesError },
     ] = await Promise.all([
       supabaseAdmin
         .from("bookings")
@@ -2357,10 +2358,17 @@ export async function getBookingStats(
         .gt("paid_amount", 0)
         .gte("created_at", new Date(revenueWindowStartMs).toISOString())
         .lt("created_at", new Date(revenueWindowEndMs).toISOString()),
+      supabaseAdmin
+        .from("accessory_sales")
+        .select("paid_amount")
+        .gt("paid_amount", 0)
+        .gte("created_at", new Date(revenueWindowStartMs).toISOString())
+        .lt("created_at", new Date(revenueWindowEndMs).toISOString()),
     ]);
 
     if (businessDayBookingsError) throw businessDayBookingsError;
     if (walletTopUpsError) throw walletTopUpsError;
+    if (accessorySalesError) throw accessorySalesError;
 
     // Attribute booking revenue to the scheduled session's business day. This
     // keeps late-night sessions together across midnight and prevents a later
@@ -2379,7 +2387,10 @@ export async function getBookingStats(
     const walletRevenueToday = (walletTopUps || []).reduce((sum: number, sale: any) => {
       return sum + Number(sale.paid_amount || 0);
     }, 0);
-    const businessDayRevenue = bookingRevenueToday + walletRevenueToday;
+    const accessoryRevenueToday = (accessorySales || []).reduce((sum: number, sale: any) => {
+      return sum + Number(sale.paid_amount || 0);
+    }, 0);
+    const businessDayRevenue = bookingRevenueToday + walletRevenueToday + accessoryRevenueToday;
 
     // Group by status
     const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
@@ -2397,6 +2408,7 @@ export async function getBookingStats(
         cancelled: grouped.cancelled || 0,
         locked: grouped.locked || 0,
         businessDayRevenue,
+        accessoryRevenueToday,
         businessWindowLabel
       }
     };
