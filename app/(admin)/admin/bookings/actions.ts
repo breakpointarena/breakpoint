@@ -2390,7 +2390,7 @@ export async function getBookingStats(
     const accessoryRevenueToday = (accessorySales || []).reduce((sum: number, sale: any) => {
       return sum + Number(sale.paid_amount || 0);
     }, 0);
-    const businessDayRevenue = bookingRevenueToday + walletRevenueToday + accessoryRevenueToday;
+    const businessDayRevenue = bookingRevenueToday + walletRevenueToday;
 
     // Group by status
     const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
