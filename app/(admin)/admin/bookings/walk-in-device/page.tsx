@@ -24,18 +24,20 @@ import {
   Clock,
   AlertCircle
 } from "lucide-react";
+import { getDeviceTypesWithAvailability } from "@/app/(customer)/booking/actions";
 import { toast } from "sonner";
-import {
-  getDeviceTypesWithAvailability,
-  getSlotOccupancy
-} from "@/app/(customer)/booking/actions";
 import { availableStartMinutes, type DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import { formatMinutesTo12Hour } from "@/lib/utils/timeSlots";
 import {
+  requiresIndividualStationSelection,
+  stationDisplayLabel
+} from "@/lib/bookings/stationSelection";
+import {
   createWalkInBooking,
   createWalkInSession,
+  getAdminSlotOccupancy,
+  getStationOptionsForTypes,
   getWalkInDeviceAvailability,
-  getWalkInStationOptions,
   lookupWalkInCustomer,
   type WalkInDeviceAvailability
 } from "../actions";
@@ -90,11 +92,11 @@ export default function WalkInBookingPage() {
   const [selectedDeviceType, setSelectedDeviceType] = useState<any>(null);
   const [loadingDevices, setLoadingDevices] = useState(true);
   const [deviceLoadError, setDeviceLoadError] = useState<string | null>(null);
-  const [walkInStations, setWalkInStations] = useState<Array<{
+  const [stationsByType, setStationsByType] = useState<Record<string, Array<{
     id: string;
     station_number: string;
     isOccupied: boolean;
-  }>>([]);
+  }>>>({});
   const [selectedWalkInStationId, setSelectedWalkInStationId] = useState("");
   const [loadingWalkInStations, setLoadingWalkInStations] = useState(false);
 
@@ -324,9 +326,11 @@ export default function WalkInBookingPage() {
   }, []);
 
   useEffect(() => {
-    const mediumType = deviceTypes.find((deviceType) => deviceType.name === "medium_snooker");
-    if (mode !== "session" || !mediumType) {
-      setWalkInStations([]);
+    const multiStationIds = deviceTypes
+      .filter((deviceType) => requiresIndividualStationSelection(deviceType.name))
+      .map((deviceType) => deviceType.id as string);
+    if (multiStationIds.length === 0) {
+      setStationsByType({});
       setSelectedWalkInStationId("");
       setLoadingWalkInStations(false);
       return;
@@ -334,24 +338,24 @@ export default function WalkInBookingPage() {
 
     let cancelled = false;
     setLoadingWalkInStations(true);
-    getWalkInStationOptions(mediumType.id)
+    getStationOptionsForTypes(multiStationIds)
       .then((result) => {
         if (cancelled) return;
         if (!result.success) {
-          setWalkInStations([]);
+          setStationsByType({});
           setSelectedWalkInStationId("");
-          toast.error("Could not load Medium Snooker tables", { description: result.error });
+          toast.error("Could not load individual stations", { description: result.error });
           return;
         }
-        setWalkInStations(result.stations || []);
+        setStationsByType(result.stationsByType || {});
         setSelectedWalkInStationId("");
       })
       .catch((error) => {
         if (!cancelled) {
-          setWalkInStations([]);
+          setStationsByType({});
           setSelectedWalkInStationId("");
-          console.error("Could not load walk-in stations:", error);
-          toast.error("Could not load Medium Snooker tables");
+          console.error("Could not load stations:", error);
+          toast.error("Could not load individual stations");
         }
       })
       .finally(() => {
@@ -370,7 +374,7 @@ export default function WalkInBookingPage() {
       loadAvailability();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedDeviceType, selectedDate]);
+  }, [selectedDeviceType, selectedWalkInStationId, selectedDate]);
 
   // Reset start time if it is no longer available when date/duration changes
   useEffect(() => {
@@ -470,7 +474,11 @@ export default function WalkInBookingPage() {
     const dateString = formatLocalDate(selectedDate);
 
     try {
-      const result = await getSlotOccupancy(dateString, selectedDeviceType.id);
+      const result = await getAdminSlotOccupancy(
+        dateString,
+        selectedDeviceType.id,
+        requiresIndividualStationSelection(selectedDeviceType.name) ? selectedWalkInStationId || null : null
+      );
       setOccupancy(result.success ? result.occupancy : null);
     } catch (err) {
       console.error("Error loading availability:", err);
@@ -484,6 +492,8 @@ export default function WalkInBookingPage() {
     setSelectedDeviceType(deviceType);
     setPlayerCount(deviceType.included_players || 1);
     setSelectedWalkInStationId(stationId || "");
+    setSelectedStartTime(null);
+    setOccupancy(null);
     // A walk-in has no slot to pick: the clock starts when the customer is
     // checked in, so the date and duration step is skipped entirely.
     setStep(mode === "session" ? 3 : 2);
@@ -614,8 +624,8 @@ export default function WalkInBookingPage() {
       toast.error("Invalid Date of Birth", { description: DOB_ERROR });
       return;
     }
-    if (selectedDeviceType?.name === "medium_snooker" && !selectedWalkInStationId) {
-      toast.error("Choose Medium Snooker table 1 or 2");
+    if (requiresIndividualStationSelection(selectedDeviceType?.name) && !selectedWalkInStationId) {
+      toast.error("Choose a station first");
       return;
     }
 
@@ -680,7 +690,7 @@ export default function WalkInBookingPage() {
       deviceTypeId: selectedDeviceType.id,
       deviceTypeName: selectedDeviceType.display_name,
       playerCount,
-      preferredDeviceId: selectedDeviceType.name === "medium_snooker" ? selectedWalkInStationId : null,
+      preferredDeviceId: requiresIndividualStationSelection(selectedDeviceType.name) ? selectedWalkInStationId : null,
       startedClock,
       startedDate,
       plannedEndClock
@@ -801,7 +811,8 @@ export default function WalkInBookingPage() {
       total,
       subscriptionDiscount,
       happyHourDiscount: happyHourDiscountAmount,
-      happyHourRuleId: happyHourRule?.id || null
+      happyHourRuleId: happyHourRule?.id || null,
+      preferredDeviceId: requiresIndividualStationSelection(selectedDeviceType.name) ? selectedWalkInStationId : null
     });
 
     setSubmitting(false);
@@ -1109,19 +1120,20 @@ export default function WalkInBookingPage() {
                   const isAvailable = availableCount > 0;
                   const canPick = isAvailable || !bookingNow;
 
-                  if (bookingNow && deviceType.name === "medium_snooker") {
+                  if (requiresIndividualStationSelection(deviceType.name)) {
+                    const typeStations = stationsByType[deviceType.id] || [];
                     return (
-                      <Fragment key={`medium-tables-${deviceType.id}`}>
+                      <Fragment key={`stations-${deviceType.id}`}>
                         {loadingWalkInStations ? (
                           <Card className="border border-zinc-800 bg-[var(--surface)] p-4 text-sm text-muted-content">
-                            Loading Medium Snooker tables…
+                            Loading {deviceType.display_name} stations…
                           </Card>
-                        ) : walkInStations.length === 0 ? (
+                        ) : typeStations.length === 0 ? (
                           <Card className="border border-zinc-800 bg-[var(--surface)] p-4 text-sm text-muted-content">
-                            No Medium Snooker tables are configured.
+                            No {deviceType.display_name} stations are configured.
                           </Card>
-                        ) : walkInStations.map((station, stationIndex) => {
-                          const stationCanPick = canPick && !station.isOccupied;
+                        ) : typeStations.map((station, stationIndex) => {
+                          const stationCanPick = bookingNow ? !station.isOccupied : true;
                           return (
                             <Card
                               key={station.id}
@@ -1134,11 +1146,23 @@ export default function WalkInBookingPage() {
                               <div className="space-y-3">
                                 <div className="flex justify-between items-start gap-2">
                                   <div>
-                                    <h3 className="font-black text-sm uppercase">Medium Snooker Table {stationIndex + 1}</h3>
+                                    <h3 className="font-black text-sm uppercase">
+                                      {stationDisplayLabel(deviceType.name, deviceType.display_name, stationIndex)}
+                                    </h3>
                                     <p className="text-label mt-1">{station.station_number}</p>
                                   </div>
-                                  <span className={`rounded px-2 py-1 text-xs font-black ${stationCanPick ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"}`}>
-                                    {station.isOccupied ? "IN USE" : stationCanPick ? "SELECT TABLE" : "UNAVAILABLE"}
+                                  <span className={`rounded px-2 py-1 text-xs font-black ${
+                                    bookingNow
+                                      ? stationCanPick
+                                        ? "bg-green-500/10 text-green-400"
+                                        : "bg-red-500/10 text-red-400"
+                                      : station.isOccupied
+                                        ? "bg-amber-500/10 text-amber-400"
+                                        : "bg-green-500/10 text-green-400"
+                                  }`}>
+                                    {bookingNow
+                                      ? (station.isOccupied ? "IN USE" : "SELECT")
+                                      : (station.isOccupied ? "IN USE NOW" : "AVAILABLE")}
                                   </span>
                                 </div>
                                 <div className="flex justify-between items-center">
@@ -1196,6 +1220,11 @@ export default function WalkInBookingPage() {
               <h2 className="text-xl font-black uppercase text-muted-content">Select Date & Time</h2>
               <p className="text-sm text-muted-content mt-1">
                 Selected Device: <span className="text-white font-bold">{selectedDeviceType.display_name}</span>
+                {requiresIndividualStationSelection(selectedDeviceType.name) && selectedWalkInStationId && (
+                  <> · <span className="text-primary font-bold">
+                    {(stationsByType[selectedDeviceType.id] || []).find((station) => station.id === selectedWalkInStationId)?.station_number}
+                  </span></>
+                )}
               </p>
             </div>
 
@@ -1521,11 +1550,11 @@ export default function WalkInBookingPage() {
                   <span className="text-secondary-content">Device Configuration:</span>
                   <span className="text-white font-bold uppercase">{selectedDeviceType.display_name}</span>
                 </div>
-                {mode === "session" && selectedDeviceType.name === "medium_snooker" && (
+                {requiresIndividualStationSelection(selectedDeviceType.name) && (
                   <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                    <span className="text-secondary-content">Assigned Table:</span>
+                    <span className="text-secondary-content">Assigned Station:</span>
                     <span className="font-bold text-primary">
-                      {walkInStations.find((station) => station.id === selectedWalkInStationId)?.station_number || "Select a table"}
+                      {(stationsByType[selectedDeviceType.id] || []).find((station) => station.id === selectedWalkInStationId)?.station_number || "Select a station"}
                     </span>
                   </div>
                 )}
@@ -1932,7 +1961,7 @@ export default function WalkInBookingPage() {
                   // window nobody chose - so the button waits rather than guess.
                   disabled={
                     submitting ||
-                    (mode === "session" && selectedDeviceType.name === "medium_snooker" && (loadingWalkInStations || !selectedWalkInStationId)) ||
+                    (requiresIndividualStationSelection(selectedDeviceType.name) && (loadingWalkInStations || !selectedWalkInStationId)) ||
                     (mode === "session" && startMode === "manual" && !manualStartCheck?.ok) ||
                     (mode === "session" &&
                       startMode === "manual" &&

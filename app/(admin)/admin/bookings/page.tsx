@@ -19,6 +19,7 @@ import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { CheckoutModal } from "@/components/admin/bookings/CheckoutModal";
 import { CheckOutSessionDialog, type CheckOutTarget } from "@/components/admin/bookings/CheckOutSessionDialog";
+import { stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2, ShoppingBag } from "lucide-react";
@@ -91,6 +92,7 @@ export default function AdminBookingsPage() {
   const [checkInStations, setCheckInStations] = useState<Array<{ id: string; station_number: string }>>([]);
   const [checkInStationId, setCheckInStationId] = useState("");
   const [checkInNeedsStation, setCheckInNeedsStation] = useState(false);
+  const [checkInDeviceTypeName, setCheckInDeviceTypeName] = useState<string | null>(null);
   /** 24-hour `HH:MM` the customer says they will finish. Empty means they did not say. */
   const [checkInPlannedEnd, setCheckInPlannedEnd] = useState("");
 
@@ -635,14 +637,16 @@ export default function AdminBookingsPage() {
       setCheckInStations([]);
       setCheckInStationId("");
       setCheckInNeedsStation(false);
+      setCheckInDeviceTypeName(null);
       const stationOptions = await getBookingStationOptions(bookingId);
       if (!stationOptions.success) {
-        toast.error("Could not load table assignment", { description: stationOptions.error });
+        toast.error("Could not load station assignment", { description: stationOptions.error });
         return;
       }
       if (stationOptions.requiresStationSelection) {
         setCheckInStations(stationOptions.stations);
         setCheckInNeedsStation(true);
+        setCheckInDeviceTypeName(stationOptions.deviceTypeName || null);
         setCheckInStationId(
           stationOptions.preferredDeviceId ||
           stationOptions.currentDeviceId ||
@@ -673,13 +677,14 @@ export default function AdminBookingsPage() {
 
     const stationOptions = await getBookingStationOptions(bookingId);
     if (!stationOptions.success) {
-      toast.error("Could not load table assignment", { description: stationOptions.error });
+      toast.error("Could not load station assignment", { description: stationOptions.error });
       return;
     }
     if (stationOptions.requiresStationSelection) {
       setCheckInTarget(booking);
       setCheckInStations(stationOptions.stations);
       setCheckInNeedsStation(true);
+      setCheckInDeviceTypeName(stationOptions.deviceTypeName || null);
       setCheckInStationId(stationOptions.currentDeviceId || stationOptions.stations[0]?.id || "");
       return;
     }
@@ -700,7 +705,7 @@ export default function AdminBookingsPage() {
   const checkInMediumBooking = () => {
     const target = checkInTarget;
     if (!target || !checkInStationId) {
-      toast.error("Choose Medium Snooker table 1 or 2.");
+      toast.error("Choose a station first.");
       return;
     }
 
@@ -2182,7 +2187,9 @@ export default function AdminBookingsPage() {
 
               {checkInNeedsStation && (
                 <div className="space-y-2">
-                  <Label className="text-label text-muted-content">Assign Medium Snooker Table</Label>
+                  <Label className="text-label text-muted-content">
+                    {checkInDeviceTypeName === "ps5" ? "Assign PS5 Station" : checkInDeviceTypeName === "medium_snooker" ? "Assign Medium Snooker Table" : "Assign Station"}
+                  </Label>
                   {checkInStations.length > 0 ? (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {checkInStations.map((station, index) => {
@@ -2199,7 +2206,7 @@ export default function AdminBookingsPage() {
                               }`}
                           >
                             <span className={`block text-sm font-black uppercase ${isSelected ? "text-primary" : "text-white"}`}>
-                              Medium {index + 1}
+                              {stationShortLabel(checkInDeviceTypeName, index)}
                             </span>
                             <span className="mt-1 block text-xs text-muted-content">{station.station_number}</span>
                           </button>
@@ -2208,7 +2215,7 @@ export default function AdminBookingsPage() {
                     </div>
                   ) : (
                     <p className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-300">
-                      No Medium Snooker tables are available to assign.
+                      No stations are available to assign.
                     </p>
                   )}
                 </div>

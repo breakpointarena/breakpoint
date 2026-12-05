@@ -37,7 +37,10 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaClockTime, arenaDate, arenaDateOffset, arenaToday } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, arenaDateOffset, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
+import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
+import type { DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
+import { requiresIndividualStationSelection } from "@/lib/bookings/stationSelection";
 import { needsAttention } from "@/lib/bookings/attention";
 import {
   CUSTOMER_NAME_MIN_CHARS,
@@ -679,8 +682,8 @@ export async function getBookingStationOptions(bookingId: string) {
       .eq("id", deviceTypeId)
       .maybeSingle();
     if (typeError) throw typeError;
-    if (deviceType?.name !== "medium_snooker") {
-      return { success: true as const, requiresStationSelection: false as const, stations: [], currentDeviceId };
+    if (!requiresIndividualStationSelection(deviceType?.name)) {
+      return { success: true as const, requiresStationSelection: false as const, deviceTypeName: deviceType?.name || null, stations: [], currentDeviceId };
     }
 
     const { data: stations, error: stationsError } = await supabaseAdmin
@@ -694,22 +697,23 @@ export async function getBookingStationOptions(bookingId: string) {
     return {
       success: true as const,
       requiresStationSelection: true as const,
+      deviceTypeName: deviceType?.name || null,
       stations: stations || [],
       currentDeviceId,
       preferredDeviceId: booking.walk_in_preferred_device_id ?? null,
     };
   } catch (err: any) {
     console.error("Get booking station options error:", err);
-    return { success: false as const, error: err.message || "Could not load Medium Snooker tables." };
+    return { success: false as const, error: err.message || "Could not load stations." };
   }
 }
 
-/** Check in a fixed Medium booking after atomically assigning its physical table. */
+/** Check in a fixed Medium Snooker or PS5 booking after atomically assigning its physical station. */
 export async function checkInBookingOnStation(bookingId: string, deviceId: string) {
   await requireStaff();
 
   try {
-    if (!deviceId) return { success: false as const, error: "Choose a Medium Snooker table." };
+    if (!deviceId) return { success: false as const, error: "Choose a station." };
     const { data, error } = await supabaseAdmin.rpc("checkin_booking_on_medium_station_v1", {
       p_booking_id: bookingId,
       p_device_id: deviceId,
@@ -719,42 +723,83 @@ export async function checkInBookingOnStation(bookingId: string, deviceId: strin
     if (!result) return { success: false as const, error: "This booking changed before check-in. Refresh and try again." };
     return { success: true as const, stationNumber: result.station_number as string };
   } catch (err: any) {
-    console.error("Check in Medium Snooker booking error:", err);
+    console.error("Check in station booking error:", err);
     const message = String(err?.message || "Could not check in this booking.");
     return {
       success: false as const,
       error: message.includes("already booked") || message.includes("already in use")
-        ? "That table is already booked for this time. Choose the other Medium Snooker table."
+        ? "That station is already booked for this time. Choose another station."
         : message,
     };
   }
 }
 
-/** Tables staff may select for an admin-created walk-in. */
-export async function getWalkInStationOptions(deviceTypeId: string) {
+/** Stations staff may select on the admin booking space, grouped by device type. */
+export async function getStationOptionsForTypes(deviceTypeIds: string[]) {
   await requireStaff();
-  if (!deviceTypeId) return { success: false as const, error: "Choose a device type first.", stations: [] };
+  const uniqueIds = Array.from(new Set(deviceTypeIds.filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { success: true as const, stationsByType: {} as Record<string, Array<{ id: string; station_number: string; isOccupied: boolean }>> };
+  }
 
   try {
-    const { data: stations, error } = await supabaseAdmin
-      .from("devices")
-      .select("id, station_number")
-      .eq("device_type_id", deviceTypeId)
-      .eq("status", "available")
-      .order("station_number", { ascending: true });
+    const [{ data: stations, error }, occupancy] = await Promise.all([
+      supabaseAdmin
+        .from("devices")
+        .select("id, device_type_id, station_number")
+        .in("device_type_id", uniqueIds)
+        .eq("status", "available")
+        .order("station_number", { ascending: true }),
+      getOccupancyByDevice()
+    ]);
     if (error) throw error;
-    const occupancy = await getOccupancyByDevice();
-    return {
-      success: true as const,
-      stations: (stations || []).map((station: { id: string; station_number: string | null }) => ({
+
+    const stationsByType: Record<string, Array<{ id: string; station_number: string; isOccupied: boolean }>> = {};
+    for (const id of uniqueIds) stationsByType[id] = [];
+
+    for (const station of (stations || []) as Array<{ id: string; device_type_id: string | null; station_number: string | null }>) {
+      if (!station.device_type_id) continue;
+      if (!stationsByType[station.device_type_id]) stationsByType[station.device_type_id] = [];
+      stationsByType[station.device_type_id].push({
         id: station.id,
         station_number: station.station_number || "",
         isOccupied: occupancy.has(station.id)
-      }))
+      });
+    }
+
+    return { success: true as const, stationsByType };
+  } catch (err: any) {
+    console.error("Get station options for types error:", err);
+    return {
+      success: false as const,
+      error: err.message || "Could not load device stations.",
+      stationsByType: {} as Record<string, Array<{ id: string; station_number: string; isOccupied: boolean }>>
+    };
+  }
+}
+
+/** Slot occupancy for admin advance bookings, optionally scoped to one station. */
+export async function getAdminSlotOccupancy(
+  dateString: string,
+  deviceTypeId: string,
+  deviceId?: string | null
+): Promise<
+  | { success: true; occupancy: DeviceTypeOccupancy }
+  | { success: false; error: string }
+> {
+  await requireStaff();
+
+  try {
+    if (!isBookingDateStringWithinWindow(dateString)) {
+      return { success: false, error: BOOKING_WINDOW_ERROR };
+    }
+    return {
+      success: true,
+      occupancy: await fetchDeviceTypeOccupancy(deviceTypeId, dateString, null, deviceId || null)
     };
   } catch (err: any) {
-    console.error("Get walk-in station options error:", err);
-    return { success: false as const, error: err.message || "Could not load device stations.", stations: [] };
+    console.error("Admin slot occupancy error:", err);
+    return { success: false, error: err?.message || "Could not load availability" };
   }
 }
 
@@ -3188,6 +3233,7 @@ export async function createWalkInBooking(payload: {
   subscriptionDiscount?: number;
   happyHourDiscount?: number;
   happyHourRuleId?: string | null;
+  preferredDeviceId?: string | null;
 }) {
   await requireStaff();
 
@@ -3233,6 +3279,21 @@ export async function createWalkInBooking(payload: {
       .maybeSingle();
     if (deviceTypeError) throw deviceTypeError;
     if (!deviceType) return { success: false, error: "That device type no longer exists." };
+
+    if (requiresIndividualStationSelection(deviceType.name) && !payload.preferredDeviceId) {
+      return { success: false, error: "Choose a station for this device type." };
+    }
+    if (payload.preferredDeviceId) {
+      const { data: preferredDevice, error: preferredDeviceError } = await supabaseAdmin
+        .from("devices")
+        .select("id")
+        .eq("id", payload.preferredDeviceId)
+        .eq("device_type_id", payload.deviceTypeId)
+        .eq("status", "available")
+        .maybeSingle();
+      if (preferredDeviceError) throw preferredDeviceError;
+      if (!preferredDevice) return { success: false, error: "Choose a valid station for this device type." };
+    }
 
     const includedPlayers = Number(deviceType.included_players || payload.includedPlayers || 1);
     const hourlyRate = hourlyRateForPlayerCount(
@@ -3287,6 +3348,7 @@ export async function createWalkInBooking(payload: {
         checked_in_at: null,
         payment_status: "pending",
         booking_source: "walk-in",
+        walk_in_preferred_device_id: payload.preferredDeviceId || null,
         lock_expires_at: null
       })
       .select()
@@ -3300,7 +3362,7 @@ export async function createWalkInBooking(payload: {
     // meant an exact-start-time check, which cannot see a 10:00-12:00 booking
     // when asked about 11:00-12:00 and so hands out a station already in use.
     const { data: assignment, error: slotError } = await supabaseAdmin.rpc(
-      "assign_device_slot",
+      payload.preferredDeviceId ? "assign_specific_device_slot" : "assign_device_slot",
       {
         p_booking_id: booking.id,
         p_device_type_id: payload.deviceTypeId,
@@ -3314,7 +3376,8 @@ export async function createWalkInBooking(payload: {
         p_player_count: payload.playerCount,
         p_included_players: includedPlayers,
         p_extra_player_charge: extraPlayerCharge,
-        p_extra_players_total: extraPlayersTotal
+        p_extra_players_total: extraPlayersTotal,
+        ...(payload.preferredDeviceId ? { p_device_id: payload.preferredDeviceId } : {})
       }
     );
 
@@ -3329,7 +3392,9 @@ export async function createWalkInBooking(payload: {
       await supabaseAdmin.from("bookings").delete().eq("id", booking.id);
       return {
         success: false,
-        error: "No station of this type is free for the selected time. Pick another time or device."
+        error: payload.preferredDeviceId
+          ? "That station is no longer free for the selected time. Pick another time or station."
+          : "No station of this type is free for the selected time. Pick another time or device."
       };
     }
 
@@ -3786,8 +3851,8 @@ export async function createWalkInSession(payload: {
       .maybeSingle();
     if (deviceTypeError) throw deviceTypeError;
     if (!deviceType) return { success: false, error: "That device type is no longer available." };
-    if (deviceType.name === "medium_snooker" && !payload.preferredDeviceId) {
-      return { success: false, error: "Choose Medium Snooker table 1 or 2." };
+    if (requiresIndividualStationSelection(deviceType.name) && !payload.preferredDeviceId) {
+      return { success: false, error: "Choose a station for this device type." };
     }
     if (payload.preferredDeviceId) {
       const { data: preferredDevice, error: preferredDeviceError } = await supabaseAdmin
@@ -4056,6 +4121,34 @@ export async function checkInWalkInSession(
   } catch (err: any) {
     console.error("Check-in walk-in session error:", err);
     return { success: false, error: err.message };
+  }
+}
+
+/** Move a confirmed or checked-in single-slot booking to another station of the same device type. */
+export async function changeBookingStation(bookingId: string, deviceId: string) {
+  await requireStaff();
+
+  try {
+    if (!deviceId) return { success: false, error: "Choose a station." };
+    const { data, error } = await supabaseAdmin.rpc("change_booking_station_v1", {
+      p_booking_id: bookingId,
+      p_device_id: deviceId,
+    });
+    if (error) throw error;
+    const result = Array.isArray(data) ? data[0] : data;
+    if (!result) return { success: false, error: "Could not move the booking to that station." };
+
+    return {
+      success: true,
+      stationNumber: result.station_number as string,
+      deviceTypeName: result.device_type_name as string,
+    };
+  } catch (err: any) {
+    console.error("Change booking station error:", err);
+    return {
+      success: false,
+      error: err?.message || "Could not change the station.",
+    };
   }
 }
 

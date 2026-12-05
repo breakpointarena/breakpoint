@@ -18,7 +18,8 @@ import { AttentionPanel } from "./AttentionBadges";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { SessionTimeline } from "./SessionTimeline";
 import { CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkInBooking, checkOutBooking, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, setWalkInPlannedEnd, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { getBookingDetails, checkInBooking, checkOutBooking, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, setWalkInPlannedEnd, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
 import { createCustomerAction } from "@/app/(admin)/admin/customers/actions";
@@ -245,6 +246,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [deviceEditOpen, setDeviceEditOpen] = useState(false);
   const [deviceTypeOptions, setDeviceTypeOptions] = useState<any[]>([]);
   const [selectedDeviceTypeId, setSelectedDeviceTypeId] = useState("");
+  const [stationOptionsByType, setStationOptionsByType] = useState<Record<string, Array<{ id: string; station_number: string; isOccupied: boolean }>>>({});
+  const [selectedStationId, setSelectedStationId] = useState("");
   const [loadingDeviceTypes, setLoadingDeviceTypes] = useState(false);
   const [savingDeviceChange, setSavingDeviceChange] = useState(false);
   const [editingStartTime, setEditingStartTime] = useState(false);
@@ -1227,22 +1230,84 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       booking.booking_device_slots?.[0]?.devices?.device_type?.name
     ) &&
     activePlayers.length > 0;
-  const canChangeActiveSessionDevice = canChangeActiveWalkInDevice || canChangeActiveSharedPlayDevice;
+  const canChangeFixedBookingStation = booking?.billed_on_actual_time !== true &&
+    !booking?.shared_play_enabled &&
+    (booking?.status === "confirmed" || booking?.status === "checked_in") &&
+    !booking?.completed_at &&
+    booking?.booking_device_slots?.length === 1 &&
+    requiresIndividualStationSelection(booking.booking_device_slots?.[0]?.devices?.device_type?.name);
+  const canChangeActiveSessionDevice = canChangeActiveWalkInDevice || canChangeActiveSharedPlayDevice || canChangeFixedBookingStation;
 
   const openDeviceEditor = async () => {
     if (!canChangeActiveSessionDevice) return;
     setLoadingDeviceTypes(true);
+    const currentTypeId = deviceSlot?.devices?.device_type?.id || "";
+    const currentStationId = deviceSlot?.device_id || "";
+
+    if (canChangeFixedBookingStation && currentTypeId) {
+      const stationResult = await getStationOptionsForTypes([currentTypeId]);
+      if (!stationResult.success) {
+        setLoadingDeviceTypes(false);
+        toast.error("Could not load stations", { description: stationResult.error });
+        return;
+      }
+      setDeviceTypeOptions([]);
+      setStationOptionsByType(stationResult.stationsByType || {});
+      setSelectedDeviceTypeId(currentTypeId);
+      setSelectedStationId(currentStationId);
+      setLoadingDeviceTypes(false);
+      setDeviceEditOpen(true);
+      return;
+    }
+
     const types = await getDeviceTypes();
-    setDeviceTypeOptions(booking?.shared_play_enabled
+    const filteredTypes = booking?.shared_play_enabled
       ? types.filter((type: any) => ["standard_snooker", "medium_snooker", "american_pool"].includes(type.name))
-      : types);
-    setSelectedDeviceTypeId(deviceSlot?.devices?.device_type?.id || "");
+      : types;
+    setDeviceTypeOptions(filteredTypes);
+
+    if (!booking?.shared_play_enabled) {
+      const multiStationIds = filteredTypes
+        .filter((type: any) => requiresIndividualStationSelection(type.name))
+        .map((type: any) => type.id as string);
+      const stationResult = await getStationOptionsForTypes(multiStationIds);
+      setStationOptionsByType(stationResult.success ? stationResult.stationsByType || {} : {});
+    } else {
+      setStationOptionsByType({});
+    }
+
+    setSelectedDeviceTypeId(currentTypeId);
+    setSelectedStationId(currentStationId);
     setLoadingDeviceTypes(false);
     setDeviceEditOpen(true);
   };
 
   const saveDeviceChange = async () => {
-    if (!bookingId || !selectedDeviceTypeId) return;
+    if (!bookingId) return;
+    const currentTypeId = deviceSlot?.devices?.device_type?.id || "";
+    const currentStationId = deviceSlot?.device_id || "";
+    const isSameTypeStationChange = canChangeFixedBookingStation ||
+      (!booking?.shared_play_enabled && selectedDeviceTypeId === currentTypeId && selectedStationId && selectedStationId !== currentStationId);
+
+    if (isSameTypeStationChange) {
+      if (!selectedStationId || selectedStationId === currentStationId) return;
+      setSavingDeviceChange(true);
+      const result = await changeBookingStation(bookingId, selectedStationId);
+      setSavingDeviceChange(false);
+      if (!result.success) {
+        toast.error("Could not change station", { description: result.error });
+        return;
+      }
+      setDeviceEditOpen(false);
+      toast.success("Station updated", {
+        description: `${result.deviceTypeName} #${result.stationNumber}.`
+      });
+      await loadBookingDetails();
+      onUpdate?.();
+      return;
+    }
+
+    if (!selectedDeviceTypeId || selectedDeviceTypeId === currentTypeId) return;
     setSavingDeviceChange(true);
     const result = booking.shared_play_enabled
       ? await changeCheckedInSharedPlayDevice(bookingId, selectedDeviceTypeId)
@@ -1571,21 +1636,49 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       <MapPin className="h-4 w-4 text-primary mt-0.5" />
                       <div className="flex-1">
                         <p className="text-label-enhanced text-muted-content mb-1">Device</p>
-                        <div className="flex w-full items-center gap-2">
+                        <div className="flex w-full flex-wrap items-center gap-2">
                           {deviceEditOpen ? (
                             <>
-                              <select
-                                aria-label="Device type"
-                                value={selectedDeviceTypeId}
-                                onChange={(event) => setSelectedDeviceTypeId(event.target.value)}
-                                className="h-9 min-w-0 max-w-[280px] flex-1 rounded-md border border-[#3f3f46] bg-[var(--surface)] px-3 text-sm font-semibold text-white"
-                              >
-                                {deviceTypeOptions.map((type) => (
-                                  <option key={type.id} value={type.id}>
-                                    {type.display_name} · ₹{Number(type.regular_hourly_rate || 0).toFixed(0)}/hour
-                                  </option>
-                                ))}
-                              </select>
+                              {!canChangeFixedBookingStation && (
+                                <select
+                                  aria-label="Device type"
+                                  value={selectedDeviceTypeId}
+                                  onChange={(event) => {
+                                    const nextTypeId = event.target.value;
+                                    setSelectedDeviceTypeId(nextTypeId);
+                                    if (nextTypeId === deviceSlot?.devices?.device_type?.id) {
+                                      setSelectedStationId(deviceSlot?.device_id || "");
+                                    } else {
+                                      setSelectedStationId((stationOptionsByType[nextTypeId] || [])[0]?.id || "");
+                                    }
+                                  }}
+                                  className="h-9 min-w-0 max-w-[280px] flex-1 rounded-md border border-[#3f3f46] bg-[var(--surface)] px-3 text-sm font-semibold text-white"
+                                >
+                                  {deviceTypeOptions.map((type) => (
+                                    <option key={type.id} value={type.id}>
+                                      {type.display_name} · ₹{Number(type.regular_hourly_rate || 0).toFixed(0)}/hour
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              {(canChangeFixedBookingStation ||
+                                (!booking?.shared_play_enabled &&
+                                  selectedDeviceTypeId === deviceSlot?.devices?.device_type?.id &&
+                                  (stationOptionsByType[selectedDeviceTypeId]?.length ?? 0) > 1)) && (
+                                <select
+                                  aria-label="Station"
+                                  value={selectedStationId}
+                                  onChange={(event) => setSelectedStationId(event.target.value)}
+                                  className="h-9 min-w-0 max-w-[280px] flex-1 rounded-md border border-[#3f3f46] bg-[var(--surface)] px-3 text-sm font-semibold text-white"
+                                >
+                                  {(stationOptionsByType[selectedDeviceTypeId] || []).map((station, index) => (
+                                    <option key={station.id} value={station.id}>
+                                      {stationShortLabel(deviceSlot?.devices?.device_type?.name, index)} · {station.station_number}
+                                      {station.id === deviceSlot?.device_id ? " (Current)" : station.isOccupied ? " (In use now)" : ""}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
                               <Button
                                 type="button"
                                 variant="ghost"
@@ -1593,7 +1686,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 aria-label="Save device change"
                                 title="Save device change"
                                 onClick={() => void saveDeviceChange()}
-                                disabled={savingDeviceChange || !selectedDeviceTypeId || selectedDeviceTypeId === deviceSlot?.devices?.device_type?.id}
+                                disabled={
+                                  savingDeviceChange ||
+                                  (canChangeFixedBookingStation
+                                    ? !selectedStationId || selectedStationId === deviceSlot?.device_id
+                                    : !selectedDeviceTypeId ||
+                                      (selectedDeviceTypeId === deviceSlot?.devices?.device_type?.id &&
+                                        (!selectedStationId || selectedStationId === deviceSlot?.device_id)))
+                                }
                                 className="h-8 w-8 shrink-0 text-emerald-400 hover:text-emerald-300"
                               >
                                 {savingDeviceChange ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}

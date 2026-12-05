@@ -45,7 +45,12 @@ export async function fetchDeviceTypeOccupancy(
    * would otherwise show up as somebody else's booking, so the slot they are
    * holding would look unavailable to the one person entitled to it.
    */
-  excludeBookingId?: string | null
+  excludeBookingId?: string | null,
+  /**
+   * Optional specific station when admin advance booking is scoped to a single
+   * unit (e.g. PlayStation 1 or Medium 1).
+   */
+  deviceId?: string | null
 ): Promise<DeviceTypeOccupancy> {
   // The neighbouring days are in range because bookings cross midnight: an
   // overnight booking made yesterday still holds the early hours of
@@ -54,42 +59,48 @@ export async function fetchDeviceTypeOccupancy(
   const dayBefore = shiftDate(dateString, -1)
   const dayAfter = shiftDate(dateString, 1)
 
+  let deviceCountQuery = supabaseAdmin
+    .from('devices')
+    .select('id', { count: 'exact', head: true })
+    .eq('device_type_id', deviceTypeId)
+    .eq('status', 'available')
+
+  let slotsQuery = supabaseAdmin
+    .from('booking_device_slots')
+    .select(
+      `
+      booking_id,
+      device_id,
+      slot_start_time,
+      slot_end_time,
+      slot_date,
+      device:devices!inner(device_type_id, status),
+      bookings!inner(
+        status,
+        lock_expires_at,
+        billed_on_actual_time,
+        checked_in_at,
+        walk_in_planned_end
+      )
+    `
+    )
+    .eq('device.device_type_id', deviceTypeId)
+    // Stations out of service are not in the count above, so their bookings
+    // must not count against it either.
+    .eq('device.status', 'available')
+    .in('slot_date', [dayBefore, dateString, dayAfter])
+    .in('bookings.status', ACTIVE_STATUSES)
+
+  if (deviceId) {
+    deviceCountQuery = deviceCountQuery.eq('id', deviceId)
+    slotsQuery = slotsQuery.eq('device_id', deviceId)
+  }
+
   // The two queries do not depend on each other, so they go together. Awaited
   // one after the other they cost two full round trips to the database, which
   // is the dominant cost of this call whenever Supabase is not in the same
   // region as the code running it.
-  const [deviceCount, slots] = await Promise.all([
-    supabaseAdmin
-      .from('devices')
-      .select('id', { count: 'exact', head: true })
-      .eq('device_type_id', deviceTypeId)
-      .eq('status', 'available'),
-    supabaseAdmin
-      .from('booking_device_slots')
-      .select(
-        `
-        booking_id,
-        device_id,
-        slot_start_time,
-        slot_end_time,
-        slot_date,
-        device:devices!inner(device_type_id, status),
-        bookings!inner(
-          status,
-          lock_expires_at,
-          billed_on_actual_time,
-          checked_in_at,
-          walk_in_planned_end
-        )
-      `
-      )
-      .eq('device.device_type_id', deviceTypeId)
-      // Stations out of service are not in the count above, so their bookings
-      // must not count against it either.
-      .eq('device.status', 'available')
-      .in('slot_date', [dayBefore, dateString, dayAfter])
-      .in('bookings.status', ACTIVE_STATUSES)
-  ])
+  const [deviceCount, slots] = await Promise.all([deviceCountQuery, slotsQuery])
 
   if (deviceCount.error) throw deviceCount.error
   if (slots.error) throw slots.error
