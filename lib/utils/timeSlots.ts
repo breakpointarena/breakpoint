@@ -33,17 +33,20 @@ export function generateStartTimes(): string[] {
  * from a server action would compare UTC against the arena's slot times and hide
  * the wrong half of the day - use `arenaClockTime` if that is ever needed.
  */
-export function filterPastTimeSlots(allTimes: string[], selectedDate: Date): string[] {
-  const today = new Date();
-  const isToday = selectedDate.toDateString() === today.toDateString();
+export function filterPastTimeSlots(
+  allTimes: string[],
+  selectedDate: Date,
+  leadMinutes = 30,
+  now: Date = new Date()
+): string[] {
+  const isToday = selectedDate.toDateString() === now.toDateString();
 
   if (!isToday) {
     // Future date - all times are available
     return allTimes;
   }
 
-  // Today - filter out past times
-  const now = new Date();
+  // Today - filter out past times (plus optional lead-time buffer)
   const currentMinutes = now.getHours() * 60 + now.getMinutes(); // arena-clock-ok
 
   return allTimes.filter(time12 => {
@@ -51,8 +54,7 @@ export function filterPastTimeSlots(allTimes: string[], selectedDate: Date): str
     const [hour, minute] = time24.split(':').map(Number);
     const timeMinutes = hour * 60 + minute;
 
-    // Only include times that are at least 30 minutes in the future
-    return timeMinutes > currentMinutes + 30;
+    return timeMinutes > currentMinutes + leadMinutes;
   });
 }
 

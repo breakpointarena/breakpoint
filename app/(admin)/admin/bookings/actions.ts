@@ -2394,8 +2394,9 @@ export async function getBookingStats(
 
     let accessorySalesQuery = supabaseAdmin
       .from("accessory_sales")
-      .select("paid_amount")
-      .gt("paid_amount", 0);
+      .select("id, sale_number, product_name, category, quantity, customer_name, paid_amount, payment_method, created_at")
+      .gt("paid_amount", 0)
+      .order("created_at", { ascending: false });
     if (revenueWindowStartMs !== null) {
       accessorySalesQuery = accessorySalesQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
     }
@@ -2439,6 +2440,7 @@ export async function getBookingStats(
         locked: grouped.locked || 0,
         businessDayRevenue,
         accessoryRevenueToday,
+        accessorySales: accessorySales || [],
         businessWindowLabel
       }
     };

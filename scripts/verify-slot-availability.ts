@@ -20,7 +20,11 @@ import {
   MINUTES_PER_DAY,
   type DeviceTypeOccupancy
 } from '../lib/bookings/slotAvailability'
-import { formatMinutesTo12Hour } from '../lib/utils/timeSlots'
+import {
+  filterPastTimeSlots,
+  formatMinutesTo12Hour,
+  generateStartTimes,
+} from '../lib/utils/timeSlots'
 
 let failures = 0
 
@@ -165,6 +169,15 @@ check('every offered start formats to one of the 48 grid labels', () => {
   const labels = availableStartMinutes(free, 60).map(formatMinutesTo12Hour)
   assert.equal(new Set(labels).size, 48)
   assert.ok(labels.every((label) => /^(0\d|1[0-2]):[03]0 (AM|PM)$/.test(label)))
+})
+
+check('counter booking allows upcoming 04:30 AM slot at 04:19 AM while default keeps 30m lead', () => {
+  const allTimes = generateStartTimes()
+  const at0419 = new Date(2026, 11, 6, 4, 19, 0)
+  const counterSlots = filterPastTimeSlots(allTimes, at0419, 0, at0419)
+  const onlineSlots = filterPastTimeSlots(allTimes, at0419, 30, at0419)
+  assert.equal(counterSlots[0], '04:30 AM')
+  assert.equal(onlineSlots[0], '05:00 AM')
 })
 
 console.log(

@@ -41,7 +41,7 @@ import {
 } from "@/lib/bookings/paymentSplit";
 import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
 import { BreakpointLoader, BreakpointLoaderFullScreen } from "@/components/shared/BreakpointLoader";
-import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2, ShoppingBag } from "lucide-react";
+import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { useDebounce } from "@/lib/hooks/useDebounce";
@@ -72,6 +72,28 @@ export default function AdminBookingsPage() {
   const [liveNow, setLiveNow] = useState(() => Date.now());
   const [stats, setStats] = useState<any>(null);
   const [statsLoading, setStatsLoading] = useState(true);
+  const [accessoryInfoOpen, setAccessoryInfoOpen] = useState(false);
+  const [accessoryInfoPinned, setAccessoryInfoPinned] = useState(false);
+  const accessoryCloseTimerRef = useRef<number | null>(null);
+
+  const openAccessoryInfoOnHover = () => {
+    if (accessoryCloseTimerRef.current !== null) {
+      window.clearTimeout(accessoryCloseTimerRef.current);
+      accessoryCloseTimerRef.current = null;
+    }
+    setAccessoryInfoOpen(true);
+  };
+
+  const scheduleAccessoryInfoClose = () => {
+    if (accessoryInfoPinned) return;
+    if (accessoryCloseTimerRef.current !== null) {
+      window.clearTimeout(accessoryCloseTimerRef.current);
+    }
+    accessoryCloseTimerRef.current = window.setTimeout(() => {
+      setAccessoryInfoOpen(false);
+      accessoryCloseTimerRef.current = null;
+    }, 150);
+  };
   const [loading, setLoading] = useState(true);
   const [busyBookingAction, setBusyBookingAction] = useState<{
     bookingId: string;
@@ -1065,7 +1087,7 @@ export default function AdminBookingsPage() {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
         <Card className="bg-[var(--surface)] border-[#27272a] p-4">
           <div className="flex items-center gap-3">
             <div className="p-2 bg-blue-500/10 rounded-lg">
@@ -1097,30 +1119,117 @@ export default function AdminBookingsPage() {
         </Card>
 
         <Card className="bg-[var(--surface)] border-[#27272a] p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-primary/10 rounded-lg">
+          <div className="flex items-start gap-3">
+            <div className="p-2 bg-primary/10 rounded-lg shrink-0">
               <IndianRupee className="h-5 w-5 text-primary" />
             </div>
-            <div>
-              <p className="text-label text-muted-content">Business Revenue</p>
-              <p className="text-xl font-black text-primary flex items-center gap-2">
-                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-primary" /> : <RevealAmount amount={stats?.businessDayRevenue || 0} label="business revenue" />}
-              </p>
-              <p className="mt-1 text-[10px] text-muted-content">{stats?.businessWindowLabel || "8 AM – 8 AM IST"}</p>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="bg-[var(--surface)] border-[#27272a] p-4">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-violet-500/10 rounded-lg">
-              <ShoppingBag className="h-5 w-5 text-violet-400" />
-            </div>
-            <div>
-              <p className="text-label text-muted-content">Accessory Revenue</p>
-              <p className="text-xl font-black text-violet-400 flex items-center gap-2">
-                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-violet-400" /> : <RevealAmount amount={stats?.accessoryRevenueToday || 0} label="accessory revenue" />}
-              </p>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-label text-muted-content">Business Revenue</p>
+                <div
+                  onMouseEnter={openAccessoryInfoOnHover}
+                  onMouseLeave={scheduleAccessoryInfoClose}
+                >
+                  <Popover
+                    open={accessoryInfoOpen}
+                    onOpenChange={(nextOpen) => {
+                      setAccessoryInfoOpen(nextOpen);
+                      if (!nextOpen) setAccessoryInfoPinned(false);
+                    }}
+                  >
+                    <PopoverTrigger asChild>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (accessoryCloseTimerRef.current !== null) {
+                            window.clearTimeout(accessoryCloseTimerRef.current);
+                            accessoryCloseTimerRef.current = null;
+                          }
+                          if (accessoryInfoPinned) {
+                            setAccessoryInfoPinned(false);
+                            setAccessoryInfoOpen(false);
+                          } else {
+                            setAccessoryInfoPinned(true);
+                            setAccessoryInfoOpen(true);
+                          }
+                        }}
+                        aria-label="View accessory sales details"
+                        title="View accessory sales details"
+                        className="rounded-md p-1 hover:bg-white/10 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      >
+                        <img src="/snooker-accessory-icon.png" alt="" className="h-7 w-7" />
+                      </button>
+                    </PopoverTrigger>
+                    <PopoverContent
+                      align="end"
+                      onClick={(e) => e.stopPropagation()}
+                      onMouseEnter={openAccessoryInfoOnHover}
+                      onMouseLeave={scheduleAccessoryInfoClose}
+                      className="w-80 bg-[var(--surface)] border-[#3f3f46] text-white shadow-2xl p-4"
+                    >
+                      <div className="flex items-center justify-between gap-2 pb-2 mb-2 border-b border-[#27272a]">
+                        <div>
+                          <p className="text-xs font-black uppercase tracking-wider text-violet-400">
+                            Accessory Sales
+                          </p>
+                          <p className="text-[11px] text-secondary-content">
+                            {stats?.businessWindowLabel || (businessWindow ? "8 AM – 8 AM IST" : "Selected range")}
+                          </p>
+                        </div>
+                        <span className="text-xs font-bold text-secondary-content">
+                          {(stats?.accessorySales || []).length} sale{(stats?.accessorySales || []).length === 1 ? "" : "s"}
+                        </span>
+                      </div>
+                      {(stats?.accessorySales || []).length === 0 ? (
+                        <p className="py-3 text-center text-xs text-secondary-content">
+                          No accessory sales in this window.
+                        </p>
+                      ) : (
+                        <div className="max-h-60 overflow-y-auto space-y-2 pr-1">
+                          {(stats?.accessorySales || []).map((sale: any) => (
+                            <div
+                              key={sale.id}
+                              className="flex items-start justify-between gap-3 rounded-lg border border-[#27272a] bg-[var(--background)] px-2.5 py-2 text-xs"
+                            >
+                              <div className="min-w-0">
+                                <p className="font-bold text-white truncate">
+                                  {sale.product_name}
+                                  {Number(sale.quantity || 1) > 1 ? ` ×${sale.quantity}` : ""}
+                                </p>
+                                <p className="text-[11px] text-secondary-content truncate">
+                                  {sale.customer_name || "Customer"}
+                                  {sale.created_at ? ` · ${formatClockTime12h(sale.created_at)}` : ""}
+                                  {sale.payment_method ? ` · ${String(sale.payment_method).toUpperCase()}` : ""}
+                                </p>
+                              </div>
+                              <span className="shrink-0 font-black text-violet-400">
+                                ₹{formatCurrency(Number(sale.paid_amount || 0))}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                      <div className="mt-3 pt-2 border-t border-[#27272a] flex items-center justify-between text-xs">
+                        <span className="font-bold text-secondary-content">Accessories Total</span>
+                        <span className="font-black text-violet-400">
+                          ₹{formatCurrency(stats?.accessoryRevenueToday || 0)}
+                        </span>
+                      </div>
+                    </PopoverContent>
+                  </Popover>
+                </div>
+              </div>
+              <div className="text-xl font-black text-primary">
+                {stats === null && statsLoading ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                ) : (
+                  <RevealAmount
+                    amount={stats?.businessDayRevenue || 0}
+                    label="business revenue"
+                  />
+                )}
+              </div>
               <p className="mt-1 text-[10px] text-muted-content">{stats?.businessWindowLabel || (businessWindow ? "8 AM – 8 AM IST" : "Selected range")}</p>
             </div>
           </div>
@@ -1587,18 +1696,16 @@ export default function AdminBookingsPage() {
                         </td>
                         <td className="py-4 px-4">
                           <p className="text-sm font-black text-date-visible">₹{formatCurrency(group.totalAmount)}</p>
-                          {isSingleBooking && (
-                            <div className="flex flex-col gap-0.5 mt-1">
+                          <div className="flex flex-col gap-0.5 mt-1">
+                            <p className="text-min text-secondary-content">
+                              Games: ₹{formatCurrency(group.totalDevice)}
+                            </p>
+                            {group.totalFood > 0 && (
                               <p className="text-min text-secondary-content">
-                                Games: ₹{formatCurrency(group.totalDevice)}
+                                Food: ₹{formatCurrency(group.totalFood)}
                               </p>
-                              {group.totalFood > 0 && (
-                                <p className="text-min text-secondary-content">
-                                  Food: ₹{formatCurrency(group.totalFood)}
-                                </p>
-                              )}
-                            </div>
-                          )}
+                            )}
+                          </div>
                         </td>
                         <td className="py-4 px-4">
                           {isSingleBooking ? (

@@ -214,14 +214,30 @@ export function CheckOutSessionDialog({
                     : fixedBooking ? " Saving keeps the selected checkout time." : touched ? " Recorded as a stated checkout." : " Using the current time."}
                 </p>
               )}
-              {!blocked && estimate && (
-                <p className="text-sm font-semibold text-white" aria-live="polite">
-                  Estimated device cost: {formatCurrencyWithSymbol(estimate.deviceSubtotal)}
-                  {fixedBooking && (estimate.extensionAmount ?? 0) > 0
-                    ? ` (includes ${formatCurrencyWithSymbol(estimate.extensionAmount!)} overtime)`
-                    : ""}
-                </p>
-              )}
+              {!blocked && estimate && (() => {
+                const foodSubtotal = Number(target.estimateBooking?.food_subtotal || 0);
+                const showTotal = foodSubtotal > 0 || Math.abs(estimate.totalAmount - estimate.deviceSubtotal) > 0.01;
+                return (
+                  <div className="space-y-1 text-sm" aria-live="polite">
+                    <p className="font-semibold text-white">
+                      Estimated device cost: {formatCurrencyWithSymbol(estimate.deviceSubtotal)}
+                      {fixedBooking && (estimate.extensionAmount ?? 0) > 0
+                        ? ` (includes ${formatCurrencyWithSymbol(estimate.extensionAmount!)} overtime)`
+                        : ""}
+                    </p>
+                    {foodSubtotal > 0 && (
+                      <p className="text-secondary-content">
+                        Food &amp; beverages: {formatCurrencyWithSymbol(foodSubtotal)}
+                      </p>
+                    )}
+                    {showTotal && (
+                      <p className="font-bold text-primary">
+                        Estimated total: {formatCurrencyWithSymbol(estimate.totalAmount)}
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
