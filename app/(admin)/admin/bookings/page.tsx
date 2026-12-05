@@ -18,8 +18,9 @@ import { BookingDetailModal } from "@/components/admin/bookings/BookingDetailMod
 import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { CheckoutModal } from "@/components/admin/bookings/CheckoutModal";
-import { CheckOutSessionDialog, type CheckOutTarget } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
+import { bookedSlotEndAt, CheckOutSessionDialog, type CheckOutTarget } from "@/components/admin/bookings/CheckOutSessionDialog";
+import { isSingleFixedOnlineBooking } from "@/lib/bookings/walkInSession";
+import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
@@ -728,11 +729,15 @@ export default function AdminBookingsPage() {
     if (!target) return;
 
     startTransition(async () => {
-      const result = await checkOutWalkInSession(target.id, statedEnd);
+      const result = target.fixedBooking
+        ? await checkOutOnlineBookingAtTime(target.id, statedEnd)
+        : await checkOutWalkInSession(target.id, statedEnd);
       if (result.success) {
         setCheckOutTarget(null);
-        toast.success(`Checked out — ${result.durationLabel} played`, {
-          description: `Billed ₹${Number(result.totalAmount).toFixed(2)}. Settle payment from Checkout & Billing.`
+        toast.success(target.fixedBooking ? "Online booking checked out" : `Checked out — ${result.durationLabel} played`, {
+          description: target.fixedBooking
+            ? `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
+            : `Billed ₹${Number(result.totalAmount).toFixed(2)}. Settle payment from Checkout & Billing.`
         });
         refreshAll();
       } else {
@@ -761,6 +766,20 @@ export default function AdminBookingsPage() {
         checked_in_at: booking.checked_in_at,
         deviceLabel: booking.walk_in_device_type_name,
         estimateBooking: booking
+      });
+      return;
+    }
+
+    if (isSingleFixedOnlineBooking(booking)) {
+      setCheckOutTarget({
+        id: bookingId,
+        booking_number: bookingNumber,
+        customer_name: booking.customer_name,
+        checked_in_at: booking.checked_in_at,
+        deviceLabel: booking.booking_device_slots?.[0]?.device_station_number,
+        estimateBooking: booking,
+        fixedBooking: true,
+        bookedEndAt: bookedSlotEndAt(booking.booking_device_slots?.[0]),
       });
       return;
     }
@@ -2426,6 +2445,7 @@ export default function AdminBookingsPage() {
       {/* Close a running session at the time the customer actually left. */}
       <CheckOutSessionDialog
         open={checkOutTarget !== null}
+        fixedBooking={checkOutTarget?.fixedBooking === true}
         onOpenChange={(next) => { if (!next) setCheckOutTarget(null); }}
         loading={isPending}
         target={checkOutTarget}
