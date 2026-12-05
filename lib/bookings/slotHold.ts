@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { slotRowCoversWindow, type RequestedWindow } from './holdWindow'
 import { deviceCharge, extraPlayersCharge, hourlyRateForPlayerCount } from '@/lib/payments/money'
+import { insertBookingWithUniqueNumber } from '@/lib/bookings/insertBooking'
 
 /**
  * Pre-payment slot holds.
@@ -167,29 +168,24 @@ export async function createSlotHold(input: {
   const holdToken = randomUUID()
   const expiresAt = Date.now() + HOLD_DURATION_MS
 
-  const { data: bookingNumber, error: numberError } = await supabaseAdmin.rpc(
-    'generate_booking_number'
-  )
-  if (numberError) throw numberError
-
   // The hold carries no customer and no money yet - both arrive with the quote.
-  const { data: booking, error: bookingError } = await supabaseAdmin
-    .from('bookings')
-    .insert({
-      booking_number: bookingNumber,
-      status: 'locked',
-      lock_expires_at: new Date(expiresAt).toISOString(),
-      hold_token: holdToken,
-      hold_client_ip: input.clientIp || null,
-      total_amount: 0,
-      // `locked_by` stays null until the booking is paid for: the admin
-      // notification poll announces anything stamped 'customer', and a hold is not
-      // an order anyone should be told about yet.
-    })
-    .select('id')
-    .single()
-
-  if (bookingError) throw bookingError
+  const booking = await insertBookingWithUniqueNumber<{ id: string }>((bookingNumber) =>
+    supabaseAdmin
+      .from('bookings')
+      .insert({
+        booking_number: bookingNumber,
+        status: 'locked',
+        lock_expires_at: new Date(expiresAt).toISOString(),
+        hold_token: holdToken,
+        hold_client_ip: input.clientIp || null,
+        total_amount: 0,
+        // `locked_by` stays null until the booking is paid for: the admin
+        // notification poll announces anything stamped 'customer', and a hold is not
+        // an order anyone should be told about yet.
+      })
+      .select('id')
+      .single()
+  )
 
   const { data: assignment, error: slotError } = await supabaseAdmin.rpc(
     'assign_device_slot',

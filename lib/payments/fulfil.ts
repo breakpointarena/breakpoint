@@ -9,6 +9,7 @@ import type {
 import { addMonthsToDateString, arenaToday } from '@/lib/utils/dates'
 import { perExtraPlayerCharge } from './money'
 import { addWalletCredits } from '@/lib/wallet/server'
+import { insertBookingWithUniqueNumber } from '@/lib/bookings/insertBooking'
 
 /**
  * Turns a paid Razorpay order into a booking.
@@ -156,12 +157,6 @@ async function getOrCreateCustomer(quote: {
     p_dob: quote.customer.dateOfBirth,
   })
 
-  if (error) throw error
-  return data as string
-}
-
-async function generateBookingNumber(): Promise<string> {
-  const { data, error } = await supabaseAdmin.rpc('generate_booking_number')
   if (error) throw error
   return data as string
 }
@@ -330,18 +325,17 @@ export async function fulfilDeviceBooking(
       // (a resumed payment, or a slot picked before holds existed). Claim a
       // station outright instead, which is still atomic and still refuses rather
       // than double-books.
-      const bookingNumber = await generateBookingNumber()
-
-      const { data: created, error: bookingError } = await supabaseAdmin
-        .from('bookings')
-        .insert({
-          booking_number: bookingNumber,
-          ...bookedColumns(quote, customerId, payment),
-        })
-        .select('id, booking_number')
-        .single()
-
-      if (bookingError) throw bookingError
+      const created = await insertBookingWithUniqueNumber<{ id: string; booking_number: string }>(
+        (bookingNumber) =>
+          supabaseAdmin
+            .from('bookings')
+            .insert({
+              booking_number: bookingNumber,
+              ...bookedColumns(quote, customerId, payment),
+            })
+            .select('id, booking_number')
+            .single()
+      )
       bookingId = created.id
 
       // --- Device slot ---
@@ -552,33 +546,33 @@ export async function fulfilFoodOrder(
 
   try {
     const customerId = await getOrCreateCustomer(quote)
-    const bookingNumber = await generateBookingNumber()
 
-    const { data: booking, error: bookingError } = await supabaseAdmin
-      .from('bookings')
-      .insert({
-        booking_number: bookingNumber,
-        customer_id: customerId,
-        customer_phone: quote.customer.phone,
-        customer_name: quote.customer.name,
-        customer_email: quote.customer.email,
-        customer_dob: quote.customer.dateOfBirth,
+    const booking = await insertBookingWithUniqueNumber<{ id: string; booking_number: string }>(
+      (bookingNumber) =>
+        supabaseAdmin
+          .from('bookings')
+          .insert({
+            booking_number: bookingNumber,
+            customer_id: customerId,
+            customer_phone: quote.customer.phone,
+            customer_name: quote.customer.name,
+            customer_email: quote.customer.email,
+            customer_dob: quote.customer.dateOfBirth,
 
-        device_subtotal: 0,
-        food_subtotal: quote.itemsTotal,
-        // Food is never discounted - written explicitly so the row states the
-        // rule rather than relying on column defaults.
-        subscription_discount: 0,
-        promo_discount: 0,
-        happy_hour_discount: 0,
-        total_amount: quote.totalAmount,
+            device_subtotal: 0,
+            food_subtotal: quote.itemsTotal,
+            // Food is never discounted - written explicitly so the row states the
+            // rule rather than relying on column defaults.
+            subscription_discount: 0,
+            promo_discount: 0,
+            happy_hour_discount: 0,
+            total_amount: quote.totalAmount,
 
-        ...paidColumns(quote.totalAmount, payment),
-      })
-      .select('id, booking_number')
-      .single()
-
-    if (bookingError) throw bookingError
+            ...paidColumns(quote.totalAmount, payment),
+          })
+          .select('id, booking_number')
+          .single()
+    )
     bookingId = booking.id
 
     // Paid up front, so the kitchen can start immediately.

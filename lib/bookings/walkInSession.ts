@@ -587,6 +587,21 @@ export function sessionClaimWindow(
  * `bookingAttention` does it: `YYYY-MM-DD HH:MM:SS` sorts chronologically as
  * text, both sides are read on the same clock, and no host offset can get in.
  */
+export function isSingleFixedOnlineBooking(booking: {
+  booking_source?: string | null
+  billed_on_actual_time?: boolean | null
+  shared_play_enabled?: boolean | null
+  booking_device_slots?: unknown[] | null
+} | null | undefined): boolean {
+  return Boolean(
+    booking &&
+    booking.booking_source === 'online' &&
+    booking.billed_on_actual_time !== true &&
+    !booking.shared_play_enabled &&
+    (booking.booking_device_slots?.length ?? 0) === 1
+  )
+}
+
 export type CheckoutTimeResult =
   | { ok: true; date: string; clock: string }
   | { ok: false; error: string }
@@ -599,6 +614,8 @@ export function resolveCheckoutTime(
     clock: string
     /** When the session started, as the timestamp the database holds. */
     checkedInAt: string | null | undefined
+    /** Fixed online bookings may retain their scheduled finish when unchanged. */
+    allowFuture?: boolean
   },
   now: Date = new Date()
 ): CheckoutTimeResult {
@@ -635,7 +652,7 @@ export function resolveCheckoutTime(
 
   const latestAllowed = new Date(now.getTime() + 30 * 60 * 1000)
   const latestAllowedStamp = `${arenaDate(latestAllowed)} ${arenaClockTime(latestAllowed)}`
-  if (entered > latestAllowedStamp) {
+  if (!input.allowFuture && entered > latestAllowedStamp) {
     return {
       ok: false,
       error: 'Checkout cannot be more than 30 minutes in the future. Check the date and AM/PM.',

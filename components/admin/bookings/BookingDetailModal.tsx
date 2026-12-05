@@ -17,8 +17,8 @@ import { BookingStatusBadge } from "./BookingStatusBadge";
 import { AttentionPanel } from "./AttentionBadges";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { SessionTimeline } from "./SessionTimeline";
-import { CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkInBooking, checkOutBooking, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, setWalkInPlannedEnd, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
+import { getBookingDetails, checkInBooking, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -45,7 +45,7 @@ import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { arenaClockTime, arenaDate, arenaDateOffset, formatClockTime12h, formatDateForDisplay } from "@/lib/utils/dates";
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { formatPlayedDuration, playedMinutes, priceSession, resolveBackdatedStartOnDate, resolvePlannedSession } from "@/lib/bookings/walkInSession";
+import { formatPlayedDuration, isSingleFixedOnlineBooking, playedMinutes, priceSession, resolveBackdatedStartOnDate, resolvePlannedSession } from "@/lib/bookings/walkInSession";
 import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
@@ -305,10 +305,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (!booking?.id) return;
 
     setSavingPlannedEnd(true);
-    const result = await setWalkInPlannedEnd(
-      booking.id,
-      plannedEndDraftCheck?.ok ? plannedEndDraftCheck.session.end.clock : null
-    );
+    const result = booking.billed_on_actual_time === true
+      ? await setWalkInPlannedEnd(
+          booking.id,
+          plannedEndDraftCheck?.ok ? plannedEndDraftCheck.session.end.clock : null
+        )
+      : await setOnlineBookingExpectedFinish(
+          booking.id,
+          plannedEndDraftCheck?.ok ? plannedEndDraftCheck.session.end.clock : plannedEndDraft
+        );
     setSavingPlannedEnd(false);
 
     if (!result.success) {
@@ -738,6 +743,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
   /** True for a walk-in whose bill comes from the clock, not from a chosen slot. */
   const isSession = booking?.billed_on_actual_time === true;
+  const isFixedOnline = isSingleFixedOnlineBooking(booking);
   const canEditBilling = !!booking &&
     booking.status !== "cancelled" &&
     (booking.payment_status !== "paid" || (booking.shared_play_enabled && booking.status === "checked_in")) &&
@@ -781,9 +787,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (!bookingId) return;
     if (checkOutMode === "edit" && !statedEnd) return;
     setActionLoading(true);
+
     const result = checkOutMode === "edit"
       ? await editWalkInCheckoutTime(bookingId, statedEnd!)
-      : await checkOutWalkInSession(bookingId, statedEnd);
+      : isFixedOnline
+        ? await checkOutOnlineBookingAtTime(bookingId, statedEnd)
+        : await checkOutWalkInSession(bookingId, statedEnd);
     if (result.success) {
       setCheckOutOpen(false);
       if (checkOutMode === "edit") {
@@ -795,9 +804,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         setActionLoading(false);
         return;
       }
-      toast.success(`Checked out — ${result.durationLabel} played`, {
-        description: `₹${Number(result.totalAmount).toFixed(2)} is due. Payment was not recorded.`
-      });
+      if (isFixedOnline) {
+        toast.success("Online booking checked out", {
+          description: `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
+        });
+      } else {
+        toast.success(`Checked out — ${result.durationLabel} played`, {
+          description: `₹${Number(result.totalAmount).toFixed(2)} is due. Payment was not recorded.`
+        });
+      }
       loadBookingDetails();
       onUpdate?.();
     } else {
@@ -829,6 +844,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         await handleOpenCheckoutAll();
         return;
       }
+    }
+
+    if (isFixedOnline) {
+      setCheckOutMode("checkout");
+      setCheckOutOpen(true);
+      return;
     }
 
     // Check if there are pending payments before checkout
@@ -2047,9 +2068,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             (total: number, item: any) => total + (item.participant_id === participant?.id ? Number(item.line_total || 0) : 0),
                             0
                           );
-                          const participantChargeAmount = Number(
-                            participant?.charge_amount ?? participantPlayAmount + participantFoodAmount
-                          );
+                          // `charge_amount` is persisted when a participant checks out;
+                          // before then it can be its database default (0), which must
+                          // not hide the live play and food estimate shown above.
+                          const hasFinalCharge = booking.status === "completed" || Boolean(participant?.checked_out_at);
+                          const participantChargeAmount = hasFinalCharge && participant?.charge_amount != null
+                            ? Number(participant.charge_amount)
+                            : participantPlayAmount + participantFoodAmount;
                           const participantPaidAmount = Number(participant?.settled_amount || 0);
                           const participantBalanceDue = roundToTwo(Math.max(0, participantChargeAmount - participantPaidAmount));
                           return (
@@ -2812,7 +2837,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   wrong shows a machine as free while somebody is sitting at it.
                   Only offered while the session is running; after checkout there
                   are two real times and nothing left to plan. */}
-              {isSession && booking.status === "checked_in" && (
+              {(isSession || isFixedOnline) && booking.status === "checked_in" && (
                 <Card className="bg-[var(--surface)] border border-[#27272a] p-4 space-y-3">
                   <div className="flex items-center justify-between gap-3">
                     <p className="text-xs font-black uppercase tracking-wider text-muted-content">
@@ -2829,15 +2854,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-xs leading-relaxed text-muted-content">
                         {booking.walk_in_planned_end
-                          ? "The station is held until then, and free to book afterwards."
-                          : "Nobody has said. The station is held until checkout."}
+                          ? "The booking stays checked in until you check them out. Change this time if they extend."
+                          : isSession
+                            ? "Nobody has said. The station is held until checkout."
+                            : "Set when they expect to finish. The booking stays checked in, and you can extend this again."}
                       </p>
                       <Button
                         onClick={() => {
                           setPlannedEndDraft(
                             booking.walk_in_planned_end
                               ? arenaClockTime(new Date(booking.walk_in_planned_end)).slice(0, 5)
-                              : ""
+                              : isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : ""
                           );
                           setEditingPlannedEnd(true);
                         }}
@@ -2856,7 +2883,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         onChange={setPlannedEndDraft}
                       />
 
-                      {!plannedEndDraft ? (
+                      {!plannedEndDraft && isSession ? (
                         <p className="text-[11px] leading-relaxed text-muted-content">
                           Save with this blank to take the plan off and hold the station
                           until checkout.
@@ -2886,6 +2913,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           onClick={handleSavePlannedEnd}
                           disabled={
                             savingPlannedEnd ||
+                            (!plannedEndDraft && !isSession) ||
                             (!!plannedEndDraft && !plannedEndDraftCheck?.ok)
                           }
                           className="flex-1 bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] text-xs font-black uppercase h-9 rounded-lg disabled:opacity-50"
@@ -2894,8 +2922,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             <Loader2 className="h-4 w-4 animate-spin" />
                           ) : plannedEndDraft ? (
                             "Save"
-                          ) : (
+                          ) : isSession ? (
                             "Remove"
+                          ) : (
+                            "Save"
                           )}
                         </Button>
                       </div>
@@ -2944,7 +2974,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 {!isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
                   <Button
                     onClick={handleCheckOut}
-                    disabled={actionLoading || (booking.shared_play_enabled && participantCheckoutLoading) || (!booking.shared_play_enabled && Number(booking.balance_due || 0) > 0 && booking.payment_status !== 'paid')}
+                    disabled={actionLoading || (booking.shared_play_enabled && participantCheckoutLoading) || (!isFixedOnline && !booking.shared_play_enabled && Number(booking.balance_due || 0) > 0 && booking.payment_status !== 'paid')}
                     className="bg-blue-600 hover:bg-blue-700 text-white font-black uppercase text-sm h-12 px-8 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
@@ -3285,6 +3315,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       <CheckOutSessionDialog
         open={checkOutOpen}
         mode={checkOutMode}
+        fixedBooking={isFixedOnline}
         onOpenChange={setCheckOutOpen}
         loading={actionLoading}
         target={
@@ -3295,7 +3326,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 customer_name: booking.customer_name,
                 checked_in_at: booking.checked_in_at,
                 completed_at: booking.completed_at,
-                deviceLabel: booking.walk_in_device_type_name,
+                bookedEndAt: bookedSlotEndAt(booking.booking_device_slots?.[0]),
+                deviceLabel: booking.walk_in_device_type_name || booking.booking_device_slots?.[0]?.device_station_number,
                 estimateBooking: booking,
               }
             : null

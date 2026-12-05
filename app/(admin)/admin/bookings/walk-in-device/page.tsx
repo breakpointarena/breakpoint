@@ -206,6 +206,7 @@ export default function WalkInBookingPage() {
 
   // Submission
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
 
   // Happy Hours
   const { checkHappyHour, calculateDiscount } = useHappyHours();
@@ -616,6 +617,7 @@ export default function WalkInBookingPage() {
    * much less than the fixed-slot path below it.
    */
   const handleSubmitSession = async (options?: { ignoreBusyFloor?: boolean }) => {
+    if (submittingRef.current) return;
     if (!customerName.trim() || !customerPhone.trim()) {
       toast.error("Please fill in customer name and phone number");
       return;
@@ -654,6 +656,7 @@ export default function WalkInBookingPage() {
         ? plannedSessionCheck.session.end.clock
         : null;
 
+    submittingRef.current = true;
     setSubmitting(true);
 
     /**
@@ -677,6 +680,7 @@ export default function WalkInBookingPage() {
 
       if (check.availability && check.availability.free === 0) {
         setBusyPrompt(check.availability);
+        submittingRef.current = false;
         setSubmitting(false);
         return;
       }
@@ -734,11 +738,13 @@ export default function WalkInBookingPage() {
       router.push("/admin/bookings");
     } else {
       toast.error("Could not create the walk-in", { description: result.error });
+      submittingRef.current = false;
       setSubmitting(false);
     }
   };
 
   const handleSubmit = async () => {
+    if (submittingRef.current) return;
     if (mode === "session") return handleSubmitSession();
 
     if (!customerName.trim() || !customerPhone.trim() || !selectedStartTime || !endTime) {
@@ -751,6 +757,7 @@ export default function WalkInBookingPage() {
       return;
     }
 
+    submittingRef.current = true;
     setSubmitting(true);
 
     const extraPlayersCount = Math.max(0, playerCount - (selectedDeviceType?.included_players || 1));
@@ -778,6 +785,7 @@ export default function WalkInBookingPage() {
     // isValidDob covers both the DD-MM-YYYY shape and the accepted year range.
     if (customerDob && !isValidDob(customerDob)) {
       toast.error(DOB_ERROR);
+      submittingRef.current = false;
       setSubmitting(false);
       return;
     }
@@ -787,6 +795,7 @@ export default function WalkInBookingPage() {
       toast.error("Invalid Date of Birth", {
         description: "Please check the date format"
       });
+      submittingRef.current = false;
       setSubmitting(false);
       return;
     }
@@ -815,6 +824,7 @@ export default function WalkInBookingPage() {
       preferredDeviceId: requiresIndividualStationSelection(selectedDeviceType.name) ? selectedWalkInStationId : null
     });
 
+    submittingRef.current = false;
     setSubmitting(false);
 
     if (result.success) {

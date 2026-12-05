@@ -41,6 +41,7 @@ import { arenaClockTime, arenaDate, arenaDateOffset, arenaToday, BOOKING_WINDOW_
 import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
 import type { DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import { requiresIndividualStationSelection } from "@/lib/bookings/stationSelection";
+import { insertBookingWithUniqueNumber } from "@/lib/bookings/insertBooking";
 import { needsAttention } from "@/lib/bookings/attention";
 import {
   CUSTOMER_NAME_MIN_CHARS,
@@ -187,6 +188,7 @@ const BOOKING_LIST_SELECT = `
         id,
         customer_id,
         booking_number,
+        booking_source,
         customer_name,
         customer_phone,
         customer_email,
@@ -1107,6 +1109,48 @@ export async function checkOutBooking(bookingId: string) {
     return { success: true, booking: data };
   } catch (err: any) {
     console.error("Check-out booking error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+/** Close a fixed online booking at the checkout time staff selected. */
+export async function checkOutOnlineBookingAtTime(
+  bookingId: string,
+  statedEnd?: { date: string; clock: string }
+) {
+  await requireStaff();
+  try {
+    let completedAt: string | null = null;
+    let checkedInAt: string | null = null;
+    if (statedEnd) {
+      const { data: booking, error: bookingError } = await supabaseAdmin
+        .from("bookings").select("checked_in_at").eq("id", bookingId).maybeSingle();
+      if (bookingError) throw bookingError;
+      checkedInAt = booking?.checked_in_at || null;
+      const resolved = resolveCheckoutTime({ ...statedEnd, checkedInAt: booking?.checked_in_at, allowFuture: true });
+      if (!resolved.ok) return { success: false, error: resolved.error };
+      completedAt = new Date(`${resolved.date}T${resolved.clock}+05:30`).toISOString();
+    }
+    const { data, error } = await supabaseAdmin.rpc("checkout_online_booking_at_time", {
+      p_booking_id: bookingId,
+      p_completed_at: completedAt,
+    });
+    if (error) throw error;
+    const row = (Array.isArray(data) ? data[0] : data) as {
+      completed_at: string; total_amount: number; extension_amount: number;
+    } | null;
+    if (!row) return { success: false, error: "This booking is not checked in." };
+    return {
+      success: true,
+      completedAt: row.completed_at,
+      totalAmount: Number(row.total_amount || 0),
+      extensionAmount: Number(row.extension_amount || 0),
+      durationLabel: checkedInAt
+        ? formatPlayedDuration(Math.max(0, Math.ceil((new Date(row.completed_at).getTime() - new Date(checkedInAt).getTime()) / 60000)))
+        : "",
+    };
+  } catch (err: any) {
+    console.error("Check out online booking error:", err);
     return { success: false, error: err.message };
   }
 }
@@ -3266,11 +3310,7 @@ export async function createWalkInBooking(payload: {
 
     if (customerError) throw customerError;
 
-    // Step 2: Generate booking number
-    const { data: bookingNumber, error: bookingNumberError } = await supabaseAdmin
-      .rpc("generate_booking_number");
-
-    if (bookingNumberError) throw bookingNumberError;
+    // Step 2: Calculate pricing and create booking with a unique booking number.
 
     const { data: deviceType, error: deviceTypeError } = await supabaseAdmin
       .from("device_types")
@@ -3330,31 +3370,31 @@ export async function createWalkInBooking(payload: {
     const now = new Date().toISOString();
 
     // Step 3: Create booking
-    const { data: booking, error: bookingError } = await supabaseAdmin
-      .from("bookings")
-      .insert({
-        booking_number: bookingNumber,
-        customer_id: customerId,
-        customer_name: payload.customerName,
-        customer_phone: payload.customerPhone,
-        customer_email: payload.customerEmail,
-        customer_dob: payload.customerDob || null,
-        device_subtotal: deviceSubtotal,
-        food_subtotal: 0,
-        subscription_discount: subscriptionDiscount,
-        happy_hour_discount: happyHourDiscount,
-        total_amount: totalAmount,
-        status: "confirmed",
-        checked_in_at: null,
-        payment_status: "pending",
-        booking_source: "walk-in",
-        walk_in_preferred_device_id: payload.preferredDeviceId || null,
-        lock_expires_at: null
-      })
-      .select()
-      .single();
-
-    if (bookingError) throw bookingError;
+    const booking = await insertBookingWithUniqueNumber<any>((bookingNumber) =>
+      supabaseAdmin
+        .from("bookings")
+        .insert({
+          booking_number: bookingNumber,
+          customer_id: customerId,
+          customer_name: payload.customerName,
+          customer_phone: payload.customerPhone,
+          customer_email: payload.customerEmail,
+          customer_dob: payload.customerDob || null,
+          device_subtotal: deviceSubtotal,
+          food_subtotal: 0,
+          subscription_discount: subscriptionDiscount,
+          happy_hour_discount: happyHourDiscount,
+          total_amount: totalAmount,
+          status: "confirmed",
+          checked_in_at: null,
+          payment_status: "pending",
+          booking_source: "walk-in",
+          walk_in_preferred_device_id: payload.preferredDeviceId || null,
+          lock_expires_at: null
+        })
+        .select()
+        .single()
+    );
 
     // Step 4: Claim a station and write the slot
     // Station selection and the insert happen inside one locked transaction,
@@ -3476,7 +3516,7 @@ export async function createWalkInBooking(payload: {
       throw lineItemsError;
     }
 
-    return { success: true, bookingId: booking.id, bookingNumber, checkedIn: false };
+    return { success: true, bookingId: booking.id, bookingNumber: booking.booking_number, checkedIn: false };
   } catch (err: any) {
     console.error("Create walk-in booking error:", err);
     return { success: false, error: err.message };
@@ -3876,45 +3916,40 @@ export async function createWalkInSession(payload: {
 
     if (customerError) throw customerError;
 
-    const { data: bookingNumber, error: bookingNumberError } = await supabaseAdmin
-      .rpc("generate_booking_number");
-
-    if (bookingNumberError) throw bookingNumberError;
-
     // Everything priced is left at zero: the bill is worked out at checkout from
     // the time actually played, and a number written here would only be a guess
     // that some screen might show as though it meant something.
-    const { data: booking, error: bookingError } = await supabaseAdmin
-      .from("bookings")
-      .insert({
-        booking_number: bookingNumber,
-        customer_id: customerId,
-        customer_name: payload.customerName,
-        customer_phone: payload.customerPhone,
-        customer_email: payload.customerEmail,
-        customer_dob: payload.customerDob || null,
-        device_subtotal: 0,
-        food_subtotal: 0,
-        subscription_discount: 0,
-        happy_hour_discount: 0,
-        total_amount: 0,
-        status: "confirmed",
-        checked_in_at: null,
-        payment_status: "pending",
-        booking_source: "walk-in",
-        billed_on_actual_time: true,
-        walk_in_device_type_id: payload.deviceTypeId,
-        walk_in_device_type_name: payload.deviceTypeName,
-        walk_in_player_count: payload.playerCount,
-        walk_in_preferred_device_id: payload.preferredDeviceId || null,
-        walk_in_pending_start_time: payload.startedClock || null,
-        walk_in_pending_end_time: payload.startedClock ? payload.plannedEndClock || null : null,
-        lock_expires_at: null
-      })
-      .select("id, booking_number")
-      .single();
-
-    if (bookingError) throw bookingError;
+    const booking = await insertBookingWithUniqueNumber<{ id: string; booking_number: string }>((bookingNumber) =>
+      supabaseAdmin
+        .from("bookings")
+        .insert({
+          booking_number: bookingNumber,
+          customer_id: customerId,
+          customer_name: payload.customerName,
+          customer_phone: payload.customerPhone,
+          customer_email: payload.customerEmail,
+          customer_dob: payload.customerDob || null,
+          device_subtotal: 0,
+          food_subtotal: 0,
+          subscription_discount: 0,
+          happy_hour_discount: 0,
+          total_amount: 0,
+          status: "confirmed",
+          checked_in_at: null,
+          payment_status: "pending",
+          booking_source: "walk-in",
+          billed_on_actual_time: true,
+          walk_in_device_type_id: payload.deviceTypeId,
+          walk_in_device_type_name: payload.deviceTypeName,
+          walk_in_player_count: payload.playerCount,
+          walk_in_preferred_device_id: payload.preferredDeviceId || null,
+          walk_in_pending_start_time: payload.startedClock || null,
+          walk_in_pending_end_time: payload.startedClock ? payload.plannedEndClock || null : null,
+          lock_expires_at: null
+        })
+        .select("id, booking_number")
+        .single()
+    );
 
     /**
      * A start time was given, so this customer is already playing - check them in
@@ -4326,6 +4361,32 @@ export async function setWalkInPlannedEnd(
     };
   } catch (err: any) {
     console.error("Set walk-in planned end error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+/** Extend the expected finish of a checked-in, fixed online booking. */
+export async function setOnlineBookingExpectedFinish(
+  bookingId: string,
+  plannedEndClock: string
+) {
+  await requireStaff();
+  const planned = resolvePlannedSession(null, plannedEndClock);
+  if (!planned.ok) return { success: false, error: planned.error };
+
+  try {
+    const { data, error } = await supabaseAdmin.rpc("set_online_booking_expected_finish", {
+      p_booking_id: bookingId,
+      p_expected_end: plannedEndClock,
+    });
+    if (error) throw error;
+    const changed = (data as Array<{ expected_end: string; station_number: string }>) || [];
+    if (!changed.length) {
+      return { success: false, error: "This is not a checked-in fixed online booking." };
+    }
+    return { success: true, heldUntil: changed[0].expected_end, stationNumber: changed[0].station_number };
+  } catch (err: any) {
+    console.error("Set online booking expected finish error:", err);
     return { success: false, error: err.message };
   }
 }
@@ -5540,50 +5601,47 @@ export async function createFoodOnlyWalkInBooking(payload: {
       customerId = newCustomerId;
     }
 
-    // Step 2: Generate booking number
-    const bookingNumber = `BP-${arenaToday().replace(/-/g, "")}-${Date.now().toString().slice(-3)}`;
-
-    // Step 3: Create booking record (food-only, no device)
-    const { data: booking, error: bookingError } = await supabaseAdmin
-      .from("bookings")
-      .insert({
-        booking_number: bookingNumber,
-        customer_id: customerId,
-        customer_name: payload.customerName,
-        customer_phone: payload.customerPhone,
-        customer_email: payload.customerEmail,
-        booking_source: "walk-in",
-        device_subtotal: 0, // No device booking
-        food_subtotal: payload.totalAmount,
-        subscription_discount: 0,
-        promo_discount: 0,
-        happy_hour_discount: 0,
-        hour_pass_discount: 0,
-        total_amount: payload.totalAmount,
-        /**
-         * Raised unpaid, like every other order.
-         *
-         * This used to assume a walk-in "pays immediately" and stamp the whole
-         * total as cash received the instant the order was typed in. Nothing had
-         * been collected at that point - the counter takes the money when the
-         * food is handed over - so the order showed as settled before anyone paid,
-         * the desk had no outstanding balance to work from, and the revenue
-         * report's cash figure counted takings the till had never seen.
-         *
-         * Staff settle it through the same payment flow as any booking, which is
-         * also what records how it was actually paid rather than guessing cash.
-         */
-        amount_paid: 0,
-        cash_amount: 0,
-        card_amount: 0,
-        upi_amount: 0,
-        payment_status: "pending",
-        status: "confirmed"
-      })
-      .select()
-      .single();
-
-    if (bookingError) throw bookingError;
+    // Step 2 & 3: Create booking record (food-only, no device) with a unique booking number
+    const booking = await insertBookingWithUniqueNumber<any>((bookingNumber) =>
+      supabaseAdmin
+        .from("bookings")
+        .insert({
+          booking_number: bookingNumber,
+          customer_id: customerId,
+          customer_name: payload.customerName,
+          customer_phone: payload.customerPhone,
+          customer_email: payload.customerEmail,
+          booking_source: "walk-in",
+          device_subtotal: 0, // No device booking
+          food_subtotal: payload.totalAmount,
+          subscription_discount: 0,
+          promo_discount: 0,
+          happy_hour_discount: 0,
+          hour_pass_discount: 0,
+          total_amount: payload.totalAmount,
+          /**
+           * Raised unpaid, like every other order.
+           *
+           * This used to assume a walk-in "pays immediately" and stamp the whole
+           * total as cash received the instant the order was typed in. Nothing had
+           * been collected at that point - the counter takes the money when the
+           * food is handed over - so the order showed as settled before anyone paid,
+           * the desk had no outstanding balance to work from, and the revenue
+           * report's cash figure counted takings the till had never seen.
+           *
+           * Staff settle it through the same payment flow as any booking, which is
+           * also what records how it was actually paid rather than guessing cash.
+           */
+          amount_paid: 0,
+          cash_amount: 0,
+          card_amount: 0,
+          upi_amount: 0,
+          payment_status: "pending",
+          status: "confirmed"
+        })
+        .select()
+        .single()
+    );
 
     // Step 4: Get menu item details and create food items
     const { data: menuItems, error: menuError } = await supabaseAdmin

@@ -9,7 +9,8 @@
  * this is the half that can answer the desk instantly, before a round trip.
  */
 import assert from 'node:assert/strict'
-import { resolveCheckoutTime } from '../lib/bookings/walkInSession'
+import { isSingleFixedOnlineBooking, resolveCheckoutTime } from '../lib/bookings/walkInSession'
+import { fixedBookingCheckoutEstimate } from '../lib/bookings/liveSessionAmount'
 
 let failures = 0
 function check(name: string, run: () => void) {
@@ -116,6 +117,75 @@ check('and a session that ran past midnight closes on the next date', () => {
     NOW
   )
   assert.equal(r.ok, true)
+})
+
+console.log('\nFixed online bookings')
+
+check('allowFuture lets a fixed online booking keep its scheduled finish', () => {
+  const r = resolveCheckoutTime(
+    { date: '2026-09-19', clock: '16:00', checkedInAt: STARTED, allowFuture: true },
+    NOW
+  )
+  assert.equal(r.ok, true)
+  assert.equal(r.ok && r.clock, '16:00:00')
+})
+
+check('isSingleFixedOnlineBooking accepts single-slot fixed online bookings only', () => {
+  assert.equal(isSingleFixedOnlineBooking({
+    booking_source: 'online',
+    billed_on_actual_time: false,
+    shared_play_enabled: false,
+    booking_device_slots: [{ id: '1' }],
+  }), true)
+  assert.equal(isSingleFixedOnlineBooking({
+    booking_source: 'online',
+    billed_on_actual_time: false,
+    shared_play_enabled: false,
+    booking_device_slots: [{ id: '1' }, { id: '2' }],
+  }), false)
+  assert.equal(isSingleFixedOnlineBooking({
+    booking_source: 'online',
+    billed_on_actual_time: false,
+    shared_play_enabled: true,
+    booking_device_slots: [{ id: '1' }],
+  }), false)
+  assert.equal(isSingleFixedOnlineBooking({
+    booking_source: 'walk-in',
+    billed_on_actual_time: true,
+    shared_play_enabled: false,
+    booking_device_slots: [{ id: '1' }],
+  }), false)
+})
+
+check('fixedBookingCheckoutEstimate adds overtime past booked finish', () => {
+  const booking = {
+    billed_on_actual_time: false,
+    shared_play_enabled: false,
+    checked_in_at: '2026-09-19T10:30:00Z', // 16:00 IST
+    food_subtotal: 100,
+    booking_device_slots: [{
+      slot_date: '2026-09-19',
+      slot_start_time: '16:00:00',
+      slot_end_time: '18:00:00',
+      duration_hours: 2,
+      hourly_rate: 200,
+      slot_total: 400,
+      player_count: 3,
+      included_players: 2,
+      extra_player_charge: 50,
+      extra_players_total: 100,
+    }],
+  }
+
+  const onTime = fixedBookingCheckoutEstimate(booking, new Date('2026-09-19T12:30:00Z')) // 18:00 IST
+  assert.equal(onTime?.extensionAmount, 0)
+  assert.equal(onTime?.deviceSubtotal, 500)
+  assert.equal(onTime?.totalAmount, 600)
+
+  const oneHourOver = fixedBookingCheckoutEstimate(booking, new Date('2026-09-19T13:30:00Z')) // 19:00 IST
+  assert.equal(oneHourOver?.extensionAmount, 250)
+  assert.equal(oneHourOver?.deviceSubtotal, 750)
+  assert.equal(oneHourOver?.totalAmount, 850)
 })
 
 if (failures > 0) {

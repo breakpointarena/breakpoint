@@ -8,7 +8,7 @@ import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import { LogOut, Loader2, Clock } from "lucide-react";
 import { arenaClockTime, arenaToday, formatClockTime12h } from "@/lib/utils/dates";
 import { formatPlayedDuration, resolveCheckoutTime } from "@/lib/bookings/walkInSession";
-import { liveSessionEstimate, type LiveSessionBooking } from "@/lib/bookings/liveSessionAmount";
+import { liveSessionEstimate, fixedBookingCheckoutEstimate, type LiveSessionBooking } from "@/lib/bookings/liveSessionAmount";
 import { formatCurrencyWithSymbol } from "@/lib/currency";
 
 /**
@@ -31,12 +31,30 @@ import { formatCurrencyWithSymbol } from "@/lib/currency";
 
 export interface CheckOutTarget {
   id: string;
+  fixedBooking?: boolean;
+  bookedEndAt?: string | null;
   booking_number?: string | null;
   customer_name?: string | null;
   checked_in_at?: string | null;
   completed_at?: string | null;
   deviceLabel?: string | null;
   estimateBooking?: LiveSessionBooking;
+}
+
+/** Convert a booked slot end into a timestamp for the checkout field. */
+export function bookedSlotEndAt(slot?: { slot_date?: string | null; slot_start_time?: string | null; slot_end_time?: string | null } | null) {
+  if (!slot?.slot_date || !slot.slot_end_time) return null;
+  const endTime = slot.slot_end_time.slice(0, 5);
+  const startTime = slot.slot_start_time?.slice(0, 5);
+  const [year, month, day] = slot.slot_date.split("-").map(Number);
+  if (!year || !month || !day) return null;
+  const [hours, minutes] = endTime.split(":").map(Number);
+  if (!Number.isFinite(hours) || !Number.isFinite(minutes)) return null;
+  const arenaWallTime = new Date(Date.UTC(year, month - 1, day, hours, minutes));
+  if (startTime && endTime <= startTime) arenaWallTime.setUTCDate(arenaWallTime.getUTCDate() + 1);
+  // The slot values are Asia/Kolkata wall time. Convert that wall time to an
+  // instant so arenaToday/arenaClockTime display the same selected slot end.
+  return new Date(arenaWallTime.getTime() - 330 * 60_000).toISOString();
 }
 
 /** Minutes between two arena wall-clock stamps, for the preview only. */
@@ -56,6 +74,7 @@ function minutesBetween(from: string, to: string): number | null {
 export function CheckOutSessionDialog({
   target,
   mode = "checkout",
+  fixedBooking = false,
   open,
   onOpenChange,
   onConfirm,
@@ -63,6 +82,7 @@ export function CheckOutSessionDialog({
 }: {
   target: CheckOutTarget | null;
   mode?: "checkout" | "edit";
+  fixedBooking?: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
   /** `statedEnd` is undefined when the desk did not touch the time. */
@@ -71,7 +91,7 @@ export function CheckOutSessionDialog({
 }) {
   const [date, setDate] = useState("");
   const [clock, setClock] = useState("");
-  /** Whether anybody has moved either field. Untouched means "use the clock". */
+  /** Whether anybody has moved either field. */
   const [touched, setTouched] = useState(false);
 
   // Reset to the present every time the dialog opens, rather than keeping what
@@ -79,20 +99,30 @@ export function CheckOutSessionDialog({
   // the wrong session, and priced without complaint.
   useEffect(() => {
     if (!open) return;
-    const initialTime = mode === "edit" && target?.completed_at
-      ? new Date(target.completed_at)
-      : new Date();
+    let initialTime = new Date();
+    if (fixedBooking && target?.bookedEndAt) {
+      const bookedEnd = new Date(target.bookedEndAt);
+      const checkedIn = target.checked_in_at ? new Date(target.checked_in_at) : null;
+      if (
+        Number.isFinite(bookedEnd.getTime()) &&
+        (!checkedIn || !Number.isFinite(checkedIn.getTime()) || bookedEnd.getTime() > checkedIn.getTime())
+      ) {
+        initialTime = bookedEnd;
+      }
+    } else if (mode === "edit" && target?.completed_at) {
+      initialTime = new Date(target.completed_at);
+    }
     setDate(arenaToday(initialTime));
     setClock(arenaClockTime(initialTime).slice(0, 5));
     setTouched(mode === "edit");
-  }, [open, target?.id, target?.completed_at, mode]);
+  }, [open, target?.id, target?.completed_at, target?.bookedEndAt, target?.checked_in_at, mode, fixedBooking]);
 
   const resolved = useMemo(
     () =>
       target
-        ? resolveCheckoutTime({ date, clock, checkedInAt: target.checked_in_at })
+        ? resolveCheckoutTime({ date, clock, checkedInAt: target.checked_in_at, allowFuture: fixedBooking })
         : null,
-    [target, date, clock]
+    [target, date, clock, fixedBooking]
   );
 
   const played = useMemo(() => {
@@ -111,13 +141,16 @@ export function CheckOutSessionDialog({
     // so pricing follows the selected end regardless of the browser's timezone.
     const checkoutAt = new Date(`${resolved.date}T${resolved.clock}+05:30`);
     if (!Number.isFinite(checkoutAt.getTime())) return null;
+    if (fixedBooking) {
+      return fixedBookingCheckoutEstimate(target.estimateBooking, checkoutAt);
+    }
     const estimateBooking = mode === "edit"
       ? { ...target.estimateBooking, status: "checked_in", completed_at: null }
       : target.estimateBooking;
     return liveSessionEstimate(estimateBooking, checkoutAt);
-  }, [target, resolved, mode]);
+  }, [target, resolved, mode, fixedBooking]);
 
-  const blocked = Boolean(touched && resolved && !resolved.ok);
+  const blocked = Boolean((touched || fixedBooking) && resolved && !resolved.ok);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -128,7 +161,9 @@ export function CheckOutSessionDialog({
             {mode === "edit" ? "Edit checkout time" : "Check out session"}
           </DialogTitle>
           <DialogDescription className="text-secondary-content">
-            {mode === "edit"
+            {fixedBooking
+              ? "The booked finish is selected. Change it to when the customer actually left; any overtime is added to the bill."
+              : mode === "edit"
               ? "Correct the recorded checkout time. The bill is recalculated from the session duration."
               : <>The bill uses the time between check-in and checkout. You can round the checkout time forward by up to 30 minutes. Payment can be recorded later.</>}
           </DialogDescription>
@@ -148,7 +183,7 @@ export function CheckOutSessionDialog({
 
             <div className="space-y-2">
               <Label className="text-label text-muted-content">
-                {mode === "edit" ? "Correct checkout time" : "Left at"}
+                {fixedBooking ? "Checkout time" : mode === "edit" ? "Correct checkout time" : "Left at"}
               </Label>
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -176,12 +211,15 @@ export function CheckOutSessionDialog({
                   {played ? `${played} played.` : " "}
                   {mode === "edit"
                     ? " Saving recalculates the booking total."
-                    : touched ? " Recorded as a stated checkout." : " Using the current time."}
+                    : fixedBooking ? " Saving keeps the selected checkout time." : touched ? " Recorded as a stated checkout." : " Using the current time."}
                 </p>
               )}
               {!blocked && estimate && (
                 <p className="text-sm font-semibold text-white" aria-live="polite">
                   Estimated device cost: {formatCurrencyWithSymbol(estimate.deviceSubtotal)}
+                  {fixedBooking && (estimate.extensionAmount ?? 0) > 0
+                    ? ` (includes ${formatCurrencyWithSymbol(estimate.extensionAmount!)} overtime)`
+                    : ""}
                 </p>
               )}
             </div>
@@ -199,9 +237,9 @@ export function CheckOutSessionDialog({
           </Button>
           <Button
             onClick={() =>
-              // Untouched sends nothing at all: the database clock decides, and
-              // the row is not marked as a stated checkout.
-              onConfirm(touched && resolved?.ok ? { date: resolved.date, clock: resolved.clock } : undefined)
+              // Fixed online bookings always send the displayed time, preserving
+              // their booked finish if staff leaves it unchanged.
+              onConfirm((touched || fixedBooking) && resolved?.ok ? { date: resolved.date, clock: resolved.clock } : undefined)
             }
             disabled={loading || blocked}
             className="bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs"
