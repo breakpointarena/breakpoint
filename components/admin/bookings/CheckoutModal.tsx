@@ -32,7 +32,8 @@ interface CheckoutModalProps {
 export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: CheckoutModalProps) {
   const [billing, setBilling] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
+  const [processingAction, setProcessingAction] = useState<"discount" | "pay" | "close" | null>(null);
+  const isProcessing = processingAction !== null;
   const [paymentSplit, setPaymentSplit] = useState<PaymentSplit>(EMPTY_PAYMENT_SPLIT);
   const [paymentRequestId, setPaymentRequestId] = useState("");
   const [discountKind, setDiscountKind] = useState<"value" | "percentage">("value");
@@ -80,7 +81,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
       toast.error(discountKind === "percentage" ? "Percentage must be from 0 to 100" : "Enter a valid discount amount");
       return;
     }
-    setIsProcessing(true);
+    setProcessingAction("discount");
     const result = await setBookingManualDiscount(bookingId, discountKind, value);
     if (result.success) {
       toast.success("Discount applied");
@@ -89,7 +90,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
     } else {
       toast.error("Could not apply discount", { description: result.error });
     }
-    setIsProcessing(false);
+    setProcessingAction(null);
   };
 
   const balanceDue = Math.max(
@@ -123,7 +124,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
       return;
     }
 
-    setIsProcessing(true);
+    setProcessingAction("pay");
 
     const result = await markBookingAsPaid(bookingId, {
       ...normalizedSplit,
@@ -141,7 +142,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
     } else {
       toast.error("Failed to mark as paid", { description: result.error });
     }
-    setIsProcessing(false);
+    setProcessingAction(null);
   };
 
   const handleCloseBooking = async () => {
@@ -159,7 +160,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
       return;
     }
 
-    setIsProcessing(true);
+    setProcessingAction("close");
     const result = await closeBooking(bookingId);
     if (result.success) {
       toast.success("Booking Closed", { description: "Booking has been completed and closed" });
@@ -168,7 +169,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
     } else {
       toast.error("Failed to close booking", { description: result.error });
     }
-    setIsProcessing(false);
+    setProcessingAction(null);
   };
 
   const isPaid = billing?.payment_status === "paid";
@@ -308,7 +309,9 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
                     <Button type="button" variant="outline" disabled={isProcessing} onClick={() => setDiscountKind(discountKind === "value" ? "percentage" : "value")} className="h-10 border-zinc-700 text-white">
                       {discountKind === "value" ? "₹ Value" : "% Percent"}
                     </Button>
-                    <Button type="button" disabled={isProcessing} onClick={handleApplyDiscount} className="h-10">Apply</Button>
+                    <Button type="button" disabled={isProcessing} onClick={handleApplyDiscount} className="h-10">
+                      {processingAction === "discount" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Apply"}
+                    </Button>
                   </div>
                 )}
                 {Number(billing.manual_discount || 0) > 0 && (
@@ -395,7 +398,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
                     disabled={isProcessing || awaitingSessionBill || !splitValid}
                     className="w-full bg-green-600 hover:bg-green-700 text-white font-black uppercase text-sm h-12 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    {isProcessing ? (
+                    {processingAction === "pay" ? (
                       <Loader2 className="h-4 w-4 animate-spin mr-2" />
                     ) : (
                       <CreditCard className="h-4 w-4 mr-2" />
@@ -439,7 +442,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
                     : 'bg-zinc-800 text-muted-content cursor-not-allowed'
                   }`}
               >
-                {isProcessing ? (
+                {processingAction === "close" ? (
                   <Loader2 className="h-4 w-4 animate-spin mr-2" />
                 ) : (
                   <CheckCircle2 className="h-4 w-4 mr-2" />

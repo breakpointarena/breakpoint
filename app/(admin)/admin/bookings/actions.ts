@@ -14,6 +14,11 @@ import { deviceCharge, extraPlayersCharge, hourlyRateForPlayerCount, perExtraPla
 import { isBillableBooking, settlementStatus } from "@/lib/payments/paymentStatus";
 import { roundToTwo } from "@/lib/currency";
 import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
+import {
+  getActiveBusinessDate,
+  getRevenueWindowBounds,
+  isBookingInDateWindow,
+} from "@/lib/bookings/businessWindow";
 import { redeemHourPassesForBooking } from "@/lib/subscriptions/redeemHourPasses";
 import { isHourPackEligibleForDevice } from "@/lib/subscriptions/hourPass";
 import { resolveHappyHour } from "@/lib/payments/happyHour";
@@ -37,7 +42,7 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaClockTime, arenaDate, arenaDateOffset, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
+import { arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
 import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
 import type { DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import { requiresIndividualStationSelection } from "@/lib/bookings/stationSelection";
@@ -110,6 +115,7 @@ export interface BookingFilters {
   status?: string;
   dateFrom?: string;
   dateTo?: string;
+  businessWindow?: boolean;
   searchQuery?: string;
   deviceType?: string;
 }
@@ -127,54 +133,6 @@ export interface TimelineBooking {
   slot_date: string;
   status: string;
   total_amount: number;
-}
-
-/**
- * The days a booking belongs to on the bookings page: the sessions it reserves.
- * A session with no slot row falls back to its checked-in time; a booking still
- * waiting for check-in and a food-only booking fall back to when they were
- * raised. Everything is YYYY-MM-DD, which compares correctly as a string.
- */
-function getBookingDates(booking: any): string[] {
-  const slotDates = (booking?.booking_device_slots || [])
-    .map((slot: any) => slot?.slot_date)
-    .filter(Boolean);
-
-  if (slotDates.length > 0) return slotDates;
-
-  /**
-   * No slot: a completed walk-in whose station row is missing, a food-only
-   * order, or a walk-in still waiting to be checked in.
-   *
-   * `created_at` is a timestamptz, so this has to name the zone to read it in.
-   * Slicing the ISO string took the UTC date; `formatLocalDate` then took the
-   * *host's*, which is IST on a developer's laptop and UTC on Vercel - the same
-   * wrong answer in production, arrived at less obviously. A walk-in raised at
-   * half past midnight was filed under yesterday and missing from the Today
-   * filter the front desk works from until check-in gave it a slot row. For a
-   * checked-in session with no slot row, use the actual check-in timestamp.
-   *
-   * Slot dates never had this problem: `slot_date` is a DATE, already in arena
-   * terms.
-   */
-  if (booking?.checked_in_at) return [arenaDate(new Date(booking.checked_in_at))];
-  return booking?.created_at ? [arenaDate(new Date(booking.created_at))] : [];
-}
-
-/**
- * A booking is in range when any of its slots falls inside it. An empty bound
- * means "unbounded" - the All Time filter clears both.
- */
-function isBookingInDateRange(
-  booking: any,
-  dateFrom?: string,
-  dateTo?: string
-): boolean {
-  return getBookingDates(booking).some((date) => {
-    if (dateFrom && date < dateFrom) return false;
-    if (dateTo && date > dateTo) return false;
-    return true;
-  });
 }
 
 /**
@@ -343,12 +301,10 @@ export async function getAllBookings(filters?: BookingFilters) {
 
     if (error) throw error;
 
-    // Bookings are filtered on the session they reserve, not on when the row
-    // was created: "today" here means today's slots, whenever they were booked.
+    // Bookings are filtered on the session they reserve (or 8 AM - 8 AM IST
+    // business window when enabled), not on when the row was created.
     const inRange = (filters?.dateFrom || filters?.dateTo)
-      ? (data || []).filter((booking: any) =>
-          isBookingInDateRange(booking, filters.dateFrom, filters.dateTo)
-        )
+      ? (data || []).filter((booking: any) => isBookingInDateWindow(booking, filters))
       : (data || []);
 
     const bookingsWithPlayPeriods = await attachSharedPlayPeriods(inRange);
@@ -2395,98 +2351,76 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
 }
 
 export async function getBookingStats(
-  filters?: Pick<BookingFilters, "dateFrom" | "dateTo">
+  filters?: Pick<BookingFilters, "dateFrom" | "dateTo" | "businessWindow">
 ) {
   await requireStaff();
 
   try {
-    // Get counts by status. The slot dates come along so the counts can be
-    // scoped to the same range as the list they sit above.
+    const effectiveFilters = filters ?? {
+      dateFrom: getActiveBusinessDate(),
+      dateTo: getActiveBusinessDate(),
+      businessWindow: true,
+    };
+
+    // Get counts & booking revenue scoped to the same date/business window as the list.
     // Pre-payment holds and the abandoned ones that lapse into `expired` are not
     // bookings; counting them would inflate every tile above the list.
     const { data: allStatuses, error: statusError } = await supabaseAdmin
       .from("bookings")
-      .select("status, created_at, checked_in_at, booking_device_slots(slot_date)")
+      .select("status, amount_paid, wallet_amount, created_at, checked_in_at, booking_device_slots(slot_date, slot_start_time)")
       .not("status", "in", "(locked,expired,draft)");
 
     if (statusError) throw statusError;
 
-    const statusCounts = (filters?.dateFrom || filters?.dateTo)
-      ? (allStatuses || []).filter((booking: any) =>
-          isBookingInDateRange(booking, filters.dateFrom, filters.dateTo)
-        )
+    const statusCounts = (effectiveFilters.dateFrom || effectiveFilters.dateTo)
+      ? (allStatuses || []).filter((booking: any) => isBookingInDateWindow(booking, effectiveFilters))
       : (allStatuses || []);
 
-    // Booking Management reports the current business day: 08:00 IST to
-    // 08:00 IST the following day. Before 08:00, that window began yesterday.
-    const now = new Date();
-    const today = arenaToday(now);
-    const businessDayStart = arenaClockTime(now) < "08:00:00"
-      ? arenaDateOffset(-1, now)
-      : today;
-    const [businessYear, businessMonth, businessDate] = businessDayStart.split("-").map(Number);
-    const businessDayEnd = new Date(Date.UTC(businessYear, businessMonth - 1, businessDate + 1))
-      .toISOString()
-      .slice(0, 10);
-    const revenueWindowStartMs = Date.UTC(businessYear, businessMonth - 1, businessDate, 2, 30);
-    const revenueWindowEndMs = revenueWindowStartMs + 24 * 60 * 60 * 1000;
-    const businessWindowDateFormatter = new Intl.DateTimeFormat("en-IN", {
-      timeZone: "Asia/Kolkata",
-      day: "numeric",
-      month: "short",
-    });
-    const businessWindowLabel = `${businessWindowDateFormatter.format(new Date(revenueWindowStartMs))}, 8 AM – ${businessWindowDateFormatter.format(new Date(revenueWindowEndMs))}, 8 AM IST`;
+    const { startMs: revenueWindowStartMs, endMs: revenueWindowEndMs, label: businessWindowLabel } =
+      getRevenueWindowBounds(effectiveFilters);
+
+    let walletTopUpsQuery = supabaseAdmin
+      .from("wallet_transactions")
+      .select("paid_amount, created_at")
+      .eq("kind", "top_up")
+      .eq("direction", "credit")
+      .gt("paid_amount", 0);
+    if (revenueWindowStartMs !== null) {
+      walletTopUpsQuery = walletTopUpsQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
+    }
+    if (revenueWindowEndMs !== null) {
+      walletTopUpsQuery = walletTopUpsQuery.lt("created_at", new Date(revenueWindowEndMs).toISOString());
+    }
+
+    let accessorySalesQuery = supabaseAdmin
+      .from("accessory_sales")
+      .select("paid_amount")
+      .gt("paid_amount", 0);
+    if (revenueWindowStartMs !== null) {
+      accessorySalesQuery = accessorySalesQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
+    }
+    if (revenueWindowEndMs !== null) {
+      accessorySalesQuery = accessorySalesQuery.lt("created_at", new Date(revenueWindowEndMs).toISOString());
+    }
+
     const [
-      { data: businessDayBookings, error: businessDayBookingsError },
       { data: walletTopUps, error: walletTopUpsError },
       { data: accessorySales, error: accessorySalesError },
-    ] = await Promise.all([
-      supabaseAdmin
-        .from("bookings")
-        .select("amount_paid, wallet_amount, booking_device_slots!inner(slot_date, slot_start_time)")
-        .gte("booking_device_slots.slot_date", businessDayStart)
-        .lte("booking_device_slots.slot_date", businessDayEnd),
-      supabaseAdmin
-        .from("wallet_transactions")
-        .select("paid_amount, created_at")
-        .eq("kind", "top_up")
-        .eq("direction", "credit")
-        .gt("paid_amount", 0)
-        .gte("created_at", new Date(revenueWindowStartMs).toISOString())
-        .lt("created_at", new Date(revenueWindowEndMs).toISOString()),
-      supabaseAdmin
-        .from("accessory_sales")
-        .select("paid_amount")
-        .gt("paid_amount", 0)
-        .gte("created_at", new Date(revenueWindowStartMs).toISOString())
-        .lt("created_at", new Date(revenueWindowEndMs).toISOString()),
-    ]);
+    ] = await Promise.all([walletTopUpsQuery, accessorySalesQuery]);
 
-    if (businessDayBookingsError) throw businessDayBookingsError;
     if (walletTopUpsError) throw walletTopUpsError;
     if (accessorySalesError) throw accessorySalesError;
 
-    // Attribute booking revenue to the scheduled session's business day. This
-    // keeps late-night sessions together across midnight and prevents a later
-    // edit to an older booking from moving its revenue into today's total.
-    const isInBusinessDay = (slot: { slot_date?: string | null; slot_start_time?: string | null }) => {
-      if (!slot.slot_date || !slot.slot_start_time) return false;
-      if (slot.slot_date === businessDayStart) return slot.slot_start_time >= "08:00:00";
-      if (slot.slot_date === businessDayEnd) return slot.slot_start_time < "08:00:00";
-      return slot.slot_date > businessDayStart && slot.slot_date < businessDayEnd;
-    };
-    const bookingRevenueToday = (businessDayBookings || []).reduce((sum: number, booking: any) => {
-      const hasSessionInBusinessDay = (booking.booking_device_slots || []).some(isInBusinessDay);
-      if (!hasSessionInBusinessDay) return sum;
+    const bookingRevenueInWindow = (statusCounts || []).reduce((sum: number, booking: any) => {
       return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
     }, 0);
-    const walletRevenueToday = (walletTopUps || []).reduce((sum: number, sale: any) => {
+    const walletRevenueInWindow = (walletTopUps || []).reduce((sum: number, sale: any) => {
       return sum + Number(sale.paid_amount || 0);
     }, 0);
     const accessoryRevenueToday = (accessorySales || []).reduce((sum: number, sale: any) => {
       return sum + Number(sale.paid_amount || 0);
     }, 0);
-    const businessDayRevenue = bookingRevenueToday + walletRevenueToday;
+    const businessDayRevenue = bookingRevenueInWindow + walletRevenueInWindow;
 
     // Group by status
     const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
