@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription, DialogFooter } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
@@ -24,6 +25,11 @@ import { isSingleFixedOnlineBooking } from "@/lib/bookings/walkInSession";
 import { stationShortLabel } from "@/lib/bookings/stationSelection";
 import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
 import {
+  formatBusinessWindowLabel,
+  getQuickFilterDateRange,
+  type QuickFilterPreset,
+} from "@/lib/bookings/businessWindow";
+import {
   EMPTY_PAYMENT_SPLIT,
   createDefaultPaymentSplit,
   formatPaymentSplitSummary,
@@ -34,7 +40,7 @@ import {
   type PaymentSplit,
 } from "@/lib/bookings/paymentSplit";
 import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
-import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
+import { BreakpointLoader, BreakpointLoaderFullScreen } from "@/components/shared/BreakpointLoader";
 import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2, ShoppingBag } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -52,8 +58,6 @@ import {
 } from "@/lib/bookings/walkInSession";
 import {
   arenaDate,
-  arenaDateOffset,
-  arenaToday,
   formatClockTime12h,
   formatLocalDate,
   parseLocalDate,
@@ -67,7 +71,13 @@ export default function AdminBookingsPage() {
   const [bookings, setBookings] = useState<any[]>([]);
   const [liveNow, setLiveNow] = useState(() => Date.now());
   const [stats, setStats] = useState<any>(null);
+  const [statsLoading, setStatsLoading] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [busyBookingAction, setBusyBookingAction] = useState<{
+    bookingId: string;
+    action: "check_in" | "check_out" | "billing";
+  } | null>(null);
+  const [loadingCheckInStations, setLoadingCheckInStations] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const debouncedSearch = useDebounce(searchQuery, 300); // Debounce search by 300ms
   const [activeStatusFilter, setActiveStatusFilter] = useState("checked_in");
@@ -87,11 +97,10 @@ export default function AdminBookingsPage() {
 
   /** The attention tab is a completed-booking view, not a normal status filter. */
   const isAttentionTab = activeStatusFilter === "attention";
-  // The page opens on today's sessions - the slots the front desk is working.
-  // Defaults to the arena's today. `formatLocalDate` reads the browser's clock,
-  // which is the same answer in India and a different one anywhere else.
-  const [dateFrom, setDateFrom] = useState(() => arenaToday());
-  const [dateTo, setDateTo] = useState(() => arenaToday());
+  // The page opens on the current 8 AM - 8 AM IST business shift by default.
+  const [businessWindow, setBusinessWindow] = useState(true);
+  const [dateFrom, setDateFrom] = useState(() => getQuickFilterDateRange("today", true).dateFrom);
+  const [dateTo, setDateTo] = useState(() => getQuickFilterDateRange("today", true).dateTo);
   const [activeQuickFilter, setActiveQuickFilter] = useState<string>("today");
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
   const [participantBillingBookingId, setParticipantBillingBookingId] = useState<string | null>(null);
@@ -242,98 +251,39 @@ export default function AdminBookingsPage() {
     if (dateFrom && next < dateFrom) setDateFrom(next);
   };
 
-  const setQuickDateRange = (preset: "today" | "yesterday" | "future" | "7days" | "30days" | "month" | "90days" | "all") => {
-    const now = new Date();
-    // The arena's today, not the browser's. These presets are compared against
-    // dates the server derives in Asia/Kolkata, so a staff laptop on any other
-    // clock would ask for a range that does not line up with them.
-    const todayStr = arenaToday(now);
-
+  const setQuickDateRange = (
+    preset: QuickFilterPreset,
+    nextBusinessWindow = businessWindow
+  ) => {
+    const range = getQuickFilterDateRange(preset, nextBusinessWindow);
     setActiveQuickFilter(preset);
+    setDateFrom(range.dateFrom);
+    setDateTo(range.dateTo);
+  };
 
-    switch (preset) {
-      case "today":
-        setDateFrom(todayStr);
-        setDateTo(todayStr);
-        break;
-      case "yesterday": {
-        /**
-         * The single day before today, on the arena's calendar.
-         *
-         * `arenaDateOffset` rather than a `Date` with a day taken off it: the
-         * others here subtract days from an instant in the *host's* zone, which
-         * is right until a laptop somewhere with daylight saving crosses a
-         * boundary and the subtraction moves by an hour. Near arena midnight an
-         * hour is a different date, and this preset is exactly one date wide.
-         *
-         * Last night's late sessions land here rather than under "Today" -
-         * anything that ran past midnight is filed on the day it started, which
-         * is the day the desk remembers it by.
-         */
-        const yesterday = arenaDateOffset(-1, now);
-        setDateFrom(yesterday);
-        setDateTo(yesterday);
-        break;
-      }
-      case "future": {
-        // Tomorrow onwards, with no upper bound - a booking three months out
-        // still belongs here. Every other preset looks backwards, so a future
-        // reservation was only visible under "All Time", buried among the
-        // history. This is the view for "what is coming".
-        const tomorrow = new Date(now);
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        setDateFrom(arenaDate(tomorrow));
-        setDateTo("");
-        break;
-      }
-      case "7days": {
-        const week = new Date(now);
-        week.setDate(week.getDate() - 7);
-        setDateFrom(arenaDate(week));
-        setDateTo(todayStr);
-        break;
-      }
-      case "30days": {
-        const month = new Date(now);
-        month.setDate(month.getDate() - 30);
-        setDateFrom(arenaDate(month));
-        setDateTo(todayStr);
-        break;
-      }
-      case "month": {
-        const firstDay = new Date(now.getFullYear(), now.getMonth(), 1);
-        const lastDay = new Date(now.getFullYear(), now.getMonth() + 1, 0);
-        setDateFrom(arenaDate(firstDay));
-        setDateTo(arenaDate(lastDay));
-        break;
-      }
-      case "90days": {
-        const quarter = new Date(now);
-        quarter.setDate(quarter.getDate() - 90);
-        setDateFrom(arenaDate(quarter));
-        setDateTo(todayStr);
-        break;
-      }
-      case "all":
-        setDateFrom("");
-        setDateTo("");
-        break;
+  const handleToggleBusinessWindow = (checked: boolean) => {
+    setBusinessWindow(checked);
+    if (activeQuickFilter) {
+      const range = getQuickFilterDateRange(activeQuickFilter as QuickFilterPreset, checked);
+      setDateFrom(range.dateFrom);
+      setDateTo(range.dateTo);
     }
   };
 
   // Every reload reads the live filter state, so no call site can silently drop
-  // the selected date range.
+  // the selected date range or business-window toggle.
   const buildFilters = (): BookingFilters => ({
     status: activeStatusFilter === "all" ? undefined : activeStatusFilter,
     searchQuery: debouncedSearch || undefined,
     dateFrom: dateFrom || undefined,
-    dateTo: dateTo || undefined
+    dateTo: dateTo || undefined,
+    businessWindow,
   });
 
   // Reload the list whenever a filter changes; the search box is debounced
   useEffect(() => {
     loadBookings();
-  }, [debouncedSearch, activeStatusFilter, dateFrom, dateTo]);
+  }, [debouncedSearch, activeStatusFilter, dateFrom, dateTo, businessWindow]);
 
   /**
    * Kept in step with the tabs so the badge is right even while another tab is
@@ -362,7 +312,7 @@ export default function AdminBookingsPage() {
    */
   useEffect(() => {
     loadStats();
-  }, [dateFrom, dateTo]);
+  }, [dateFrom, dateTo, businessWindow]);
 
   /**
    * Re-sync when the tab comes back to the front.
@@ -387,7 +337,7 @@ export default function AdminBookingsPage() {
       window.removeEventListener("focus", resync);
       document.removeEventListener("visibilitychange", resync);
     };
-  }, [debouncedSearch, activeStatusFilter, dateFrom, dateTo]);
+  }, [debouncedSearch, activeStatusFilter, dateFrom, dateTo, businessWindow]);
 
   const loadBookings = async () => {
     // Never query on a range the user has been told is invalid
@@ -419,12 +369,18 @@ export default function AdminBookingsPage() {
   const loadStats = async () => {
     if (dateRangeError) return;
 
-    const result = await getBookingStats({
-      dateFrom: dateFrom || undefined,
-      dateTo: dateTo || undefined
-    });
-    if (result.success) {
-      setStats(result.stats);
+    setStatsLoading(true);
+    try {
+      const result = await getBookingStats({
+        dateFrom: dateFrom || undefined,
+        dateTo: dateTo || undefined,
+        businessWindow,
+      });
+      if (result.success) {
+        setStats(result.stats);
+      }
+    } finally {
+      setStatsLoading(false);
     }
   };
 
@@ -630,20 +586,25 @@ export default function AdminBookingsPage() {
       setCheckInStationId("");
       setCheckInNeedsStation(false);
       setCheckInDeviceTypeName(null);
-      const stationOptions = await getBookingStationOptions(bookingId);
-      if (!stationOptions.success) {
-        toast.error("Could not load station assignment", { description: stationOptions.error });
-        return;
-      }
-      if (stationOptions.requiresStationSelection) {
-        setCheckInStations(stationOptions.stations);
-        setCheckInNeedsStation(true);
-        setCheckInDeviceTypeName(stationOptions.deviceTypeName || null);
-        setCheckInStationId(
-          stationOptions.preferredDeviceId ||
-          stationOptions.currentDeviceId ||
-          stationOptions.stations[0]?.id || ""
-        );
+      setLoadingCheckInStations(true);
+      try {
+        const stationOptions = await getBookingStationOptions(bookingId);
+        if (!stationOptions.success) {
+          toast.error("Could not load station assignment", { description: stationOptions.error });
+          return;
+        }
+        if (stationOptions.requiresStationSelection) {
+          setCheckInStations(stationOptions.stations);
+          setCheckInNeedsStation(true);
+          setCheckInDeviceTypeName(stationOptions.deviceTypeName || null);
+          setCheckInStationId(
+            stationOptions.preferredDeviceId ||
+            stationOptions.currentDeviceId ||
+            stationOptions.stations[0]?.id || ""
+          );
+        }
+      } finally {
+        setLoadingCheckInStations(false);
       }
       return;
     }
@@ -667,7 +628,13 @@ export default function AdminBookingsPage() {
       }
     }
 
-    const stationOptions = await getBookingStationOptions(bookingId);
+    setBusyBookingAction({ bookingId, action: "check_in" });
+    let stationOptions;
+    try {
+      stationOptions = await getBookingStationOptions(bookingId);
+    } finally {
+      setBusyBookingAction(null);
+    }
     if (!stationOptions.success) {
       toast.error("Could not load station assignment", { description: stationOptions.error });
       return;
@@ -800,7 +767,13 @@ export default function AdminBookingsPage() {
     }
 
     // Check if there are pending payments before checkout
-    const billingResult = await getBookingBillingDetails(bookingId);
+    setBusyBookingAction({ bookingId, action: "check_out" });
+    let billingResult;
+    try {
+      billingResult = await getBookingBillingDetails(bookingId);
+    } finally {
+      setBusyBookingAction(null);
+    }
 
     if (!billingResult.success || !billingResult.booking) {
       toast.error("Failed to load booking details");
@@ -839,38 +812,43 @@ export default function AdminBookingsPage() {
   };
 
   const handleCheckoutBillingClick = async (bookingId: string) => {
-    // Load the final totals before choosing the right billing surface.
-    const billingResult = await getBookingBillingDetails(bookingId);
+    setBusyBookingAction({ bookingId, action: "billing" });
+    try {
+      // Load the final totals before choosing the right billing surface.
+      const billingResult = await getBookingBillingDetails(bookingId);
 
-    if (!billingResult.success || !billingResult.booking) {
-      toast.error("Failed to load billing details");
-      return;
-    }
-
-    const { booking } = billingResult;
-    if (!canOpenCheckoutBilling(booking)) {
-      toast.error("Check out first", {
-        description: "Complete checkout before opening Checkout & Billing."
-      });
-      return;
-    }
-    if (booking.shared_play_enabled) {
-      if (booking.status === "completed" && booking.billed_on_actual_time === true) {
-        const finalized = await checkOutWalkInSession(booking.id);
-        if (!finalized.success) {
-          toast.error("Could not prepare participant billing", { description: finalized.error });
-          return;
-        }
+      if (!billingResult.success || !billingResult.booking) {
+        toast.error("Failed to load billing details");
+        return;
       }
-      setParticipantBillingBookingId(booking.id);
-      setSelectedBooking({ id: booking.id });
-      return;
-    }
 
-    // The Checkout & Billing action always opens the final bill. Payment is a
-    // separate, explicit action inside that modal.
-    setCheckoutBookingId(bookingId);
-    setOpenCheckoutModal(true);
+      const { booking } = billingResult;
+      if (!canOpenCheckoutBilling(booking)) {
+        toast.error("Check out first", {
+          description: "Complete checkout before opening Checkout & Billing."
+        });
+        return;
+      }
+      if (booking.shared_play_enabled) {
+        if (booking.status === "completed" && booking.billed_on_actual_time === true) {
+          const finalized = await checkOutWalkInSession(booking.id);
+          if (!finalized.success) {
+            toast.error("Could not prepare participant billing", { description: finalized.error });
+            return;
+          }
+        }
+        setParticipantBillingBookingId(booking.id);
+        setSelectedBooking({ id: booking.id });
+        return;
+      }
+
+      // The Checkout & Billing action always opens the final bill. Payment is a
+      // separate, explicit action inside that modal.
+      setCheckoutBookingId(bookingId);
+      setOpenCheckoutModal(true);
+    } finally {
+      setBusyBookingAction(null);
+    }
   };
 
   const handleMarkAsPaidAndProceed = async () => {
@@ -1040,8 +1018,26 @@ export default function AdminBookingsPage() {
     });
   };
 
+  const hasOpenModal = Boolean(
+    selectedBooking ||
+      openCheckoutModal ||
+      checkInTarget ||
+      checkOutTarget ||
+      pendingPaymentModal.open ||
+      cancelTarget ||
+      deleteTarget
+  );
+  const showFullPageLoader =
+    !hasOpenModal &&
+    (loading || statsLoading || isPending || busyBookingAction !== null);
+
   return (
     <div className="p-6 space-y-6 max-w-[1600px] mx-auto">
+      {showFullPageLoader && (
+        <BreakpointLoaderFullScreen
+          text={isPending || busyBookingAction ? "Processing..." : "Loading Bookings..."}
+        />
+      )}
       {/* Header */}
       <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
         <div>
@@ -1077,7 +1073,10 @@ export default function AdminBookingsPage() {
             </div>
             <div>
               <p className="text-label text-muted-content">Total Bookings</p>
-              <p className="text-xl font-black text-white"><CountUp end={stats?.total || 0} duration={1000} /></p>
+              <p className="text-xl font-black text-white flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.total || 0} duration={1000} />}
+                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
+              </p>
             </div>
           </div>
         </Card>
@@ -1089,7 +1088,10 @@ export default function AdminBookingsPage() {
             </div>
             <div>
               <p className="text-label text-muted-content">Checked In</p>
-              <p className="text-xl font-black text-white"><CountUp end={stats?.checked_in || 0} duration={900} /></p>
+              <p className="text-xl font-black text-white flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.checked_in || 0} duration={900} />}
+                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
+              </p>
             </div>
           </div>
         </Card>
@@ -1101,7 +1103,9 @@ export default function AdminBookingsPage() {
             </div>
             <div>
               <p className="text-label text-muted-content">Business Revenue</p>
-              <p className="text-xl font-black text-primary"><RevealAmount amount={stats?.businessDayRevenue || 0} label="business revenue" /></p>
+              <p className="text-xl font-black text-primary flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-primary" /> : <RevealAmount amount={stats?.businessDayRevenue || 0} label="business revenue" />}
+              </p>
               <p className="mt-1 text-[10px] text-muted-content">{stats?.businessWindowLabel || "8 AM – 8 AM IST"}</p>
             </div>
           </div>
@@ -1114,8 +1118,10 @@ export default function AdminBookingsPage() {
             </div>
             <div>
               <p className="text-label text-muted-content">Accessory Revenue</p>
-              <p className="text-xl font-black text-violet-400"><RevealAmount amount={stats?.accessoryRevenueToday || 0} label="accessory revenue" /></p>
-              <p className="mt-1 text-[10px] text-muted-content">Same 8 AM–8 AM IST window</p>
+              <p className="text-xl font-black text-violet-400 flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-violet-400" /> : <RevealAmount amount={stats?.accessoryRevenueToday || 0} label="accessory revenue" />}
+              </p>
+              <p className="mt-1 text-[10px] text-muted-content">{stats?.businessWindowLabel || (businessWindow ? "8 AM – 8 AM IST" : "Selected range")}</p>
             </div>
           </div>
         </Card>
@@ -1127,7 +1133,10 @@ export default function AdminBookingsPage() {
             </div>
             <div>
               <p className="text-label text-muted-content">Completed</p>
-              <p className="text-xl font-black text-white"><CountUp end={stats?.completed || 0} duration={900} /></p>
+              <p className="text-xl font-black text-white flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.completed || 0} duration={900} />}
+                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
+              </p>
             </div>
           </div>
         </Card>
@@ -1138,10 +1147,18 @@ export default function AdminBookingsPage() {
       <Card className="bg-[var(--surface)] border-[#27272a] p-4 space-y-4">
         {/* Quick Filter Buttons */}
         <div>
-          <Label className="text-label text-muted-content mb-2 block">
-            Quick Filters
-          </Label>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap gap-2">
+          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <Label className="text-label text-muted-content">
+              Quick Filters
+            </Label>
+            {businessWindow && (dateFrom || dateTo) && (
+              <span className="text-xs text-secondary-content">
+                8 AM – 8 AM Window: <span className="font-semibold text-primary">{formatBusinessWindowLabel(dateFrom || undefined, dateTo || undefined)}</span>
+              </span>
+            )}
+            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap md:items-center gap-2">
             {([
               { id: "today", label: "Today" },
               { id: "yesterday", label: "Yesterday" },
@@ -1166,6 +1183,23 @@ export default function AdminBookingsPage() {
                 {preset.label}
               </Button>
             ))}
+            <div className="col-span-2 sm:col-span-3 md:w-auto md:ml-auto flex h-9 items-center justify-between md:justify-start gap-2.5 rounded-md border-2 border-zinc-800 bg-gradient-to-br from-zinc-900 to-zinc-950 px-3 shadow-[0_0_8px_rgba(0,0,0,0.5)]">
+              <div className="flex items-center gap-2">
+                <Clock className="h-3.5 w-3.5 text-primary" />
+                <Label
+                  htmlFor="business-window-toggle"
+                  className="cursor-pointer whitespace-nowrap text-xs font-bold uppercase text-primary"
+                >
+                  Business Window (8 AM – 8 AM)
+                </Label>
+              </div>
+              <Switch
+                id="business-window-toggle"
+                checked={businessWindow}
+                onCheckedChange={handleToggleBusinessWindow}
+                aria-label="Business Window (8 AM – 8 AM)"
+              />
+            </div>
           </div>
         </div>
 
@@ -1237,9 +1271,10 @@ export default function AdminBookingsPage() {
           <div className="grid grid-cols-2 gap-3 w-full md:w-auto md:flex md:gap-4">
             <Button
               onClick={handleApplyFilters}
-              disabled={!!dateRangeError}
+              disabled={!!dateRangeError || loading}
               className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-11 rounded-xl px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
+              {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
               Apply Range
             </Button>
             <Button
@@ -1386,7 +1421,8 @@ export default function AdminBookingsPage() {
           }}
           onCheckoutBilling={handleCheckoutBillingClick}
           isPending={isPending}
-                  liveNow={liveNow}
+          busyBookingAction={busyBookingAction}
+          liveNow={liveNow}
         />
       ) : (
         <Card className="bg-[var(--surface)] border-[#27272a] overflow-hidden">
@@ -1597,11 +1633,13 @@ export default function AdminBookingsPage() {
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => handleCheckIn(firstBooking.id, firstBooking.booking_number, firstBooking)}
-                                  disabled={isPending}
+                                  disabled={isPending || busyBookingAction?.bookingId === firstBooking.id}
                                   className="h-8 w-8 p-0 text-green-400 hover:text-green-300 hover:bg-green-500/10"
                                   title="Check In"
                                 >
-                                  <UserCheck className="h-4 w-4" />
+                                  {busyBookingAction?.bookingId === firstBooking.id && busyBookingAction?.action === "check_in"
+                                    ? <Loader2 className="h-4 w-4 animate-spin" />
+                                    : <UserCheck className="h-4 w-4" />}
                                 </Button>
                               )}
                               {firstBooking.status === "checked_in" && (
@@ -1609,11 +1647,13 @@ export default function AdminBookingsPage() {
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => handleCheckOut(firstBooking.id, firstBooking.booking_number, firstBooking)}
-                                  disabled={isPending}
+                                  disabled={isPending || busyBookingAction?.bookingId === firstBooking.id}
                                   className="h-8 w-8 p-0 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10"
                                   title="Check Out"
                                 >
-                                  <LogOut className="h-4 w-4" />
+                                  {busyBookingAction?.bookingId === firstBooking.id && busyBookingAction?.action === "check_out"
+                                    ? <Loader2 className="h-4 w-4 animate-spin" />
+                                    : <LogOut className="h-4 w-4" />}
                                 </Button>
                               )}
                               {canCancelBooking(firstBooking) && (
@@ -1657,12 +1697,14 @@ export default function AdminBookingsPage() {
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  disabled={!canOpenCheckoutBilling(firstBooking)}
+                                  disabled={!canOpenCheckoutBilling(firstBooking) || busyBookingAction?.bookingId === firstBooking.id}
                                   onClick={() => handleCheckoutBillingClick(firstBooking.id)}
                                   className="h-8 w-8 p-0 text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-yellow-400"
                                   title={canOpenCheckoutBilling(firstBooking) ? "Checkout & Billing" : "Check out first before billing"}
                                 >
-                                  <CreditCard className="h-4 w-4" />
+                                  {busyBookingAction?.bookingId === firstBooking.id && busyBookingAction?.action === "billing"
+                                    ? <Loader2 className="h-4 w-4 animate-spin" />
+                                    : <CreditCard className="h-4 w-4" />}
                                 </Button>
                               )}
                               {needsRefund(firstBooking) && (
@@ -1785,11 +1827,13 @@ export default function AdminBookingsPage() {
                                     size="sm"
                                     variant="ghost"
                                     onClick={() => handleCheckIn(booking.id, booking.booking_number, booking)}
-                                    disabled={isPending}
+                                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
                                     className="h-8 w-8 p-0 text-green-400 hover:text-green-300 hover:bg-green-500/10"
                                     title="Check In"
                                   >
-                                    <UserCheck className="h-4 w-4" />
+                                    {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_in"
+                                      ? <Loader2 className="h-4 w-4 animate-spin" />
+                                      : <UserCheck className="h-4 w-4" />}
                                   </Button>
                                 )}
                                 {canCancelBooking(booking) && (
@@ -1800,7 +1844,7 @@ export default function AdminBookingsPage() {
                                       setCancelReason("");
                                       setCancelTarget(booking);
                                     }}
-                                    disabled={isPending}
+                                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
                                     className="h-8 w-8 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10"
                                     title="Cancel Booking"
                                   >
@@ -1812,11 +1856,13 @@ export default function AdminBookingsPage() {
                                     size="sm"
                                     variant="ghost"
                                     onClick={() => handleCheckOut(booking.id, booking.booking_number, booking)}
-                                    disabled={isPending}
+                                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
                                     className="h-8 w-8 p-0 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10"
                                     title="Check Out"
                                   >
-                                    <LogOut className="h-4 w-4" />
+                                    {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_out"
+                                      ? <Loader2 className="h-4 w-4 animate-spin" />
+                                      : <LogOut className="h-4 w-4" />}
                                   </Button>
                                 )}
                                 {booking.status !== "cancelled" &&
@@ -1845,12 +1891,14 @@ export default function AdminBookingsPage() {
                                   <Button
                                     size="sm"
                                     variant="ghost"
-                                    disabled={!canOpenCheckoutBilling(booking)}
+                                    disabled={!canOpenCheckoutBilling(booking) || busyBookingAction?.bookingId === booking.id}
                                     onClick={() => handleCheckoutBillingClick(booking.id)}
                                     className="h-8 w-8 p-0 text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-yellow-400"
                                     title={canOpenCheckoutBilling(booking) ? "Checkout & Billing" : "Check out first before billing"}
                                   >
-                                    <CreditCard className="h-4 w-4" />
+                                    {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "billing"
+                                      ? <Loader2 className="h-4 w-4 animate-spin" />
+                                      : <CreditCard className="h-4 w-4" />}
                                   </Button>
                                 )}
                                 {needsRefund(booking) && (
@@ -2066,6 +2114,13 @@ export default function AdminBookingsPage() {
                 </p>
               </div>
 
+              {loadingCheckInStations && (
+                <div className="flex items-center gap-2 text-xs text-secondary-content">
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                  Loading station assignment...
+                </div>
+              )}
+
               {checkInNeedsStation && (
                 <div className="space-y-2">
                   <Label className="text-label text-muted-content">
@@ -2167,6 +2222,7 @@ export default function AdminBookingsPage() {
               }
               disabled={
                 isPending ||
+                loadingCheckInStations ||
                 (checkInNeedsStation && !checkInStationId) ||
                 (checkInTarget?.billed_on_actual_time && !!checkInPlannedEnd && !checkInPlannedEndCheck?.ok)
               }

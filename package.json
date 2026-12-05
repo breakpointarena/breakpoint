@@ -43,6 +43,7 @@
     "test:timefield": "tsx scripts/verify-time-of-day-field.ts",
     "test:payments": "tsx scripts/verify-payment-status.ts",
     "test:payment-split": "tsx scripts/verify-payment-split.ts",
+    "test:business-window": "tsx scripts/verify-business-window.ts",
     "test:revenue": "tsx scripts/verify-revenue-split.ts",
     "test:cancel": "tsx scripts/verify-cancellation-restock.ts",
     "test:cancelled": "tsx scripts/verify-cancelled-reports.ts",

@@ -7,7 +7,7 @@ import { BookingTimingCell, SessionSummaryLine } from "./SessionTimeline";
 import { BookingStatusBadge } from "./BookingStatusBadge";
 import { AttentionBadges } from "./AttentionBadges";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
-import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogOut, UtensilsCrossed, CreditCard, Link2, Ban, Undo2 } from "lucide-react";
+import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogOut, UtensilsCrossed, CreditCard, Link2, Ban, Undo2, Loader2 } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
@@ -37,6 +37,7 @@ interface BookingsGridProps {
   onMarkRefunded?: (booking: any) => void;
   needsRefund?: (booking: any) => boolean;
   isPending: boolean;
+  busyBookingAction?: { bookingId: string; action: "check_in" | "check_out" | "billing" } | null;
   liveNow: number;
 }
 
@@ -52,6 +53,7 @@ export function BookingsGrid({
   onMarkRefunded,
   needsRefund,
   isPending,
+  busyBookingAction,
   liveNow
 }: BookingsGridProps) {
   return (
@@ -240,11 +242,13 @@ export function BookingsGrid({
                       size="sm"
                       variant="ghost"
                       onClick={() => onCheckIn(booking.id, booking.booking_number, booking)}
-                      disabled={isPending}
+                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
                       className="h-8 w-8 p-0 text-green-400 hover:text-green-300 hover:bg-green-500/10 rounded-lg"
                       title="Check In"
                     >
-                      <UserCheck className="h-4 w-4" />
+                      {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_in"
+                        ? <Loader2 className="h-4 w-4 animate-spin" />
+                        : <UserCheck className="h-4 w-4" />}
                     </Button>
                   )}
                   {onMarkRefunded && needsRefund?.(booking) && (
@@ -252,7 +256,7 @@ export function BookingsGrid({
                       size="sm"
                       variant="ghost"
                       onClick={() => onMarkRefunded(booking)}
-                      disabled={isPending}
+                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
                       className="h-8 w-8 p-0 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-lg"
                       title="Mark as refunded"
                     >
@@ -264,7 +268,7 @@ export function BookingsGrid({
                       size="sm"
                       variant="ghost"
                       onClick={() => onCancel(booking)}
-                      disabled={isPending}
+                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
                       className="h-8 w-8 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg"
                       title="Cancel Booking"
                     >
@@ -276,11 +280,13 @@ export function BookingsGrid({
                       size="sm"
                       variant="ghost"
                       onClick={() => onCheckOut(booking.id, booking.booking_number, booking)}
-                      disabled={isPending}
+                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
                       className="h-8 w-8 p-0 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 rounded-lg"
                       title="Check Out"
                     >
-                      <LogOut className="h-4 w-4" />
+                      {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_out"
+                        ? <Loader2 className="h-4 w-4 animate-spin" />
+                        : <LogOut className="h-4 w-4" />}
                     </Button>
                   )}
                   {/* Keep billing edits available after checkout while money is
@@ -308,12 +314,14 @@ export function BookingsGrid({
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={!canOpenCheckoutBilling(booking)}
+                      disabled={!canOpenCheckoutBilling(booking) || busyBookingAction?.bookingId === booking.id}
                       onClick={() => onCheckoutBilling(booking.id)}
                       className="h-8 w-8 p-0 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-amber-400"
                       title={canOpenCheckoutBilling(booking) ? "Checkout & Billing" : "Check out first before billing"}
                     >
-                      <CreditCard className="h-4 w-4" />
+                      {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "billing"
+                        ? <Loader2 className="h-4 w-4 animate-spin" />
+                        : <CreditCard className="h-4 w-4" />}
                     </Button>
                   )}
                 </div>
