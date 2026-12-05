@@ -805,7 +805,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         return;
       }
       if (isFixedOnline) {
-        toast.success("Online booking checked out", {
+        toast.success("Booking checked out", {
           description: `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
         });
       } else {

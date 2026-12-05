@@ -739,7 +739,7 @@ export default function AdminBookingsPage() {
         : await checkOutWalkInSession(target.id, statedEnd);
       if (result.success) {
         setCheckOutTarget(null);
-        toast.success(target.fixedBooking ? "Online booking checked out" : `Checked out — ${result.durationLabel} played`, {
+        toast.success(target.fixedBooking ? "Booking checked out" : `Checked out — ${result.durationLabel} played`, {
           description: target.fixedBooking
             ? `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
             : `Billed ₹${Number(result.totalAmount).toFixed(2)}. Settle payment from Checkout & Billing.`
