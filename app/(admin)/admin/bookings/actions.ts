@@ -184,6 +184,7 @@ const BOOKING_LIST_SELECT = `
         id,
         customer_id,
         booking_number,
+        booking_source,
         customer_name,
         customer_phone,
         customer_email,
@@ -1062,6 +1063,48 @@ export async function checkOutBooking(bookingId: string) {
     return { success: true, booking: data };
   } catch (err: any) {
     console.error("Check-out booking error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+/** Close a fixed online booking at the checkout time staff selected. */
+export async function checkOutOnlineBookingAtTime(
+  bookingId: string,
+  statedEnd?: { date: string; clock: string }
+) {
+  await requireStaff();
+  try {
+    let completedAt: string | null = null;
+    let checkedInAt: string | null = null;
+    if (statedEnd) {
+      const { data: booking, error: bookingError } = await supabaseAdmin
+        .from("bookings").select("checked_in_at").eq("id", bookingId).maybeSingle();
+      if (bookingError) throw bookingError;
+      checkedInAt = booking?.checked_in_at || null;
+      const resolved = resolveCheckoutTime({ ...statedEnd, checkedInAt: booking?.checked_in_at, allowFuture: true });
+      if (!resolved.ok) return { success: false, error: resolved.error };
+      completedAt = new Date(`${resolved.date}T${resolved.clock}+05:30`).toISOString();
+    }
+    const { data, error } = await supabaseAdmin.rpc("checkout_online_booking_at_time", {
+      p_booking_id: bookingId,
+      p_completed_at: completedAt,
+    });
+    if (error) throw error;
+    const row = (Array.isArray(data) ? data[0] : data) as {
+      completed_at: string; total_amount: number; extension_amount: number;
+    } | null;
+    if (!row) return { success: false, error: "This booking is not checked in." };
+    return {
+      success: true,
+      completedAt: row.completed_at,
+      totalAmount: Number(row.total_amount || 0),
+      extensionAmount: Number(row.extension_amount || 0),
+      durationLabel: checkedInAt
+        ? formatPlayedDuration(Math.max(0, Math.ceil((new Date(row.completed_at).getTime() - new Date(checkedInAt).getTime()) / 60000)))
+        : "",
+    };
+  } catch (err: any) {
+    console.error("Check out online booking error:", err);
     return { success: false, error: err.message };
   }
 }
@@ -4233,6 +4276,32 @@ export async function setWalkInPlannedEnd(
     };
   } catch (err: any) {
     console.error("Set walk-in planned end error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+/** Extend the expected finish of a checked-in, fixed online booking. */
+export async function setOnlineBookingExpectedFinish(
+  bookingId: string,
+  plannedEndClock: string
+) {
+  await requireStaff();
+  const planned = resolvePlannedSession(null, plannedEndClock);
+  if (!planned.ok) return { success: false, error: planned.error };
+
+  try {
+    const { data, error } = await supabaseAdmin.rpc("set_online_booking_expected_finish", {
+      p_booking_id: bookingId,
+      p_expected_end: plannedEndClock,
+    });
+    if (error) throw error;
+    const changed = (data as Array<{ expected_end: string; station_number: string }>) || [];
+    if (!changed.length) {
+      return { success: false, error: "This is not a checked-in fixed online booking." };
+    }
+    return { success: true, heldUntil: changed[0].expected_end, stationNumber: changed[0].station_number };
+  } catch (err: any) {
+    console.error("Set online booking expected finish error:", err);
     return { success: false, error: err.message };
   }
 }

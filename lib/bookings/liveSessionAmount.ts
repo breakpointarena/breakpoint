@@ -3,6 +3,16 @@ import { round2 } from "@/lib/payments/money";
 import { calculateSharedPlayShares, type SharedPlayPeriod } from "@/lib/bookings/sharedPlay";
 
 interface LiveSessionSlot {
+  slot_date?: string | null;
+  slot_start_time?: string | null;
+  slot_end_time?: string | null;
+  duration_hours?: number | string | null;
+  slot_total?: number | string | null;
+  extra_players_total?: number | string | null;
+  booked_slot_end_time?: string | null;
+  booked_duration_hours?: number | string | null;
+  booked_slot_total?: number | string | null;
+  booked_extra_players_total?: number | string | null;
   hourly_rate?: number | string | null;
   player_count?: number | null;
   included_players?: number | null;
@@ -32,6 +42,65 @@ export interface LiveSessionEstimate {
   playedMinutes: number;
   deviceSubtotal: number;
   totalAmount: number;
+  extensionAmount?: number;
+}
+
+function padClockSeconds(clock: string): string {
+  return clock.length === 5 ? `${clock}:00` : clock;
+}
+
+/**
+ * Estimates the final device bill for a single-slot fixed online booking at a
+ * chosen checkout instant, including any overtime past its booked finish.
+ */
+export function fixedBookingCheckoutEstimate(
+  booking: LiveSessionBooking,
+  checkoutAt: Date
+): LiveSessionEstimate | null {
+  if (booking.billed_on_actual_time || booking.shared_play_enabled) return null;
+  const slots = booking.booking_device_slots || [];
+  if (slots.length !== 1) return null;
+  const slot = slots[0];
+  if (!slot.slot_date || !slot.slot_start_time || !(slot.booked_slot_end_time || slot.slot_end_time)) {
+    return null;
+  }
+
+  const baseStart = new Date(`${slot.slot_date}T${padClockSeconds(slot.slot_start_time)}+05:30`);
+  const bookedEndClock = slot.booked_slot_end_time || slot.slot_end_time!;
+  const baseEnd = new Date(`${slot.slot_date}T${padClockSeconds(bookedEndClock)}+05:30`);
+  if (!Number.isFinite(baseStart.getTime()) || !Number.isFinite(baseEnd.getTime())) return null;
+  if (bookedEndClock.slice(0, 5) <= slot.slot_start_time.slice(0, 5)) {
+    baseEnd.setUTCDate(baseEnd.getUTCDate() + 1);
+  }
+
+  const baseHours = Number(slot.booked_duration_hours ?? slot.duration_hours ?? ((baseEnd.getTime() - baseStart.getTime()) / 3_600_000));
+  const finalHours = Math.max(baseHours, (checkoutAt.getTime() - baseStart.getTime()) / 3_600_000);
+  const extensionHours = Math.max(0, finalHours - baseHours);
+  const hourlyRate = Number(slot.hourly_rate || 0);
+  const extraPlayers = Math.max(0, Number(slot.player_count || 1) - Number(slot.included_players || 1));
+  const extraPlayerRate = Number(slot.extra_player_charge || 0);
+
+  const extDevice = Math.round(hourlyRate * extensionHours);
+  const extPlayers = extraPlayers * Math.round(extraPlayerRate * extensionHours);
+  const extensionAmount = extDevice + extPlayers;
+
+  const baseDevice = Number(slot.booked_slot_total ?? slot.slot_total ?? 0);
+  const baseExtraPlayers = Number(slot.booked_extra_players_total ?? slot.extra_players_total ?? 0);
+  const deviceSubtotal = Math.max(0, round2(baseDevice + baseExtraPlayers + extensionAmount));
+
+  const foodSubtotal = Number(booking.food_subtotal || 0);
+  const discounts =
+    Number(booking.subscription_discount || 0) +
+    Number(booking.promo_discount || 0) +
+    Number(booking.happy_hour_discount || 0);
+  const startedAt = booking.checked_in_at ? new Date(booking.checked_in_at) : baseStart;
+
+  return {
+    playedMinutes: playedMinutes({ startedAt, endedAt: checkoutAt }),
+    deviceSubtotal,
+    extensionAmount,
+    totalAmount: Math.max(0, round2(deviceSubtotal + foodSubtotal - discounts)),
+  };
 }
 
 /** Estimates the current bill for an active walk-in without persisting it. */
