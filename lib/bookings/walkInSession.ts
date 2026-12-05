@@ -587,7 +587,8 @@ export function sessionClaimWindow(
  * `bookingAttention` does it: `YYYY-MM-DD HH:MM:SS` sorts chronologically as
  * text, both sides are read on the same clock, and no host offset can get in.
  */
-export function isSingleFixedOnlineBooking(booking: {
+/** True for single-slot fixed bookings (online or admin advance), excluding live walk-in sessions and shared play. */
+export function isSingleFixedBooking(booking: {
   booking_source?: string | null
   billed_on_actual_time?: boolean | null
   shared_play_enabled?: boolean | null
@@ -595,12 +596,13 @@ export function isSingleFixedOnlineBooking(booking: {
 } | null | undefined): boolean {
   return Boolean(
     booking &&
-    booking.booking_source === 'online' &&
     booking.billed_on_actual_time !== true &&
     !booking.shared_play_enabled &&
     (booking.booking_device_slots?.length ?? 0) === 1
   )
 }
+
+export const isSingleFixedOnlineBooking = isSingleFixedBooking
 
 export type CheckoutTimeResult =
   | { ok: true; date: string; clock: string }

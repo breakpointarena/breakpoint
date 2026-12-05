@@ -4382,7 +4382,7 @@ export async function setOnlineBookingExpectedFinish(
     if (error) throw error;
     const changed = (data as Array<{ expected_end: string; station_number: string }>) || [];
     if (!changed.length) {
-      return { success: false, error: "This is not a checked-in fixed online booking." };
+      return { success: false, error: "This is not a checked-in fixed booking." };
     }
     return { success: true, heldUntil: changed[0].expected_end, stationNumber: changed[0].station_number };
   } catch (err: any) {

@@ -130,9 +130,15 @@ check('allowFuture lets a fixed online booking keep its scheduled finish', () =>
   assert.equal(r.ok && r.clock, '16:00:00')
 })
 
-check('isSingleFixedOnlineBooking accepts single-slot fixed online bookings only', () => {
+check('isSingleFixedOnlineBooking accepts single-slot fixed online and advance bookings only', () => {
   assert.equal(isSingleFixedOnlineBooking({
     booking_source: 'online',
+    billed_on_actual_time: false,
+    shared_play_enabled: false,
+    booking_device_slots: [{ id: '1' }],
+  }), true)
+  assert.equal(isSingleFixedOnlineBooking({
+    booking_source: 'walk-in',
     billed_on_actual_time: false,
     shared_play_enabled: false,
     booking_device_slots: [{ id: '1' }],
@@ -154,6 +160,12 @@ check('isSingleFixedOnlineBooking accepts single-slot fixed online bookings only
     billed_on_actual_time: true,
     shared_play_enabled: false,
     booking_device_slots: [{ id: '1' }],
+  }), false)
+  assert.equal(isSingleFixedOnlineBooking({
+    booking_source: 'walk-in',
+    billed_on_actual_time: false,
+    shared_play_enabled: false,
+    booking_device_slots: [],
   }), false)
 })
 
