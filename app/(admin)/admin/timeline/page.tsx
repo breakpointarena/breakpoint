@@ -1,30 +1,38 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { BookingsTimeline } from "@/components/admin/bookings/BookingsTimeline";
 import { BookingDetailModal } from "@/components/admin/bookings/BookingDetailModal";
 import { getTimelineBookings } from "@/app/(admin)/admin/bookings/actions";
-import { Calendar, ChevronLeft, ChevronRight } from "lucide-react";
+import { Calendar, ChevronLeft, ChevronRight, PlusCircle, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Calendar as CalendarComponent } from "@/components/ui/calendar";
 
 export default function TimelinePage() {
+  const router = useRouter();
   const [timelineDate, setTimelineDate] = useState(new Date());
   const [timelineBookings, setTimelineBookings] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [selectedBooking, setSelectedBooking] = useState<any | null>(null);
   const [openFoodModal, setOpenFoodModal] = useState(false);
 
   useEffect(() => {
-    loadTimelineBookings();
+    void loadTimelineBookings();
   }, [timelineDate]);
 
-  const loadTimelineBookings = async () => {
-    setLoading(true);
+  const loadTimelineBookings = async (options?: { background?: boolean }) => {
+    const isBackground = options?.background === true;
+    if (isBackground) {
+      setRefreshing(true);
+    } else {
+      setLoading(true);
+    }
     const year = timelineDate.getFullYear();
     const month = String(timelineDate.getMonth() + 1).padStart(2, '0');
     const day = String(timelineDate.getDate()).padStart(2, '0');
@@ -36,6 +44,15 @@ export default function TimelinePage() {
       toast.error("Failed to load timeline", { description: result.error });
     }
     setLoading(false);
+    setRefreshing(false);
+    return result.success;
+  };
+
+  const handleRefresh = async () => {
+    const ok = await loadTimelineBookings({ background: true });
+    if (ok) {
+      toast.success("Refreshed", { description: "Timeline bookings reloaded" });
+    }
   };
 
   const goToPreviousDay = () => {
@@ -68,12 +85,30 @@ export default function TimelinePage() {
   return (
     <div className="p-6 space-y-6">
       {/* Header */}
-      <div className="flex items-center justify-between">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-black uppercase tracking-tight text-white">
             Bookings Timeline
           </h1>
           <p className="text-sm text-secondary-content mt-1">Visual timeline of all bookings</p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => void handleRefresh()}
+            disabled={loading || refreshing}
+            variant="outline"
+            className="border-[#27272a] text-white hover:bg-[var(--surface)] font-black uppercase text-xs h-10 px-4"
+          >
+            <RefreshCw className={`h-4 w-4 mr-2 ${loading || refreshing ? 'animate-spin' : ''}`} />
+            Refresh
+          </Button>
+          <Button
+            onClick={() => router.push("/admin/bookings/walk-in")}
+            className="bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-10 px-6"
+          >
+            <PlusCircle className="h-4 w-4 mr-2 stroke-[3]" />
+            Create Walk-In Booking
+          </Button>
         </div>
       </div>
 
@@ -157,7 +192,7 @@ export default function TimelinePage() {
           setOpenFoodModal(false);
         }}
         onUpdate={() => {
-          loadTimelineBookings();
+          void loadTimelineBookings({ background: true });
         }}
         openFoodModalDirectly={openFoodModal}
       />
