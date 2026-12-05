@@ -18,9 +18,21 @@ import { BookingDetailModal } from "@/components/admin/bookings/BookingDetailMod
 import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { CheckoutModal } from "@/components/admin/bookings/CheckoutModal";
+import { SplitPaymentSection } from "@/components/admin/bookings/SplitPaymentSection";
 import { bookedSlotEndAt, CheckOutSessionDialog, type CheckOutTarget } from "@/components/admin/bookings/CheckOutSessionDialog";
 import { isSingleFixedOnlineBooking } from "@/lib/bookings/walkInSession";
 import { stationShortLabel } from "@/lib/bookings/stationSelection";
+import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
+import {
+  EMPTY_PAYMENT_SPLIT,
+  createDefaultPaymentSplit,
+  formatPaymentSplitSummary,
+  getPaymentSplitTotal,
+  isPartialPaymentSplit,
+  isPaymentSplitValid,
+  normalizePaymentSplit,
+  type PaymentSplit,
+} from "@/lib/bookings/paymentSplit";
 import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { Search, Filter, Calendar, CalendarDays, IndianRupee, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2, ShoppingBag } from "lucide-react";
@@ -148,12 +160,7 @@ export default function AdminBookingsPage() {
     walletBalance: 0,
     paymentRequestId: ""
   });
-  const [paymentSplit, setPaymentSplit] = useState({
-    cashAmount: 0,
-    cardAmount: 0,
-    upiAmount: 0,
-    walletAmount: 0
-  });
+  const [paymentSplit, setPaymentSplit] = useState<PaymentSplit>(EMPTY_PAYMENT_SPLIT);
   const [checkoutDiscountKind, setCheckoutDiscountKind] = useState<"value" | "percentage">("value");
   const [checkoutDiscountValue, setCheckoutDiscountValue] = useState("");
   const [isApplyingCheckoutDiscount, setIsApplyingCheckoutDiscount] = useState(false);
@@ -191,27 +198,11 @@ export default function AdminBookingsPage() {
   // Initialize payment split when modal opens
   useEffect(() => {
     if (pendingPaymentModal.open && pendingPaymentModal.balanceDue > 0) {
-      /**
-       * The whole balance on UPI, because that is how nearly everybody pays.
-       *
-       * The figure is prefilled on whichever method is most likely so the desk
-       * can read it, agree, and press the button. Putting it on cash meant the
-       * common case was the one that needed editing - and a split typed under
-       * pressure is where a payment gets recorded against the wrong method.
-       */
-      setPaymentSplit({
-        cashAmount: 0,
-        cardAmount: 0,
-        upiAmount: pendingPaymentModal.balanceDue,
-        walletAmount: 0
-      });
+      setPaymentSplit(createDefaultPaymentSplit(pendingPaymentModal.balanceDue));
     } else if (pendingPaymentModal.open) {
-      setPaymentSplit({ cashAmount: 0, cardAmount: 0, upiAmount: 0, walletAmount: 0 });
+      setPaymentSplit(EMPTY_PAYMENT_SPLIT);
     }
   }, [pendingPaymentModal.open, pendingPaymentModal.balanceDue]);
-
-  const pendingPaymentSplitTotal = paymentSplit.cashAmount + paymentSplit.cardAmount + paymentSplit.upiAmount + paymentSplit.walletAmount;
-  const pendingPaymentSplitValid = pendingPaymentSplitTotal > 0 && pendingPaymentSplitTotal <= pendingPaymentModal.balanceDue + 0.01;
 
   // --- Date range validation -------------------------------------------------
   // Recomputed every render so the pickers stay in step with each other: the
@@ -857,6 +848,12 @@ export default function AdminBookingsPage() {
     }
 
     const { booking } = billingResult;
+    if (!canOpenCheckoutBilling(booking)) {
+      toast.error("Check out first", {
+        description: "Complete checkout before opening Checkout & Billing."
+      });
+      return;
+    }
     if (booking.shared_play_enabled) {
       if (booking.status === "completed" && booking.billed_on_actual_time === true) {
         const finalized = await checkOutWalkInSession(booking.id);
@@ -898,8 +895,9 @@ export default function AdminBookingsPage() {
     }
 
     // Validate split amounts
-    const totalSplit = pendingPaymentSplitTotal;
-    if (totalSplit <= 0 || totalSplit - pendingPaymentModal.balanceDue > 0.01) {
+    const normalizedSplit = normalizePaymentSplit(paymentSplit);
+    const totalSplit = getPaymentSplitTotal(normalizedSplit);
+    if (!isPaymentSplitValid(normalizedSplit, pendingPaymentModal.balanceDue, pendingPaymentModal.walletBalance)) {
       toast.error("Invalid payment split", {
         description: `Enter a payment greater than ₹0 and no more than the balance due of ₹${pendingPaymentModal.balanceDue.toFixed(2)}`
       });
@@ -910,24 +908,16 @@ export default function AdminBookingsPage() {
     const isCheckoutAttempt = pendingPaymentModal.isCheckout;
 
     startTransition(async () => {
-      const result = await markBookingAsPaid(bookingIdToProcess, { ...paymentSplit, idempotencyKey: pendingPaymentModal.paymentRequestId });
+      const result = await markBookingAsPaid(bookingIdToProcess, { ...normalizedSplit, idempotencyKey: pendingPaymentModal.paymentRequestId });
 
       if (result.success) {
-        // Build payment description
-        const methods = [];
-        // Same order as the fields, so the confirmation reads the way the
-        // desk just filled it in.
-        if (paymentSplit.upiAmount > 0) methods.push(`UPI: ₹${paymentSplit.upiAmount}`);
-        if (paymentSplit.cashAmount > 0) methods.push(`Cash: ₹${paymentSplit.cashAmount}`);
-        if (paymentSplit.cardAmount > 0) methods.push(`Card: ₹${paymentSplit.cardAmount}`);
-        if (paymentSplit.walletAmount > 0) methods.push(`Wallet: ₹${paymentSplit.walletAmount}`);
-
-        const remaining = Math.max(0, pendingPaymentModal.balanceDue - totalSplit);
+        const summary = formatPaymentSplitSummary(normalizedSplit);
+        const remaining = Math.max(0, roundToTwo(pendingPaymentModal.balanceDue - totalSplit));
         toast.success(remaining > 0.01 ? "Partial payment recorded" : "Payment marked as paid", {
-          description: `${methods.join(', ')}${remaining > 0.01 ? ` · ₹${remaining.toFixed(2)} still due` : ""}`
+          description: `${summary}${remaining > 0.01 ? ` · ₹${remaining.toFixed(2)} still due` : ""}`
         });
         setPendingPaymentModal({ open: false, bookingId: null, balanceDue: 0, bookingNumber: "", isCheckout: false, walletBalance: 0, paymentRequestId: "" });
-        setPaymentSplit({ cashAmount: 0, cardAmount: 0, upiAmount: 0, walletAmount: 0 }); // Reset
+        setPaymentSplit(EMPTY_PAYMENT_SPLIT); // Reset
 
         if (isCheckoutAttempt) {
           // If this was a checkout attempt, proceed with checkout
@@ -1667,9 +1657,10 @@ export default function AdminBookingsPage() {
                                 <Button
                                   size="sm"
                                   variant="ghost"
+                                  disabled={!canOpenCheckoutBilling(firstBooking)}
                                   onClick={() => handleCheckoutBillingClick(firstBooking.id)}
-                                  className="h-8 w-8 p-0 text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10"
-                                  title="Checkout & Billing"
+                                  className="h-8 w-8 p-0 text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-yellow-400"
+                                  title={canOpenCheckoutBilling(firstBooking) ? "Checkout & Billing" : "Check out first before billing"}
                                 >
                                   <CreditCard className="h-4 w-4" />
                                 </Button>
@@ -1854,9 +1845,10 @@ export default function AdminBookingsPage() {
                                   <Button
                                     size="sm"
                                     variant="ghost"
+                                    disabled={!canOpenCheckoutBilling(booking)}
                                     onClick={() => handleCheckoutBillingClick(booking.id)}
-                                    className="h-8 w-8 p-0 text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10"
-                                    title="Checkout & Billing"
+                                    className="h-8 w-8 p-0 text-yellow-400 hover:text-yellow-300 hover:bg-yellow-500/10 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-yellow-400"
+                                    title={canOpenCheckoutBilling(booking) ? "Checkout & Billing" : "Check out first before billing"}
                                   >
                                     <CreditCard className="h-4 w-4" />
                                   </Button>
@@ -1997,144 +1989,14 @@ export default function AdminBookingsPage() {
               </p>
             </div>
 
-            {/* Split Payment Inputs */}
-            <div className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-3">
-              <Label className="text-xs font-black uppercase text-secondary-content block">
-                Split Payment Across Methods
-              </Label>
-
-              {/* UPI Amount */}
-              <div className="flex items-center gap-2">
-                <span className="text-2xl">📱</span>
-                <div className="flex-1">
-                  <Label className="text-xs text-zinc-400 uppercase">UPI</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={paymentSplit.upiAmount || ''}
-                    onChange={(e) => setPaymentSplit({ ...paymentSplit, upiAmount: parseFloat(e.target.value) || 0 })}
-                    className="bg-zinc-800 border-zinc-700 text-white h-9 text-sm"
-                    placeholder="0.00"
-                  />
-                </div>
-              </div>
-
-              {/* Cash Amount */}
-              <div className="flex items-center gap-2">
-                <span className="text-2xl">💵</span>
-                <div className="flex-1">
-                  <Label className="text-xs text-zinc-400 uppercase">Cash</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={paymentSplit.cashAmount || ''}
-                    onChange={(e) => setPaymentSplit({ ...paymentSplit, cashAmount: parseFloat(e.target.value) || 0 })}
-                    className="bg-zinc-800 border-zinc-700 text-white h-9 text-sm"
-                    placeholder="0.00"
-                  />
-                </div>
-              </div>
-
-              {/* Card Amount */}
-              <div className="flex items-center gap-2">
-                <span className="text-2xl">💳</span>
-                <div className="flex-1">
-                  <Label className="text-xs text-zinc-400 uppercase">Card</Label>
-                  <Input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={paymentSplit.cardAmount || ''}
-                    onChange={(e) => setPaymentSplit({ ...paymentSplit, cardAmount: parseFloat(e.target.value) || 0 })}
-                    className="bg-zinc-800 border-zinc-700 text-white h-9 text-sm"
-                    placeholder="0.00"
-                  />
-                </div>
-              </div>
-
-              {/* Wallet Amount */}
-              <div className="flex items-center gap-2">
-                <span className="text-2xl">👛</span>
-                <div className="flex-1">
-                  <div className="flex items-center justify-between">
-                    <Label className="text-xs text-zinc-400 uppercase">Wallet credits</Label>
-                    <span className="text-xs text-zinc-500">Available: ₹{pendingPaymentModal.walletBalance.toFixed(2)}</span>
-                  </div>
-                  <Input
-                    type="number"
-                    min="0"
-                    max={Math.min(pendingPaymentModal.walletBalance, pendingPaymentModal.balanceDue)}
-                    step="0.01"
-                    value={paymentSplit.walletAmount || ''}
-                    onChange={(e) => setPaymentSplit({ ...paymentSplit, walletAmount: Math.min(Math.max(0, parseFloat(e.target.value) || 0), pendingPaymentModal.walletBalance, pendingPaymentModal.balanceDue) })}
-                    disabled={pendingPaymentModal.walletBalance <= 0}
-                    className="bg-zinc-800 border-zinc-700 text-white h-9 text-sm"
-                    placeholder="0.00"
-                  />
-                </div>
-              </div>
-
-              {/* Total Validator */}
-              <div className="pt-2 border-t border-zinc-800">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs text-zinc-400">Total Split:</span>
-                  <span className={`text-sm font-black ${pendingPaymentSplitValid ? 'text-green-400' : 'text-red-400'}`}>
-                    ₹{(paymentSplit.cashAmount + paymentSplit.cardAmount + paymentSplit.upiAmount + paymentSplit.walletAmount).toFixed(2)}
-                  </span>
-                </div>
-                {pendingPaymentSplitValid ? (
-                  <p className="mt-1 text-xs text-secondary-content">Remaining after this payment: ₹{Math.max(0, pendingPaymentModal.balanceDue - pendingPaymentSplitTotal).toFixed(2)}</p>
-                ) : (
-                  <p className="text-xs text-red-400 mt-1">Enter a payment up to ₹{pendingPaymentModal.balanceDue.toFixed(2)}</p>
-                )}
-              </div>
-
-              {/* Quick Fill Buttons */}
-              <div className="grid grid-cols-2 gap-2 pt-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPaymentSplit({ cashAmount: 0, cardAmount: 0, upiAmount: pendingPaymentModal.balanceDue, walletAmount: 0 })}
-                  className="w-full whitespace-nowrap text-xs h-8 border-zinc-700 hover:bg-zinc-800"
-                >
-                  All UPI
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPaymentSplit({ cashAmount: pendingPaymentModal.balanceDue, cardAmount: 0, upiAmount: 0, walletAmount: 0 })}
-                  className="w-full whitespace-nowrap text-xs h-8 border-zinc-700 hover:bg-zinc-800"
-                >
-                  All Cash
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => setPaymentSplit({ cashAmount: 0, cardAmount: pendingPaymentModal.balanceDue, upiAmount: 0, walletAmount: 0 })}
-                  className="w-full whitespace-nowrap text-xs h-8 border-zinc-700 hover:bg-zinc-800"
-                >
-                  All Card
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={pendingPaymentModal.walletBalance <= 0}
-                  onClick={() => {
-                    const walletAmount = Math.min(pendingPaymentModal.walletBalance, pendingPaymentModal.balanceDue);
-                    setPaymentSplit({ cashAmount: 0, cardAmount: 0, upiAmount: pendingPaymentModal.balanceDue - walletAmount, walletAmount });
-                  }}
-                  className="w-full whitespace-nowrap text-xs h-8 border-zinc-700 hover:bg-zinc-800"
-                >
-                  Use Wallet
-                </Button>
-              </div>
-            </div>
+            <SplitPaymentSection
+              value={paymentSplit}
+              onChange={setPaymentSplit}
+              balanceDue={pendingPaymentModal.balanceDue}
+              walletBalance={pendingPaymentModal.walletBalance}
+              disabled={isPending}
+              className="bg-zinc-900 border border-zinc-800 rounded-lg p-4 space-y-3"
+            />
           </div>
 
           <DialogFooter className="flex gap-2">
@@ -2155,9 +2017,9 @@ export default function AdminBookingsPage() {
               ) : (
                 <CheckCircle2 className="h-4 w-4 mr-2" />
               )}
-              {(() => {
-                return pendingPaymentSplitTotal + 0.01 < pendingPaymentModal.balanceDue ? "Mark as Partially Paid" : "Mark as Paid";
-              })()}
+              {isPartialPaymentSplit(paymentSplit, pendingPaymentModal.balanceDue)
+                ? "Mark as Partially Paid"
+                : "Mark as Paid"}
             </Button>
           </DialogFooter>
         </DialogContent>

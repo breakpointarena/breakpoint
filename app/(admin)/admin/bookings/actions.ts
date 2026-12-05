@@ -1728,17 +1728,19 @@ export async function linkSharedPlayParticipantToCustomer(bookingId: string, par
   try {
     const { data: participant, error: participantError } = await supabaseAdmin
       .from("shared_play_participants")
-      .select("id, checked_out_at")
+      .select("id, customer_id, checked_out_at")
       .eq("id", participantId)
       .eq("booking_id", bookingId)
       .maybeSingle();
     if (participantError) throw participantError;
     if (!participant) throw new Error("Participant not found in this booking.");
-    if (participant.checked_out_at) throw new Error("A participant who has checked out cannot be relinked.");
+    if (participant.checked_out_at && participant.customer_id) {
+      throw new Error("A participant who has checked out cannot be relinked.");
+    }
 
     const { data: customer, error: customerError } = await supabaseAdmin
       .from("customers")
-      .select("id, name")
+      .select("id, name, phone")
       .eq("id", customerId)
       .maybeSingle();
     if (customerError) throw customerError;
@@ -1760,7 +1762,12 @@ export async function linkSharedPlayParticipantToCustomer(bookingId: string, par
       .eq("id", participantId)
       .eq("booking_id", bookingId);
     if (updateError) throw updateError;
-    return { success: true as const, customerName: customer.name };
+    return {
+      success: true as const,
+      customerId: customer.id,
+      customerName: customer.name,
+      customerPhone: customer.phone,
+    };
   } catch (error: any) {
     console.error("Link shared-play participant customer error:", error);
     return { success: false as const, error: error.message || "Could not link the customer account." };
@@ -2507,6 +2514,55 @@ export async function getBookingStats(
   }
 }
 
+async function syncCheckedOutParticipantCharges(bookingId: string, participantIds: string[]) {
+  const uniqueIds = [...new Set(participantIds.filter(Boolean))];
+  if (uniqueIds.length === 0) return;
+
+  const { data: participants, error: participantsError } = await supabaseAdmin
+    .from("shared_play_participants")
+    .select("id, billed_amount, manual_discount_amount, checked_out_at")
+    .eq("booking_id", bookingId)
+    .in("id", uniqueIds);
+  if (participantsError) throw participantsError;
+
+  const checkedOut = (participants || []).filter((row: any) => Boolean(row.checked_out_at));
+  if (checkedOut.length === 0) return;
+
+  const checkedOutIds = checkedOut.map((row: any) => row.id);
+  const { data: foodRows, error: foodError } = await supabaseAdmin
+    .from("booking_food_items")
+    .select("participant_id, line_total")
+    .eq("booking_id", bookingId)
+    .in("participant_id", checkedOutIds);
+  if (foodError) throw foodError;
+
+  const foodByParticipant = new Map<string, number>();
+  for (const row of foodRows || []) {
+    if (!row.participant_id) continue;
+    foodByParticipant.set(
+      row.participant_id,
+      roundToTwo((foodByParticipant.get(row.participant_id) || 0) + Number(row.line_total || 0))
+    );
+  }
+
+  for (const participant of checkedOut) {
+    const chargeAmount = Math.max(
+      0,
+      roundToTwo(
+        Number(participant.billed_amount || 0) +
+          (foodByParticipant.get(participant.id) || 0) -
+          Number(participant.manual_discount_amount || 0)
+      )
+    );
+    const { error: updateError } = await supabaseAdmin
+      .from("shared_play_participants")
+      .update({ charge_amount: chargeAmount })
+      .eq("id", participant.id)
+      .eq("booking_id", bookingId);
+    if (updateError) throw updateError;
+  }
+}
+
 export async function addFoodToBooking(
   bookingId: string,
   items: Array<{
@@ -2551,16 +2607,16 @@ export async function addFoodToBooking(
       };
     }
 
-    if (items.some((item) => item.participantId)) {
-      const participantIds = [...new Set(items.map((item) => item.participantId).filter(Boolean))] as string[];
+    const assignedParticipantIds = [...new Set(items.map((item) => item.participantId).filter(Boolean))] as string[];
+    if (assignedParticipantIds.length > 0) {
       const { data: participants, error: participantsError } = await supabaseAdmin
         .from("shared_play_participants")
         .select("id, checked_out_at")
         .eq("booking_id", bookingId)
-        .in("id", participantIds);
+        .in("id", assignedParticipantIds);
       if (participantsError) throw participantsError;
-      if (participants?.length !== participantIds.length) throw new Error("Food must be assigned to someone in this booking.");
-      if (participants.some((participant: any) => participant.checked_out_at)) {
+      if (participants?.length !== assignedParticipantIds.length) throw new Error("Food must be assigned to someone in this booking.");
+      if (subject.status !== "completed" && participants.some((participant: any) => participant.checked_out_at)) {
         throw new Error("Food cannot be added to a participant who has checked out.");
       }
     }
@@ -2770,6 +2826,8 @@ export async function addFoodToBooking(
 
     if (updateError) throw updateError;
 
+    await syncCheckedOutParticipantCharges(bookingId, assignedParticipantIds);
+
     // Decrement inventory for each item
     for (const item of items) {
       const { data: success, error: inventoryError } = await supabaseAdmin.rpc(
@@ -2805,7 +2863,7 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
   try {
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
-      .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total")
+      .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total, participant_id")
       .eq("id", foodItemId)
       .eq("booking_id", bookingId)
       .maybeSingle();
@@ -2918,6 +2976,10 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
       .eq("id", bookingId);
     if (statusError) throw statusError;
 
+    if (foodItem.participant_id) {
+      await syncCheckedOutParticipantCharges(bookingId, [foodItem.participant_id]);
+    }
+
     return { success: true, newTotal: Number(updatedBooking.total_amount || 0), quantity: nextQuantity };
   } catch (err: any) {
     if (updatedFoodItem) {
@@ -2958,7 +3020,7 @@ export async function decreaseFoodItemQuantity(bookingId: string, foodItemId: st
   try {
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
-      .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total")
+      .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total, participant_id")
       .eq("id", foodItemId)
       .eq("booking_id", bookingId)
       .maybeSingle();
@@ -3063,6 +3125,10 @@ export async function decreaseFoodItemQuantity(bookingId: string, foodItemId: st
       .eq("id", bookingId);
     if (statusError) throw statusError;
 
+    if (foodItem.participant_id) {
+      await syncCheckedOutParticipantCharges(bookingId, [foodItem.participant_id]);
+    }
+
     return { success: true, newTotal: Number(updatedBooking.total_amount || 0), quantity: nextQuantity };
   } catch (err: any) {
     if (updatedFoodItem) {
@@ -3104,7 +3170,7 @@ export async function removeFoodItemFromBooking(bookingId: string, foodItemId: s
     // Scoped to the booking, so an id belonging to another booking cannot be removed
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
-      .select("id, booking_id, menu_item_id, item_name, quantity, line_total")
+      .select("id, booking_id, menu_item_id, item_name, quantity, line_total, participant_id")
       .eq("id", foodItemId)
       .eq("booking_id", bookingId)
       .maybeSingle();
@@ -3235,6 +3301,10 @@ export async function removeFoodItemFromBooking(bookingId: string, foodItemId: s
       .eq("id", bookingId);
 
     if (updateError) throw updateError;
+
+    if (foodItem.participant_id) {
+      await syncCheckedOutParticipantCharges(bookingId, [foodItem.participant_id]);
+    }
 
     // Give the stock back. addFoodToBooking() is the only path that decremented
     // it, and the line item check above guarantees we came from there.

@@ -11,6 +11,7 @@ import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogO
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
+import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
 
 interface BookingsGridProps {
   customerGroups: Array<{
@@ -307,9 +308,10 @@ export function BookingsGrid({
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={!canOpenCheckoutBilling(booking)}
                       onClick={() => onCheckoutBilling(booking.id)}
-                      className="h-8 w-8 p-0 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-lg"
-                      title="Checkout & Billing"
+                      className="h-8 w-8 p-0 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-amber-400"
+                      title={canOpenCheckoutBilling(booking) ? "Checkout & Billing" : "Check out first before billing"}
                     >
                       <CreditCard className="h-4 w-4" />
                     </Button>

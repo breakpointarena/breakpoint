@@ -13,7 +13,7 @@
  */
 
 import assert from 'node:assert/strict'
-import { decideCheckout } from '../lib/bookings/checkoutGuard'
+import { canOpenCheckoutBilling, decideCheckout } from '../lib/bookings/checkoutGuard'
 
 let failures = 0
 
@@ -81,6 +81,23 @@ check('cancelled - still cannot be checked out', () => {
 
 check('already checked out - not completed twice', () => {
   assert.equal(decideCheckout({ status: 'completed', hasDeviceSlots: false }).ok, false)
+})
+
+console.log('\nCheckout & Billing icon eligibility')
+
+check('device bookings require checkout before opening billing', () => {
+  assert.equal(canOpenCheckoutBilling({ status: 'confirmed', billed_on_actual_time: false, booking_device_slots: [{ id: '1' }] }), false)
+  assert.equal(canOpenCheckoutBilling({ status: 'checked_in', billed_on_actual_time: false, booking_device_slots: [{ id: '1' }] }), false)
+  assert.equal(canOpenCheckoutBilling({ status: 'confirmed', billed_on_actual_time: true, booking_device_slots: [] }), false)
+  assert.equal(canOpenCheckoutBilling({ status: 'checked_in', billed_on_actual_time: true, booking_device_slots: [{ id: '1' }] }), false)
+  assert.equal(canOpenCheckoutBilling({ status: 'completed', billed_on_actual_time: false, booking_device_slots: [{ id: '1' }] }), true)
+  assert.equal(canOpenCheckoutBilling({ status: 'completed', billed_on_actual_time: true, booking_device_slots: [{ id: '1' }] }), true)
+})
+
+check('food-only orders can open billing without device checkout', () => {
+  assert.equal(canOpenCheckoutBilling({ status: 'confirmed', billed_on_actual_time: false, booking_device_slots: [] }), true)
+  assert.equal(canOpenCheckoutBilling({ status: 'checked_in', billed_on_actual_time: false, booking_device_slots: [] }), true)
+  assert.equal(canOpenCheckoutBilling({ status: 'cancelled', billed_on_actual_time: false, booking_device_slots: [] }), false)
 })
 
 console.log(

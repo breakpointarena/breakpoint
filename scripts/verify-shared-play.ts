@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
-import { calculateSharedPlayShares, getSharedPlaySessions } from '../lib/bookings/sharedPlay'
+import {
+  calculateSharedPlayShares,
+  canLinkSharedPlayParticipantCustomer,
+  getFoodAssignableParticipants,
+  getSharedPlaySessions,
+} from '../lib/bookings/sharedPlay'
 import { liveSessionEstimate } from '../lib/bookings/liveSessionAmount'
 
 const end = new Date('2026-10-11T11:00:00.000Z')
@@ -109,5 +114,25 @@ const sharedLiveEstimate = liveSessionEstimate(
 assert.equal(sharedLiveEstimate?.playedMinutes, 20)
 assert.equal(sharedLiveEstimate?.deviceSubtotal, 20)
 assert.equal(sharedLiveEstimate?.totalAmount, 70)
+
+// Unlinked participants can be tagged both while checked in and after checkout (completed).
+assert.equal(canLinkSharedPlayParticipantCustomer({ bookingStatus: 'checked_in', customerId: null }), true)
+assert.equal(canLinkSharedPlayParticipantCustomer({ bookingStatus: 'completed', customerId: null }), true)
+assert.equal(canLinkSharedPlayParticipantCustomer({ bookingStatus: 'completed', customerId: 'cust-1' }), false)
+assert.equal(canLinkSharedPlayParticipantCustomer({ bookingStatus: 'confirmed', customerId: null }), false)
+assert.equal(canLinkSharedPlayParticipantCustomer({ bookingStatus: 'cancelled', customerId: null }), false)
+
+const foodParticipants = [
+  { id: 'p-1', checked_out_at: '2026-10-11T10:30:00.000Z' },
+  { id: 'p-2', checked_out_at: null },
+]
+assert.deepEqual(
+  getFoodAssignableParticipants('checked_in', foodParticipants).map((p) => p.id),
+  ['p-2']
+)
+assert.deepEqual(
+  getFoodAssignableParticipants('completed', foodParticipants).map((p) => p.id),
+  ['p-1', 'p-2']
+)
 
 console.log('Shared-play time split and extra-player charges passed.')
