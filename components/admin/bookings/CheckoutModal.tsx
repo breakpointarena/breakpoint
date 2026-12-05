@@ -4,11 +4,21 @@ import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Label } from "@/components/ui/label";
 import { Loader2, CreditCard, CheckCircle2, XCircle, AlertCircle, IndianRupee, ReceiptIndianRupee } from "lucide-react";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
+import { SplitPaymentSection } from "@/components/admin/bookings/SplitPaymentSection";
 import { roundToTwo } from "@/lib/currency";
+import {
+  EMPTY_PAYMENT_SPLIT,
+  createDefaultPaymentSplit,
+  formatPaymentSplitSummary,
+  getPaymentSplitTotal,
+  isPartialPaymentSplit,
+  isPaymentSplitValid,
+  normalizePaymentSplit,
+  type PaymentSplit,
+} from "@/lib/bookings/paymentSplit";
 import { toast } from "sonner";
 import { getBookingBillingDetails, markBookingAsPaid, closeBooking, setBookingManualDiscount } from "@/app/(admin)/admin/bookings/actions";
 
@@ -23,15 +33,8 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
   const [billing, setBilling] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
-  /**
-   * UPI first, because that is how nearly everybody pays.
-   *
-   * Matches the order and the default on the pending-payment dialog. Two
-   * payment screens that disagree about which method is likeliest is how a
-   * payment ends up recorded against the wrong one - the desk learns the shape
-   * of one of them and taps through the other on muscle memory.
-   */
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'card' | 'upi'>('upi');
+  const [paymentSplit, setPaymentSplit] = useState<PaymentSplit>(EMPTY_PAYMENT_SPLIT);
+  const [paymentRequestId, setPaymentRequestId] = useState("");
   const [discountKind, setDiscountKind] = useState<"value" | "percentage">("value");
   const [discountValue, setDiscountValue] = useState("");
 
@@ -49,6 +52,21 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
     if (result.success) {
       setBilling(result.booking);
       setDiscountValue("");
+      const nextBalanceDue = Math.max(
+        0,
+        roundToTwo(
+          Number(
+            result.booking.balance_due ??
+              Number(result.booking.total_amount || 0) - Number(result.booking.amount_paid || 0)
+          )
+        )
+      );
+      setPaymentSplit(
+        result.booking.payment_status === "paid"
+          ? EMPTY_PAYMENT_SPLIT
+          : createDefaultPaymentSplit(nextBalanceDue)
+      );
+      setPaymentRequestId(crypto.randomUUID());
     } else {
       toast.error("Failed to load billing details", { description: result.error });
     }
@@ -74,6 +92,19 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
     setIsProcessing(false);
   };
 
+  const balanceDue = Math.max(
+    0,
+    roundToTwo(
+      Number(
+        billing?.balance_due ??
+          Number(billing?.total_amount || 0) - Number(billing?.amount_paid || 0)
+      )
+    )
+  );
+  const walletBalance = Math.max(0, roundToTwo(Number(billing?.wallet_balance || 0)));
+  const splitValid = isPaymentSplitValid(paymentSplit, balanceDue, walletBalance);
+  const isPartialSplit = isPartialPaymentSplit(paymentSplit, balanceDue);
+
   const handleMarkAsPaid = async () => {
     if (!bookingId || !billing) return;
 
@@ -84,20 +115,28 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
       return;
     }
 
+    const normalizedSplit = normalizePaymentSplit(paymentSplit);
+    if (!isPaymentSplitValid(normalizedSplit, balanceDue, walletBalance)) {
+      toast.error("Invalid payment split", {
+        description: `Enter a payment greater than ₹0 and no more than the balance due of ₹${balanceDue.toFixed(2)}`
+      });
+      return;
+    }
+
     setIsProcessing(true);
 
-    // Create payment split based on selected method (full amount in selected method)
-    const balanceDue = roundToTwo(billing.total_amount - (billing.amount_paid || 0));
-    const paymentSplit = {
-      cashAmount: paymentMethod === 'cash' ? balanceDue : 0,
-      cardAmount: paymentMethod === 'card' ? balanceDue : 0,
-      upiAmount: paymentMethod === 'upi' ? balanceDue : 0
-    };
-
-    const result = await markBookingAsPaid(bookingId, paymentSplit);
+    const result = await markBookingAsPaid(bookingId, {
+      ...normalizedSplit,
+      idempotencyKey: paymentRequestId || crypto.randomUUID(),
+    });
     if (result.success) {
-      toast.success("Payment Marked", { description: `Booking marked as paid via ${paymentMethod.toUpperCase()}` });
-      loadBillingDetails();
+      const splitTotal = getPaymentSplitTotal(normalizedSplit);
+      const remaining = Math.max(0, roundToTwo(balanceDue - splitTotal));
+      const summary = formatPaymentSplitSummary(normalizedSplit);
+      toast.success(remaining > 0.01 ? "Partial payment recorded" : "Payment marked as paid", {
+        description: `${summary}${remaining > 0.01 ? ` · ₹${remaining.toFixed(2)} still due` : ""}`
+      });
+      await loadBillingDetails();
       onSuccess();
     } else {
       toast.error("Failed to mark as paid", { description: result.error });
@@ -343,31 +382,17 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
             <div className="space-y-3">
               {!isPaid && (
                 <>
-                  <div className="bg-zinc-900 border border-zinc-800 rounded-xl p-4">
-                    <Label className="text-xs font-black uppercase text-secondary-content mb-2 block">
-                      Payment Method (Offline)
-                    </Label>
-                    <Select value={paymentMethod} onValueChange={(value: 'cash' | 'card' | 'upi') => setPaymentMethod(value)}>
-                      <SelectTrigger className="w-full bg-zinc-800 border-zinc-700 text-white h-11">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent className="bg-zinc-900 border-zinc-700">
-                        <SelectItem value="upi" className="text-white hover:bg-zinc-800">
-                          📱 UPI
-                        </SelectItem>
-                        <SelectItem value="cash" className="text-white hover:bg-zinc-800">
-                          💵 Cash
-                        </SelectItem>
-                        <SelectItem value="card" className="text-white hover:bg-zinc-800">
-                          💳 Card
-                        </SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
+                  <SplitPaymentSection
+                    value={paymentSplit}
+                    onChange={setPaymentSplit}
+                    balanceDue={balanceDue}
+                    walletBalance={walletBalance}
+                    disabled={isProcessing || awaitingSessionBill}
+                  />
 
                   <Button
                     onClick={handleMarkAsPaid}
-                    disabled={isProcessing || awaitingSessionBill}
+                    disabled={isProcessing || awaitingSessionBill || !splitValid}
                     className="w-full bg-green-600 hover:bg-green-700 text-white font-black uppercase text-sm h-12 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {isProcessing ? (
@@ -375,7 +400,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
                     ) : (
                       <CreditCard className="h-4 w-4 mr-2" />
                     )}
-                    Mark as Paid ({paymentMethod.toUpperCase()})
+                    {isPartialSplit ? "Mark as Partially Paid" : "Mark as Paid"}
                   </Button>
                 </>
               )}

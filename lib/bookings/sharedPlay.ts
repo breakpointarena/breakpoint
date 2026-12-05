@@ -184,3 +184,34 @@ export function calculateSharedPlayShares(
     trackedHours,
   };
 }
+
+/**
+ * Unlinked shared-play participants can be tagged with a customer profile both
+ * during play and after checkout. Once checked out with a linked customer,
+ * relinking is blocked so wallet and pass history cannot drift.
+ */
+export function canLinkSharedPlayParticipantCustomer(input: {
+  bookingStatus?: string | null;
+  customerId?: string | null;
+}): boolean {
+  if (input.bookingStatus !== "checked_in" && input.bookingStatus !== "completed") {
+    return false;
+  }
+  return !input.customerId;
+}
+
+/**
+ * Participants eligible to receive food orders on a shared-play booking.
+ * During play (`checked_in`), participants who already left are excluded;
+ * once the booking is checked out (`completed`) and still unpaid, any
+ * participant on the booking can be assigned post-checkout food.
+ */
+export function getFoodAssignableParticipants<
+  T extends { id: string; checked_out_at?: string | null }
+>(bookingStatus: string | null | undefined, participants: T[] | null | undefined): T[] {
+  const list = participants || [];
+  if (bookingStatus === "completed") {
+    return list;
+  }
+  return list.filter((participant) => !participant.checked_out_at);
+}

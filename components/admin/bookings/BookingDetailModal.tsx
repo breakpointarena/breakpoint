@@ -17,6 +17,7 @@ import { BookingStatusBadge } from "./BookingStatusBadge";
 import { AttentionPanel } from "./AttentionBadges";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { SessionTimeline } from "./SessionTimeline";
+import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
 import { getBookingDetails, checkInBooking, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
@@ -46,7 +47,12 @@ import { arenaClockTime, arenaDate, arenaDateOffset, formatClockTime12h, formatD
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { formatPlayedDuration, isSingleFixedOnlineBooking, playedMinutes, priceSession, resolveBackdatedStartOnDate, resolvePlannedSession } from "@/lib/bookings/walkInSession";
-import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
+import {
+  calculateSharedPlayShares,
+  canLinkSharedPlayParticipantCustomer,
+  getFoodAssignableParticipants,
+  getSharedPlaySessions,
+} from "@/lib/bookings/sharedPlay";
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
 import { roundToTwo } from "@/lib/currency";
@@ -202,6 +208,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         participantName: participant.name,
         playedMinutes: Math.ceil(playedMs / 60_000),
         customerId: participant.customer_id,
+        customerName: participant.customer?.name || null,
+        customerPhone: participant.customer?.phone || null,
         totalAmount: balanceDue,
         chargeAmount,
         paidAmount,
@@ -354,11 +362,16 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     return () => window.clearInterval(timer);
   }, [open, booking?.billed_on_actual_time, booking?.status]);
 
+  const foodEligibleParticipants = useMemo(
+    () => getFoodAssignableParticipants(booking?.status, booking?.shared_play_participants),
+    [booking?.status, booking?.shared_play_participants]
+  );
+
   useEffect(() => {
     if (!addFoodModalOpen || !booking?.shared_play_enabled || foodParticipantId) return;
-    const firstEligible = (booking.shared_play_participants || []).find((participant: any) => !participant.checked_out_at);
+    const firstEligible = foodEligibleParticipants[0];
     if (firstEligible) setFoodParticipantId(firstEligible.id);
-  }, [addFoodModalOpen, booking?.shared_play_enabled, booking?.shared_play_participants, foodParticipantId]);
+  }, [addFoodModalOpen, booking?.shared_play_enabled, foodEligibleParticipants, foodParticipantId]);
 
   const loadBookingDetails = async () => {
     if (!bookingId) return;
@@ -464,7 +477,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   const openFoodPicker = () => {
-    const firstEligible = (booking?.shared_play_participants || []).find((participant: any) => !participant.checked_out_at);
+    const firstEligible = foodEligibleParticipants[0];
     setFoodParticipantId(booking?.shared_play_enabled ? firstEligible?.id || "" : "");
     setFoodSearchQuery("");
     setSelectedCategory("All");
@@ -1043,7 +1056,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       toast.error("Could not link customer account", { description: result.error });
       return;
     }
-    toast.success(`${name} linked to ${result.customerName}'s account`, { description: "Wallet credits are available at checkout." });
+    toast.success(`${name} linked to ${result.customerName}'s account`, {
+      description: booking?.status === "completed"
+        ? "Customer profile linked to this participant."
+        : "Wallet credits are available at checkout.",
+    });
+    setParticipantCustomerDrafts((current) => {
+      const next = { ...current };
+      delete next[participantId];
+      return next;
+    });
+    setCheckoutAllQuotes((current) =>
+      current.map((quote) =>
+        quote.participantId === participantId
+          ? {
+              ...quote,
+              customerId: result.customerId,
+              customerName: result.customerName,
+              customerPhone: result.customerPhone,
+            }
+          : quote
+      )
+    );
     await loadBookingDetails();
     onUpdate?.();
   };
@@ -2078,7 +2112,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           const participantPaidAmount = Number(participant?.settled_amount || 0);
                           const participantBalanceDue = roundToTwo(Math.max(0, participantChargeAmount - participantPaidAmount));
                           return (
-                            <div key={name} className="flex items-center justify-between gap-3 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2">
+                            <div key={name} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2">
                               <div className="flex min-w-0 items-center gap-3">
                                 {booking.status === "checked_in" && !participant?.checked_out_at && (
                                   <input
@@ -2171,50 +2205,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 </Button>
                               )}
                               </div>
-                              {booking.status === "checked_in" && !participant?.customer_id && participant?.id && !participant?.checked_out_at && (
-                                <div className="flex w-full flex-wrap items-center gap-2 pl-7 pt-1">
-                                  <Select
-                                    value={participantCustomerDrafts[participant.id] || ""}
-                                    onValueChange={(customerId) => setParticipantCustomerDrafts((current) => ({
+                              {canLinkSharedPlayParticipantCustomer({
+                                bookingStatus: booking.status,
+                                customerId: participant?.customer_id,
+                              }) && participant?.id && (
+                                <ParticipantCustomerLinkControl
+                                  participantName={name}
+                                  customers={sharedPlayCustomers}
+                                  excludedCustomerIds={(booking.shared_play_participants || [])
+                                    .filter((row: SharedPlayParticipant) => row.id !== participant.id && Boolean(row.customer_id))
+                                    .map((row: SharedPlayParticipant) => row.customer_id as string)}
+                                  selectedCustomerId={participantCustomerDrafts[participant.id] || ""}
+                                  onSelectCustomerId={(customerId) =>
+                                    setParticipantCustomerDrafts((current) => ({
                                       ...current,
                                       [participant.id]: customerId,
-                                    }))}
-                                  >
-                                    <SelectTrigger
-                                      aria-label={`Select customer account for ${name}`}
-                                      disabled={loadingSharedPlayCustomers || sharedPlayCustomers.length === 0}
-                                      className="h-8 min-w-0 flex-1 border-[#3f3f46] bg-[var(--background)] text-xs text-white"
-                                    >
-                                      <SelectValue placeholder={
-                                        loadingSharedPlayCustomers
-                                          ? "Loading customer accounts..."
-                                          : "Select customer account for wallet"
-                                      } />
-                                    </SelectTrigger>
-                                    <SelectContent className="border-[#3f3f46] bg-[var(--surface)] text-white">
-                                      {sharedPlayCustomers.filter((customer) => !booking.shared_play_participants?.some(
-                                        (row: SharedPlayParticipant) => row.id !== participant.id && row.customer_id === customer.id
-                                      )).map((customer) => (
-                                        <SelectItem key={customer.id} value={customer.id}>
-                                          {customer.name} · {customer.phone}
-                                        </SelectItem>
-                                      ))}
-                                    </SelectContent>
-                                  </Select>
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="outline"
-                                    disabled={loadingSharedPlayCustomers || linkingParticipantCustomer === participant.id || !participantCustomerDrafts[participant.id]}
-                                    onClick={() => void handleLinkParticipantCustomer(participant.id, name)}
-                                    className="h-8 shrink-0 border-primary/40 px-2 text-xs text-primary"
-                                  >
-                                    {linkingParticipantCustomer === participant.id ? <Loader2 className="h-3 w-3 animate-spin" /> : "Link account"}
-                                  </Button>
-                                  {!loadingSharedPlayCustomers && sharedPlayCustomers.length === 0 && (
-                                    <p className="w-full text-[11px] text-secondary-content">No customer accounts are available.</p>
-                                  )}
-                                </div>
+                                    }))
+                                  }
+                                  onLink={() => void handleLinkParticipantCustomer(participant.id, name)}
+                                  loadingCustomers={loadingSharedPlayCustomers}
+                                  isLinking={linkingParticipantCustomer === participant.id}
+                                  className={`flex w-full flex-wrap items-center gap-2 pt-1 ${booking.status === "checked_in" && !participant?.checked_out_at ? "pl-7" : ""}`}
+                                />
                               )}
                             </div>
                           );
@@ -3068,8 +3080,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 Assign food to participant
               </Label>
               <div className="flex flex-wrap gap-2" role="group" aria-label="Assign food to participant">
-                {(booking.shared_play_participants || []).filter((participant: any) => !participant.checked_out_at).map((participant: any) => {
+                {foodEligibleParticipants.map((participant: any) => {
                   const selected = foodParticipantId === participant.id;
+                  const linkedCustomerLabel =
+                    participant.customer?.name &&
+                    participant.customer.name.trim().toLowerCase() !== participant.name.trim().toLowerCase()
+                      ? ` (${participant.customer.name})`
+                      : "";
                   return (
                     <button
                       key={participant.id}
@@ -3081,12 +3098,16 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         : "border-[#3f3f46] bg-[var(--background)] text-secondary-content hover:border-primary/50 hover:text-white"
                       }`}
                     >
-                      {participant.name}
+                      {participant.name}{linkedCustomerLabel}
                     </button>
                   );
                 })}
               </div>
-              <p className="mt-1 text-[11px] text-secondary-content">The food cost will be added to this participant’s checkout.</p>
+              <p className="mt-1 text-[11px] text-secondary-content">
+                {booking.status === "completed"
+                  ? "The food cost will be added to this participant’s final bill."
+                  : "The food cost will be added to this participant’s checkout."}
+              </p>
             </div>
           )}
 
@@ -3460,6 +3481,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   <div className="mb-3 flex items-start justify-between gap-3">
                     <div>
                       <p className="font-bold text-white">{quote.participantName}</p>
+                      {quote.customerName && (
+                        <p className="mt-0.5 text-xs font-semibold text-emerald-300">
+                          Customer: {quote.customerName}
+                          {quote.customerPhone ? ` · ${quote.customerPhone}` : ""}
+                        </p>
+                      )}
                       <p className="mt-1 text-xs text-secondary-content">Play charge · {quote.playedMinutes} min: ₹{Number(quote.deviceAmount).toFixed(2)}</p>
                       {isFinalizedSharedPlayBilling && <p className="mt-1 text-xs text-secondary-content">Already paid ₹{Number(quote.paidAmount || 0).toFixed(2)} · Due ₹{Number(quote.totalAmount).toFixed(2)}</p>}
                     </div>
@@ -3475,6 +3502,26 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       <span>₹{Number(item.line_total).toFixed(2)}</span>
                     </div>
                   ))}
+                  {isFinalizedSharedPlayBilling && !quote.customerId && (
+                    <ParticipantCustomerLinkControl
+                      participantName={quote.participantName}
+                      customers={sharedPlayCustomers}
+                      excludedCustomerIds={(booking?.shared_play_participants || [])
+                        .filter((row: SharedPlayParticipant) => row.id !== quote.participantId && Boolean(row.customer_id))
+                        .map((row: SharedPlayParticipant) => row.customer_id as string)}
+                      selectedCustomerId={participantCustomerDrafts[quote.participantId] || ""}
+                      onSelectCustomerId={(customerId) =>
+                        setParticipantCustomerDrafts((current) => ({
+                          ...current,
+                          [quote.participantId]: customerId,
+                        }))
+                      }
+                      onLink={() => void handleLinkParticipantCustomer(quote.participantId, quote.participantName)}
+                      loadingCustomers={loadingSharedPlayCustomers}
+                      isLinking={linkingParticipantCustomer === quote.participantId}
+                      className="mt-3 flex w-full flex-wrap items-center gap-2 border-t border-[#27272a] pt-3"
+                    />
+                  )}
                   <div className="mt-3 flex items-center gap-2 border-t border-[#27272a] pt-3">
                     <div role="group" aria-label={`Payment method for ${quote.participantName}`} className="flex min-w-0 flex-1 gap-1">
                       {(["cash", "upi", "card"] as const).map((method) => {

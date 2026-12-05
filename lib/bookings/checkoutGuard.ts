@@ -75,3 +75,22 @@ export function decideCheckout({
 
   return { ok: true, from: status as "checked_in" | "confirmed" };
 }
+
+/**
+ * Whether the Checkout & Billing action in the admin bookings table/grid should
+ * be enabled. Device bookings must be checked out (`completed`) before billing
+ * so actual duration or overtime is finalized first; food-only orders have no
+ * station check-out and can open billing while confirmed or checked in.
+ */
+export function canOpenCheckoutBilling(booking: {
+  status?: string | null;
+  billed_on_actual_time?: boolean | null;
+  booking_device_slots?: unknown[] | null;
+} | null | undefined): boolean {
+  if (!booking) return false;
+  if (booking.status === "completed") return true;
+  const isFoodOnly =
+    booking.billed_on_actual_time !== true &&
+    (booking.booking_device_slots?.length ?? 0) === 0;
+  return isFoodOnly && (booking.status === "confirmed" || booking.status === "checked_in");
+}
