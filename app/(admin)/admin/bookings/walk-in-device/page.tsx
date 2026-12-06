@@ -104,6 +104,7 @@ export default function WalkInBookingPage() {
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
   const proceedButtonRef = useRef<HTMLDivElement>(null);
   const [selectedStartTime, setSelectedStartTime] = useState<string | null>(null);
+  const [hoveredStartTime, setHoveredStartTime] = useState<string | null>(null);
   const [selectedDuration, setSelectedDuration] = useState<number>(60); // Default 1 hour in minutes
 
   /**
@@ -226,6 +227,10 @@ export default function WalkInBookingPage() {
     if (!occupancy) return new Set<string>();
     return new Set(availableStartMinutes(occupancy, selectedDuration).map(formatMinutesTo12Hour));
   }, [occupancy, selectedDuration]);
+  const availableHalfHourTimes = useMemo(() => {
+    if (!occupancy) return new Set<string>();
+    return new Set(availableStartMinutes(occupancy, 30).map(formatMinutesTo12Hour));
+  }, [occupancy]);
   const allDurations = useMemo(() => generateDurationOptions(), []);
 
   // Filter out past time slots for today (allow upcoming slots within 30 min at counter)
@@ -1287,18 +1292,30 @@ export default function WalkInBookingPage() {
                     <p className="text-xs text-muted-content">Try selecting a different date or duration</p>
                   </div>
                 ) : (
-                  <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
+                  <div
+                    className="space-y-1.5 max-h-96 overflow-y-auto pr-1"
+                    onMouseLeave={() => setHoveredStartTime(null)}
+                  >
                     {availableStartTimesForDate.map((time) => {
                       const isAvailable = availableStartTimes.has(time);
+                      const isHalfHourFree = availableHalfHourTimes.has(time);
                       const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
+                      const isHoveredRange = !isSelected && hoveredStartTime
+                        ? isTimeSlotWithinRange(time, hoveredStartTime, selectedDuration)
+                        : false;
 
                       // Check if this slot has happy hour
                       const happyHourCheck = checkSlotHasHappyHour(time);
+                      const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
 
                       return (
                         <button
                           key={time}
                           disabled={!isAvailable}
+                          onMouseEnter={() => {
+                            if (isAvailable) setHoveredStartTime(time);
+                            else setHoveredStartTime(null);
+                          }}
                           onClick={() => {
                             setSelectedStartTime(time);
                             setTimeout(() => {
@@ -1308,20 +1325,36 @@ export default function WalkInBookingPage() {
                               });
                             }, 100);
                           }}
-                          className={`w-full p-3 border text-left rounded-xl transition-all duration-300 text-sm font-bold ${!isAvailable
-                            ? "bg-zinc-950/20 border-zinc-950 text-zinc-800 cursor-not-allowed"
-                            : isSelected
-                              ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
-                              : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
+                          className={`w-full p-3 border text-left rounded-xl transition-all duration-300 text-sm font-bold ${isSelected
+                            ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
+                            : isHoveredRange
+                              ? "bg-primary/15 border-primary/70 text-primary shadow-[0_0_15px_rgba(255,193,7,0.2)]"
+                              : !isAvailable
+                                ? isHalfHourFree
+                                  ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-400 cursor-not-allowed"
+                                  : "bg-zinc-950/20 border-zinc-950 text-zinc-700 cursor-not-allowed"
+                                : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
                             }`}
                         >
-                          <div className="flex items-center justify-between">
+                          <div className="flex items-center justify-between gap-2">
                             <span>{time} - {calculateEndTime(time, 30)}</span>
-                            {happyHourCheck.hasHappyHour && !isSelected && (
-                              <span className="text-xs bg-yellow-400/20 text-yellow-400 px-2 py-0.5 rounded-full border border-yellow-400/30 font-black">
-                                {happyHourCheck.discount}% OFF
-                              </span>
-                            )}
+                            <div className="flex items-center gap-2">
+                              {isAvailable && fullEndTime && !isSelected && (
+                                <span className="text-[11px] font-bold text-zinc-400">
+                                  → {fullEndTime}
+                                </span>
+                              )}
+                              {!isAvailable && !isSelected && (
+                                <span className={`text-[10px] uppercase tracking-wider font-bold ${isHalfHourFree ? "text-zinc-500" : "text-zinc-700"}`}>
+                                  {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
+                                </span>
+                              )}
+                              {happyHourCheck.hasHappyHour && !isSelected && (
+                                <span className="text-xs bg-yellow-400/20 text-yellow-400 px-2 py-0.5 rounded-full border border-yellow-400/30 font-black">
+                                  {happyHourCheck.discount}% OFF
+                                </span>
+                              )}
+                            </div>
                           </div>
                         </button>
                       );
