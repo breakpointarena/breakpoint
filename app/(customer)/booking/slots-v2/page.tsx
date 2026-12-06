@@ -42,6 +42,7 @@ export default function FlexibleSlotBookingPage() {
   const [calendarDay, setCalendarDay] = useState<Date | undefined>(undefined);
   const confirmButtonRef = useRef<HTMLDivElement>(null);
   const [selectedStartTime, setSelectedStartTime] = useState<string | null>(null);
+  const [hoveredStartTime, setHoveredStartTime] = useState<string | null>(null);
   const [selectedDuration, setSelectedDuration] = useState<number>(60); // Default 1 hour in minutes
   /**
    * What is already booked on the chosen date - not what is free at the chosen
@@ -81,6 +82,10 @@ export default function FlexibleSlotBookingPage() {
     if (!occupancy) return new Set<string>();
     return new Set(availableStartMinutes(occupancy, selectedDuration).map(formatMinutesTo12Hour));
   }, [occupancy, selectedDuration]);
+  const availableHalfHourTimes = useMemo(() => {
+    if (!occupancy) return new Set<string>();
+    return new Set(availableStartMinutes(occupancy, 30).map(formatMinutesTo12Hour));
+  }, [occupancy]);
 
   useEffect(() => {
     setMounted(true);
@@ -725,33 +730,61 @@ export default function FlexibleSlotBookingPage() {
                   <p className="text-xs text-zinc-400">Try selecting a different date or duration</p>
                 </div>
               ) : (
-                <div className="space-y-1.5 max-h-96 overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-zinc-950">
+                <div
+                  className="space-y-1.5 max-h-96 overflow-y-auto scrollbar-thin scrollbar-thumb-zinc-800 scrollbar-track-zinc-950"
+                  onMouseLeave={() => setHoveredStartTime(null)}
+                >
                   {availableStartTimesForDate.map((time) => {
                     const isAvailable = isTimeAvailable(time);
+                    const isHalfHourFree = availableHalfHourTimes.has(time);
                     const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
+                    const isHoveredRange = !isSelected && hoveredStartTime
+                      ? isTimeSlotWithinRange(time, hoveredStartTime, selectedDuration)
+                      : false;
                     const happyHour = happyHourBySlot.get(time);
+                    const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
                     return (
                       <button
                         key={time}
                         disabled={!isAvailable}
+                        onMouseEnter={() => {
+                          if (isAvailable) setHoveredStartTime(time);
+                          else setHoveredStartTime(null);
+                        }}
                         onClick={() => setSelectedStartTime(time)}
-                        className={`w-full p-3 border text-left rounded-xl transition-colors duration-200 text-sm font-bold relative ${!isAvailable
-                          ? "bg-zinc-950/20 border-zinc-950 text-zinc-800 cursor-not-allowed"
-                          : isSelected
-                            ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
-                            : happyHour
-                              ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200 hover:border-yellow-500/50 hover:bg-gradient-to-r hover:from-yellow-500/20 hover:to-orange-500/20 hover:shadow-[0_0_15px_rgba(255,193,7,0.3)]"
-                              : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
+                        className={`w-full p-3 border text-left rounded-xl transition-colors duration-200 text-sm font-bold relative ${isSelected
+                          ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
+                          : isHoveredRange
+                            ? "bg-primary/15 border-primary/70 text-primary shadow-[0_0_15px_rgba(255,193,7,0.2)]"
+                            : !isAvailable
+                              ? isHalfHourFree
+                                ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-400 cursor-not-allowed"
+                                : "bg-zinc-950/20 border-zinc-950 text-zinc-700 cursor-not-allowed"
+                              : happyHour
+                                ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200 hover:border-yellow-500/50 hover:bg-gradient-to-r hover:from-yellow-500/20 hover:to-orange-500/20 hover:shadow-[0_0_15px_rgba(255,193,7,0.3)]"
+                                : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
                           }`}
                       >
-                        <div className="flex items-center justify-between">
+                        <div className="flex items-center justify-between gap-2">
                           <span>{time} - {calculateEndTime(time, 30)}</span>
-                          {happyHour && !isSelected && (
-                            <span className="flex items-center gap-1 text-xs font-black text-yellow-400">
-                              <Sparkles className="w-3 h-3" />
-                              {happyHour.discount}% OFF
-                            </span>
-                          )}
+                          <div className="flex items-center gap-2">
+                            {isAvailable && fullEndTime && !isSelected && (
+                              <span className="text-[11px] font-bold text-zinc-400">
+                                → {fullEndTime}
+                              </span>
+                            )}
+                            {!isAvailable && !isSelected && (
+                              <span className={`text-[10px] uppercase tracking-wider font-bold ${isHalfHourFree ? "text-zinc-500" : "text-zinc-700"}`}>
+                                {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
+                              </span>
+                            )}
+                            {happyHour && !isSelected && (
+                              <span className="flex items-center gap-1 text-xs font-black text-yellow-400">
+                                <Sparkles className="w-3 h-3" />
+                                {happyHour.discount}% OFF
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </button>
                     );
@@ -945,8 +978,10 @@ export default function FlexibleSlotBookingPage() {
             <div className="grid grid-cols-2 gap-2 overflow-y-auto pr-1 pb-4 scrollbar-thin">
               {availableStartTimesForDate.map((time) => {
                 const isAvailable = isTimeAvailable(time);
+                const isHalfHourFree = availableHalfHourTimes.has(time);
                 const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
                 const happyHour = happyHourBySlot.get(time);
+                const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
                 return (
                   <button
                     key={time}
@@ -962,10 +997,12 @@ export default function FlexibleSlotBookingPage() {
                         });
                       }, 300);
                     }}
-                    className={`p-3 text-center rounded-xl text-xs font-black uppercase transition-colors duration-200 tracking-wider border relative ${!isAvailable
-                      ? "bg-zinc-950/40 border-zinc-900/40 text-zinc-800 cursor-not-allowed line-through"
-                      : isSelected
-                        ? "bg-primary border-transparent text-black shadow-[0_0_15px_rgba(255,193,7,0.25)]"
+                    className={`p-3 text-center rounded-xl text-xs font-black uppercase transition-colors duration-200 tracking-wider border relative ${isSelected
+                      ? "bg-primary border-transparent text-black shadow-[0_0_15px_rgba(255,193,7,0.25)]"
+                      : !isAvailable
+                        ? isHalfHourFree
+                          ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-500 cursor-not-allowed"
+                          : "bg-zinc-950/40 border-zinc-900/40 text-zinc-700 cursor-not-allowed line-through"
                         : happyHour
                           ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200"
                           : "bg-zinc-900 border-zinc-800 text-zinc-300 active:border-zinc-700"
@@ -973,6 +1010,16 @@ export default function FlexibleSlotBookingPage() {
                   >
                     <div className="flex flex-col gap-1">
                       <span>{time} - {calculateEndTime(time, 30)}</span>
+                      {isAvailable && fullEndTime && !isSelected && (
+                        <span className="text-[10px] font-bold text-zinc-400 normal-case">
+                          Ends {fullEndTime}
+                        </span>
+                      )}
+                      {!isAvailable && !isSelected && (
+                        <span className="text-[9px] font-bold opacity-75">
+                          {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
+                        </span>
+                      )}
                       {happyHour && !isSelected && (
                         <span className="flex items-center justify-center gap-0.5 text-[11px] font-black text-yellow-400">
                           <Sparkles className="w-2.5 h-2.5" />

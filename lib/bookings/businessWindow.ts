@@ -89,6 +89,51 @@ export function getRevenueWindowBounds(filters?: BookingDateWindowFilter): {
   return { startMs, endMs, label };
 }
 
+export interface BookingSqlQueryBounds {
+  bounded: boolean;
+  slotDateFrom: string | null;
+  slotDateTo: string | null;
+  timestampStartIso: string | null;
+  timestampEndIso: string | null;
+}
+
+/**
+ * Translates a date/business-window filter into SQL query bounds so server
+ * actions fetch only rows that can possibly fall inside the window.
+ */
+export function getBookingQueryBounds(filters?: BookingDateWindowFilter): BookingSqlQueryBounds {
+  const dateFrom = filters?.dateFrom || undefined;
+  const dateTo = filters?.dateTo || undefined;
+  if (!dateFrom && !dateTo) {
+    return {
+      bounded: false,
+      slotDateFrom: null,
+      slotDateTo: null,
+      timestampStartIso: null,
+      timestampEndIso: null,
+    };
+  }
+
+  const useBusinessWindow = filters?.businessWindow === true;
+  const slotDateFrom = dateFrom || null;
+  const slotDateTo = dateTo
+    ? (useBusinessWindow ? addDaysToArenaDate(dateTo, 1) : dateTo)
+    : null;
+  const { startMs, endMs } = getRevenueWindowBounds({
+    dateFrom,
+    dateTo,
+    businessWindow: useBusinessWindow,
+  });
+
+  return {
+    bounded: true,
+    slotDateFrom,
+    slotDateTo,
+    timestampStartIso: startMs !== null ? new Date(startMs).toISOString() : null,
+    timestampEndIso: endMs !== null ? new Date(endMs).toISOString() : null,
+  };
+}
+
 function normalizeSlotClock(clock?: string | null): string {
   if (!clock) return "00:00:00";
   const trimmed = String(clock).trim();

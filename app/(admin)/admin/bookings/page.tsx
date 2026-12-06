@@ -39,12 +39,11 @@ import {
   normalizePaymentSplit,
   type PaymentSplit,
 } from "@/lib/bookings/paymentSplit";
-import { getAllBookings, getAttentionBookings, getBookingStats, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking, type BookingFilters } from "./actions";
+import { getBookingsOverview, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking } from "./actions";
 import { BreakpointLoader, BreakpointLoaderFullScreen } from "@/components/shared/BreakpointLoader";
 import { Search, Filter, Calendar, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
-import { useDebounce } from "@/lib/hooks/useDebounce";
 import { CountUp } from "@/components/shared/CountUp";
 import { roundToTwo, formatCurrency } from "@/lib/currency";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
@@ -68,7 +67,8 @@ import {
 export default function AdminBookingsPage() {
   const router = useRouter();
   const { addNotification } = useNotifications();
-  const [bookings, setBookings] = useState<any[]>([]);
+  const [windowBookings, setWindowBookings] = useState<any[]>([]);
+  const [attentionBookings, setAttentionBookings] = useState<any[]>([]);
   const [liveNow, setLiveNow] = useState(() => Date.now());
   const [stats, setStats] = useState<any>(null);
   const [statsLoading, setStatsLoading] = useState(true);
@@ -101,24 +101,37 @@ export default function AdminBookingsPage() {
   } | null>(null);
   const [loadingCheckInStations, setLoadingCheckInStations] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
-  const debouncedSearch = useDebounce(searchQuery, 300); // Debounce search by 300ms
   const [activeStatusFilter, setActiveStatusFilter] = useState("checked_in");
-  const [attentionCount, setAttentionCount] = useState(0);
+  const attentionCount = attentionBookings.length;
 
   /**
-   * When the last tab-return resync ran.
+   * When the last tab-return resync ran (15s cooldown to avoid noisy reloads).
    *
-   * Returning to this screen fires both listeners below: "focus" catches an
-   * alt-tab back into the browser, "visibilitychange" catches a switch between
-   * tabs. They are complementary - neither alone covers both - but a plain
-   * tab switch raises the two together, which re-read the whole screen twice.
-   * Ignoring a second resync that lands in the same instant keeps both
-   * triggers and pays for the reads once.
+   * Returning to this screen fires both "focus" (alt-tab) and
+   * "visibilitychange" (tab switch); sharing this ref collapses them.
    */
   const lastResyncRef = useRef(0);
+  const overviewRequestIdRef = useRef(0);
 
   /** The attention tab is a completed-booking view, not a normal status filter. */
   const isAttentionTab = activeStatusFilter === "attention";
+
+  const bookings = useMemo(() => {
+    const baseRows = isAttentionTab
+      ? attentionBookings
+      : activeStatusFilter === "all"
+        ? windowBookings
+        : windowBookings.filter((booking) => booking.status === activeStatusFilter);
+
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return baseRows;
+
+    return baseRows.filter((booking) =>
+      [booking.customer_name, booking.customer_phone, booking.booking_number].some((value) =>
+        String(value || "").toLowerCase().includes(query)
+      )
+    );
+  }, [isAttentionTab, attentionBookings, windowBookings, activeStatusFilter, searchQuery]);
   // The page opens on the current 8 AM - 8 AM IST business shift by default.
   const [businessWindow, setBusinessWindow] = useState(true);
   const [dateFrom, setDateFrom] = useState(() => getQuickFilterDateRange("today", true).dateFrom);
@@ -292,65 +305,24 @@ export default function AdminBookingsPage() {
     }
   };
 
-  // Every reload reads the live filter state, so no call site can silently drop
-  // the selected date range or business-window toggle.
-  const buildFilters = (): BookingFilters => ({
-    status: activeStatusFilter === "all" ? undefined : activeStatusFilter,
-    searchQuery: debouncedSearch || undefined,
-    dateFrom: dateFrom || undefined,
-    dateTo: dateTo || undefined,
-    businessWindow,
-  });
-
-  // Reload the list whenever a filter changes; the search box is debounced
+  // Reload window rows, stats, and attention count together when the date range changes.
+  // Status tabs and search filter the loaded window in memory.
   useEffect(() => {
-    loadBookings();
-  }, [debouncedSearch, activeStatusFilter, dateFrom, dateTo, businessWindow]);
-
-  /**
-   * Kept in step with the tabs so the badge is right even while another tab is
-   * open - a count that only appears once you click it is no use as a warning.
-   *
-   * Deliberately not keyed on the bookings array. Every list load replaces it
-   * with a fresh reference, so keying on it re-ran this after *every* fetch -
-   * including a status-tab switch, which cannot change the completed-attention count.
-   * Mount seeds it; refreshAll() re-reads it after anything that can move it.
-   */
-  useEffect(() => {
-    loadAttention();
+    void loadOverview();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  /**
-   * The status counts are scoped to the date range, not to the status tab.
-   *
-   * Tracking `bookings` as well is what keeps the tiles honest. They used to
-   * re-read only when the date range changed, so a check-in performed anywhere
-   * other than this page's own buttons - from the timeline, from a detail panel
-   * opened there, from the walk-in screen - moved the booking into `checked_in`
-   * while the Checked In tile went on showing the old number. The list already
-   * reloads on every one of those; the counts above it now follow it, the same way
-   * the attention badge does.
-   */
-  useEffect(() => {
-    loadStats();
   }, [dateFrom, dateTo, businessWindow]);
 
   /**
-   * Re-sync when the tab comes back to the front.
-   *
-   * Two people work this screen at once. Nothing tells this terminal that the
-   * other one just checked a customer in, so the tiles and the list would sit
-   * stale until somebody pressed Refresh. Coming back to the tab is the moment
-   * staff look at it, and costs two queries.
+   * Silently re-sync when the tab comes back to the front (with a 15s cooldown)
+   * without popping the full-page loader.
    */
   useEffect(() => {
     const resync = () => {
       if (document.visibilityState !== "visible") return;
       const now = Date.now();
-      if (now - lastResyncRef.current < 1000) return;
+      if (now - lastResyncRef.current < 15_000) return;
       lastResyncRef.current = now;
-      refreshAll();
+      void loadOverview({ silent: true });
     };
 
     window.addEventListener("focus", resync);
@@ -359,71 +331,56 @@ export default function AdminBookingsPage() {
       window.removeEventListener("focus", resync);
       document.removeEventListener("visibilitychange", resync);
     };
-  }, [debouncedSearch, activeStatusFilter, dateFrom, dateTo, businessWindow]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dateFrom, dateTo, businessWindow]);
 
-  const loadBookings = async () => {
+  const loadOverview = async ({ silent = false }: { silent?: boolean } = {}) => {
     // Never query on a range the user has been told is invalid
     if (dateRangeError) {
-      setLoading(false);
+      if (!silent) {
+        setLoading(false);
+        setStatsLoading(false);
+      }
       return;
     }
 
-    setLoading(true);
-
-    /**
-     * The attention tab is not a status, so it does not go through the normal
-     * filtered query. It also ignores the date range on purpose: the sessions it
-     * exists to surface are weeks old, and scoping it to the selected days would
-     * hide exactly the bookings nobody has noticed.
-     */
-    const result = isAttentionTab
-      ? await getAttentionBookings()
-      : await getAllBookings(buildFilters());
-
-    if (result.success) {
-      setBookings(result.bookings);
-    } else {
-      toast.error("Failed to load bookings", { description: result.error });
+    const requestId = ++overviewRequestIdRef.current;
+    if (!silent) {
+      setLoading(true);
+      setStatsLoading(true);
     }
-    setLoading(false);
-  };
 
-  const loadStats = async () => {
-    if (dateRangeError) return;
-
-    setStatsLoading(true);
     try {
-      const result = await getBookingStats({
+      const result = await getBookingsOverview({
         dateFrom: dateFrom || undefined,
         dateTo: dateTo || undefined,
         businessWindow,
       });
+
+      if (requestId !== overviewRequestIdRef.current) return;
+
       if (result.success) {
+        setWindowBookings(result.bookings);
         setStats(result.stats);
+        setAttentionBookings(result.attentionBookings);
+      } else if (!silent) {
+        toast.error("Failed to load bookings", { description: result.error });
+      }
+    } catch (error: any) {
+      if (requestId === overviewRequestIdRef.current && !silent) {
+        toast.error("Failed to load bookings", { description: error?.message });
       }
     } finally {
-      setStatsLoading(false);
+      if (requestId === overviewRequestIdRef.current && !silent) {
+        setLoading(false);
+        setStatsLoading(false);
+      }
     }
   };
 
-  const loadAttention = async () => {
-    const result = await getAttentionBookings();
-    if (result.success) setAttentionCount(result.bookings.length);
-  };
-
-  /**
-   * Everything this screen shows, re-read once and in parallel.
-   *
-   * The list, the status tiles and the attention badge are three independent
-   * reads that every mutation invalidates together. They used to be fired as
-   * a pair of calls plus a cascade off the bookings array, which re-requested
-   * the tiles twice for one check-in. Naming the set makes the cost of a
-   * mutation one round of three parallel reads instead of four serial ones.
-   */
+  /** Re-read bookings, stats, and attention items in one overview round-trip. */
   const refreshAll = () => {
-    void loadBookings();
-    void loadStats();
-    void loadAttention();
+    void loadOverview();
   };
 
   const handleApplyFilters = () => {
@@ -436,7 +393,6 @@ export default function AdminBookingsPage() {
 
   const handleFilterChange = (status: string) => {
     setActiveStatusFilter(status);
-    // loadBookings will be triggered automatically by useEffect watching activeStatusFilter
   };
 
   const handleRefresh = () => {
