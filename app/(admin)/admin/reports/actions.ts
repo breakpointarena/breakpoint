@@ -9,6 +9,7 @@ import {
 } from "@/lib/payments/paymentStatus";
 import { foodPaymentRatio, revenueSplit, type BookingMoney } from "@/lib/payments/revenueSplit";
 import { partitionCancelled, refundPosition } from "@/lib/reports/cancellations";
+import { resolveSlotlessBookingDevice, type DeviceLookupEntry } from "@/lib/reports/deviceFallback";
 import { bookingRevenueDate } from "@/lib/reports/revenueWindow";
 import { arenaDate } from "@/lib/utils/dates";
 import { randomUUID } from "node:crypto";
@@ -264,6 +265,10 @@ export async function getDeviceReports(filters?: ReportFilters) {
         created_at,
         updated_at,
         checked_in_at,
+        completed_at,
+        walk_in_device_type_name,
+        walk_in_preferred_device_id,
+        walk_in_player_count,
         payment_groups(paid_at),
         booking_device_slots(
           id,
@@ -284,7 +289,7 @@ export async function getDeviceReports(filters?: ReportFilters) {
         .order("created_at", { ascending: false }),
       supabaseAdmin
         .from("devices")
-        .select("station_number, device_type:device_types(display_name)")
+        .select("id, station_number, device_type:device_types(display_name)")
         .order("station_number", { ascending: true }),
     ]);
 
@@ -361,9 +366,13 @@ export async function getDeviceReports(filters?: ReportFilters) {
       return stats;
     };
 
+    const devicesById = new Map<string, DeviceLookupEntry>();
     devices.forEach((device: any) => {
       const deviceType = device.device_type?.display_name || "Unknown";
       const stationNumber = String(device.station_number || "").trim() || null;
+      if (device.id) {
+        devicesById.set(device.id, { deviceType, stationNumber });
+      }
       getDeviceStats(deviceType, stationNumber);
     });
 
@@ -419,10 +428,18 @@ export async function getDeviceReports(filters?: ReportFilters) {
           totalPlayers += slot.player_count || 0;
         });
       } else {
-        // No slots - add to "Unknown" category
-        const stats = getDeviceStats("Unknown", null);
+        // Missing slot rows - fall back to walk-in metadata before defaulting to "Unknown"
+        const fallback = resolveSlotlessBookingDevice(booking, devicesById);
+        const stats = getDeviceStats(fallback.deviceType, fallback.stationNumber);
         stats.totalBookings += 1;
         stats.totalRevenue += bookingDeviceRevenue;
+        stats.totalHours += fallback.durationHours;
+        totalHours += fallback.durationHours;
+        if (fallback.playerCount > 0) {
+          stats.totalPlayers += fallback.playerCount;
+          stats.slotCount += 1;
+          totalPlayers += fallback.playerCount;
+        }
       }
 
       totalRevenue += bookingDeviceRevenue;
@@ -444,10 +461,15 @@ export async function getDeviceReports(filters?: ReportFilters) {
     const dailyBookings: Record<string, number> = {};
     deviceBookings.forEach((booking: any) => {
       const slots = booking.booking_device_slots || [];
-      slots.forEach((slot: any) => {
-        const date = slot.slot_date;
-        dailyBookings[date] = (dailyBookings[date] || 0) + 1;
-      });
+      if (slots.length > 0) {
+        slots.forEach((slot: any) => {
+          const date = slot.slot_date;
+          dailyBookings[date] = (dailyBookings[date] || 0) + 1;
+        });
+      } else {
+        const date = bookingRevenueDate(booking);
+        if (date) dailyBookings[date] = (dailyBookings[date] || 0) + 1;
+      }
     });
 
     return {
