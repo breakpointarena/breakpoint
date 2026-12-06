@@ -21,7 +21,9 @@ export interface BookingDateWindowFilter {
 /** Shifts a `YYYY-MM-DD` calendar string by whole days without host-timezone drift. */
 export function addDaysToArenaDate(dateString: string, days: number): string {
   const [year, month, day] = dateString.split("-").map(Number);
-  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+  const shifted = new Date(Date.UTC(year, month - 1, day + days));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${shifted.getUTCFullYear()}-${pad(shifted.getUTCMonth() + 1)}-${pad(shifted.getUTCDate())}`;
 }
 
 /**

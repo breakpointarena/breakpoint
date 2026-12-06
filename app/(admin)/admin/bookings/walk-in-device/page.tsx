@@ -228,10 +228,10 @@ export default function WalkInBookingPage() {
   }, [occupancy, selectedDuration]);
   const allDurations = useMemo(() => generateDurationOptions(), []);
 
-  // Filter out past time slots for today
+  // Filter out past time slots for today (allow upcoming slots within 30 min at counter)
   const availableStartTimesForDate = useMemo(() => {
     if (!selectedDate) return allStartTimes;
-    return filterPastTimeSlots(allStartTimes, selectedDate);
+    return filterPastTimeSlots(allStartTimes, selectedDate, 0);
   }, [allStartTimes, selectedDate]);
 
   const endTime = useMemo(() => {
