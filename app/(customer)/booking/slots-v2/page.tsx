@@ -65,10 +65,10 @@ export default function FlexibleSlotBookingPage() {
   const allStartTimes = useMemo(() => generateStartTimes(), []);
   const allDurations = useMemo(() => generateDurationOptions(), []);
 
-  // Filter out past time slots for today
+  // Filter out past time slots for today (allow the next upcoming slot right up to start time)
   const availableStartTimesForDate = useMemo(() => {
     if (!calendarDay) return allStartTimes;
-    return filterPastTimeSlots(allStartTimes, calendarDay);
+    return filterPastTimeSlots(allStartTimes, calendarDay, 0);
   }, [allStartTimes, calendarDay]);
 
   /**
