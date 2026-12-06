@@ -16,9 +16,11 @@ import { roundToTwo } from "@/lib/currency";
 import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
 import {
   getActiveBusinessDate,
+  getBookingQueryBounds,
   getRevenueWindowBounds,
   isBookingInDateWindow,
 } from "@/lib/bookings/businessWindow";
+import { mergeBookingRows } from "@/lib/reports/revenueWindow";
 import { redeemHourPassesForBooking } from "@/lib/subscriptions/redeemHourPasses";
 import { isHourPackEligibleForDevice } from "@/lib/subscriptions/hourPass";
 import { resolveHappyHour } from "@/lib/payments/happyHour";
@@ -156,6 +158,7 @@ const BOOKING_LIST_SELECT = `
         cash_amount,
         card_amount,
         upi_amount,
+        wallet_amount,
         online_amount,
         razorpay_payment_id,
         device_subtotal,
@@ -271,42 +274,120 @@ async function attachSharedPlayPeriods(bookings: any[]) {
   }));
 }
 
+function applyCommonBookingFilters(query: any, filters?: BookingFilters) {
+  let next = query;
+  if (filters?.status && filters.status !== "all") {
+    next = next.eq("status", filters.status);
+  } else {
+    // A customer part-way through the slot picker holds a real `locked` booking
+    // row with no name, no phone and no money on it, and an abandoned one lands
+    // in `expired`. Neither is a booking any member of staff can act on, so they
+    // stay out of the list unless somebody asks for that status by name.
+    next = next.not("status", "in", "(locked,expired,draft)");
+  }
+
+  if (filters?.searchQuery) {
+    next = next.or(
+      `customer_name.ilike.%${filters.searchQuery}%,customer_phone.ilike.%${filters.searchQuery}%,booking_number.ilike.%${filters.searchQuery}%`
+    );
+  }
+
+  return next;
+}
+
+async function fetchBookingsInWindow(selectClause: string, filters?: BookingFilters) {
+  const bounds = getBookingQueryBounds(filters);
+
+  if (!bounds.bounded) {
+    const { data, error } = await applyCommonBookingFilters(
+      supabaseAdmin
+        .from("bookings")
+        .select(selectClause)
+        .order("created_at", { ascending: false }),
+      filters
+    );
+    if (error) throw error;
+    return data || [];
+  }
+
+  let slottedQuery = applyCommonBookingFilters(
+    supabaseAdmin
+      .from("bookings")
+      .select(`filter_slots:booking_device_slots!inner(slot_date), ${selectClause}`),
+    filters
+  );
+  if (bounds.slotDateFrom) {
+    slottedQuery = slottedQuery.gte("filter_slots.slot_date", bounds.slotDateFrom);
+  }
+  if (bounds.slotDateTo) {
+    slottedQuery = slottedQuery.lte("filter_slots.slot_date", bounds.slotDateTo);
+  }
+
+  let checkedInQuery = applyCommonBookingFilters(
+    supabaseAdmin.from("bookings").select(selectClause),
+    filters
+  );
+  if (bounds.timestampStartIso) {
+    checkedInQuery = checkedInQuery.gte("checked_in_at", bounds.timestampStartIso);
+  }
+  if (bounds.timestampEndIso) {
+    checkedInQuery = checkedInQuery.lt("checked_in_at", bounds.timestampEndIso);
+  }
+
+  let createdQuery = applyCommonBookingFilters(
+    supabaseAdmin.from("bookings").select(selectClause).is("checked_in_at", null),
+    filters
+  );
+  if (bounds.timestampStartIso) {
+    createdQuery = createdQuery.gte("created_at", bounds.timestampStartIso);
+  }
+  if (bounds.timestampEndIso) {
+    createdQuery = createdQuery.lt("created_at", bounds.timestampEndIso);
+  }
+
+  const [slottedRes, checkedInRes, createdRes] = await Promise.all([
+    slottedQuery,
+    checkedInQuery,
+    createdQuery,
+  ]);
+  if (slottedRes.error) throw slottedRes.error;
+  if (checkedInRes.error) throw checkedInRes.error;
+  if (createdRes.error) throw createdRes.error;
+
+  const slottedRows = (slottedRes.data || []).map((row: any) => {
+    const { filter_slots: _filterSlots, ...rest } = row;
+    return rest;
+  });
+
+  const merged = mergeBookingRows<any>(slottedRows, checkedInRes.data, createdRes.data).sort(
+    (a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime()
+  );
+
+  return merged.filter((booking: any) => isBookingInDateWindow(booking, filters));
+}
+
+async function queryAttentionBookings() {
+  const { data, error } = await supabaseAdmin
+    .from("bookings")
+    .select(BOOKING_LIST_SELECT)
+    .eq("status", "completed")
+    .or("payment_status.neq.paid,payment_status.is.null")
+    .order("created_at", { ascending: false });
+
+  if (error) throw error;
+
+  // Totals first: whether a booking counts as unpaid is decided from the
+  // recomputed balance, not the stored one.
+  const bookingsWithPlayPeriods = await attachSharedPlayPeriods(data || []);
+  const priced = bookingsWithPlayPeriods.map(withComputedTotals);
+  return priced.filter((booking: any) => needsAttention(booking));
+}
+
 export async function getAllBookings(filters?: BookingFilters) {
   await requireStaff();
 
   try {
-    let query = supabaseAdmin
-      .from("bookings")
-      .select(BOOKING_LIST_SELECT)
-      .order("created_at", { ascending: false });
-
-    // Apply filters
-    if (filters?.status && filters.status !== "all") {
-      query = query.eq("status", filters.status);
-    } else {
-      // A customer part-way through the slot picker holds a real `locked` booking
-      // row with no name, no phone and no money on it, and an abandoned one lands
-      // in `expired`. Neither is a booking any member of staff can act on, so they
-      // stay out of the list unless somebody asks for that status by name.
-      query = query.not("status", "in", "(locked,expired,draft)");
-    }
-
-    if (filters?.searchQuery) {
-      query = query.or(
-        `customer_name.ilike.%${filters.searchQuery}%,customer_phone.ilike.%${filters.searchQuery}%,booking_number.ilike.%${filters.searchQuery}%`
-      );
-    }
-
-    const { data, error } = await query;
-
-    if (error) throw error;
-
-    // Bookings are filtered on the session they reserve (or 8 AM - 8 AM IST
-    // business window when enabled), not on when the row was created.
-    const inRange = (filters?.dateFrom || filters?.dateTo)
-      ? (data || []).filter((booking: any) => isBookingInDateWindow(booking, filters))
-      : (data || []);
-
+    const inRange = await fetchBookingsInWindow(BOOKING_LIST_SELECT, filters);
     const bookingsWithPlayPeriods = await attachSharedPlayPeriods(inRange);
     const bookingsWithBalance = bookingsWithPlayPeriods.map(withComputedTotals);
 
@@ -327,24 +408,52 @@ export async function getAttentionBookings() {
   await requireStaff();
 
   try {
-    const { data, error } = await supabaseAdmin
-      .from("bookings")
-      .select(BOOKING_LIST_SELECT)
-      .eq("status", "completed")
-      .order("created_at", { ascending: false });
-
-    if (error) throw error;
-
-    // Totals first: whether a booking counts as unpaid is decided from the
-    // recomputed balance, not the stored one.
-    const bookingsWithPlayPeriods = await attachSharedPlayPeriods(data || []);
-    const priced = bookingsWithPlayPeriods.map(withComputedTotals);
-    const flagged = priced.filter((booking: any) => needsAttention(booking));
-
+    const flagged = await queryAttentionBookings();
     return { success: true, bookings: flagged };
   } catch (err: any) {
     console.error("Get attention bookings error:", err);
     return { success: false, error: err.message, bookings: [] };
+  }
+}
+
+/**
+ * Single round-trip overview for the Bookings screen: bounded window rows,
+ * status/revenue stats for that window, and outstanding attention items.
+ */
+export async function getBookingsOverview(
+  filters?: Pick<BookingFilters, "dateFrom" | "dateTo" | "businessWindow" | "searchQuery">
+) {
+  await requireStaff();
+
+  try {
+    const windowFilters: BookingFilters = {
+      dateFrom: filters?.dateFrom,
+      dateTo: filters?.dateTo,
+      businessWindow: filters?.businessWindow,
+      searchQuery: filters?.searchQuery,
+      status: "all",
+    };
+
+    const [windowRows, stats, attentionBookings] = await Promise.all([
+      fetchBookingsInWindow(BOOKING_LIST_SELECT, windowFilters).then(async (rows) => {
+        const withPeriods = await attachSharedPlayPeriods(rows);
+        return withPeriods.map(withComputedTotals);
+      }),
+      null as any,
+      queryAttentionBookings(),
+    ]);
+    void stats;
+
+    const computedStats = await computeBookingStatsFromRows(windowRows, windowFilters);
+    return {
+      success: true,
+      bookings: windowRows,
+      stats: computedStats,
+      attentionBookings,
+    };
+  } catch (err: any) {
+    console.error("Get bookings overview error:", err);
+    return { success: false, error: err.message, bookings: [], stats: null, attentionBookings: [] };
   }
 }
 
@@ -2350,6 +2459,76 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
   }
 }
 
+async function computeBookingStatsFromRows(
+  statusCounts: any[],
+  effectiveFilters: Pick<BookingFilters, "dateFrom" | "dateTo" | "businessWindow">
+) {
+  const { startMs: revenueWindowStartMs, endMs: revenueWindowEndMs, label: businessWindowLabel } =
+    getRevenueWindowBounds(effectiveFilters);
+
+  let walletTopUpsQuery = supabaseAdmin
+    .from("wallet_transactions")
+    .select("paid_amount, created_at")
+    .eq("kind", "top_up")
+    .eq("direction", "credit")
+    .gt("paid_amount", 0);
+  if (revenueWindowStartMs !== null) {
+    walletTopUpsQuery = walletTopUpsQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
+  }
+  if (revenueWindowEndMs !== null) {
+    walletTopUpsQuery = walletTopUpsQuery.lt("created_at", new Date(revenueWindowEndMs).toISOString());
+  }
+
+  let accessorySalesQuery = supabaseAdmin
+    .from("accessory_sales")
+    .select("id, sale_number, product_name, category, quantity, customer_name, paid_amount, payment_method, created_at")
+    .gt("paid_amount", 0)
+    .order("created_at", { ascending: false });
+  if (revenueWindowStartMs !== null) {
+    accessorySalesQuery = accessorySalesQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
+  }
+  if (revenueWindowEndMs !== null) {
+    accessorySalesQuery = accessorySalesQuery.lt("created_at", new Date(revenueWindowEndMs).toISOString());
+  }
+
+  const [
+    { data: walletTopUps, error: walletTopUpsError },
+    { data: accessorySales, error: accessorySalesError },
+  ] = await Promise.all([walletTopUpsQuery, accessorySalesQuery]);
+
+  if (walletTopUpsError) throw walletTopUpsError;
+  if (accessorySalesError) throw accessorySalesError;
+
+  const bookingRevenueInWindow = (statusCounts || []).reduce((sum: number, booking: any) => {
+    return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
+  }, 0);
+  const walletRevenueInWindow = (walletTopUps || []).reduce((sum: number, sale: any) => {
+    return sum + Number(sale.paid_amount || 0);
+  }, 0);
+  const accessoryRevenueToday = (accessorySales || []).reduce((sum: number, sale: any) => {
+    return sum + Number(sale.paid_amount || 0);
+  }, 0);
+  const businessDayRevenue = bookingRevenueInWindow + walletRevenueInWindow;
+
+  const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
+    acc[item.status] = (acc[item.status] || 0) + 1;
+    return acc;
+  }, {});
+
+  return {
+    total: statusCounts?.length || 0,
+    confirmed: grouped.confirmed || 0,
+    checked_in: grouped.checked_in || 0,
+    completed: grouped.completed || 0,
+    cancelled: grouped.cancelled || 0,
+    locked: grouped.locked || 0,
+    businessDayRevenue,
+    accessoryRevenueToday,
+    accessorySales: accessorySales || [],
+    businessWindowLabel,
+  };
+}
+
 export async function getBookingStats(
   filters?: Pick<BookingFilters, "dateFrom" | "dateTo" | "businessWindow">
 ) {
@@ -2362,88 +2541,13 @@ export async function getBookingStats(
       businessWindow: true,
     };
 
-    // Get counts & booking revenue scoped to the same date/business window as the list.
-    // Pre-payment holds and the abandoned ones that lapse into `expired` are not
-    // bookings; counting them would inflate every tile above the list.
-    const { data: allStatuses, error: statusError } = await supabaseAdmin
-      .from("bookings")
-      .select("status, amount_paid, wallet_amount, created_at, checked_in_at, booking_device_slots(slot_date, slot_start_time)")
-      .not("status", "in", "(locked,expired,draft)");
+    const statusCounts = await fetchBookingsInWindow(
+      "status, amount_paid, wallet_amount, created_at, checked_in_at, booking_device_slots(slot_date, slot_start_time)",
+      { ...effectiveFilters, status: "all" }
+    );
+    const stats = await computeBookingStatsFromRows(statusCounts, effectiveFilters);
 
-    if (statusError) throw statusError;
-
-    const statusCounts = (effectiveFilters.dateFrom || effectiveFilters.dateTo)
-      ? (allStatuses || []).filter((booking: any) => isBookingInDateWindow(booking, effectiveFilters))
-      : (allStatuses || []);
-
-    const { startMs: revenueWindowStartMs, endMs: revenueWindowEndMs, label: businessWindowLabel } =
-      getRevenueWindowBounds(effectiveFilters);
-
-    let walletTopUpsQuery = supabaseAdmin
-      .from("wallet_transactions")
-      .select("paid_amount, created_at")
-      .eq("kind", "top_up")
-      .eq("direction", "credit")
-      .gt("paid_amount", 0);
-    if (revenueWindowStartMs !== null) {
-      walletTopUpsQuery = walletTopUpsQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
-    }
-    if (revenueWindowEndMs !== null) {
-      walletTopUpsQuery = walletTopUpsQuery.lt("created_at", new Date(revenueWindowEndMs).toISOString());
-    }
-
-    let accessorySalesQuery = supabaseAdmin
-      .from("accessory_sales")
-      .select("id, sale_number, product_name, category, quantity, customer_name, paid_amount, payment_method, created_at")
-      .gt("paid_amount", 0)
-      .order("created_at", { ascending: false });
-    if (revenueWindowStartMs !== null) {
-      accessorySalesQuery = accessorySalesQuery.gte("created_at", new Date(revenueWindowStartMs).toISOString());
-    }
-    if (revenueWindowEndMs !== null) {
-      accessorySalesQuery = accessorySalesQuery.lt("created_at", new Date(revenueWindowEndMs).toISOString());
-    }
-
-    const [
-      { data: walletTopUps, error: walletTopUpsError },
-      { data: accessorySales, error: accessorySalesError },
-    ] = await Promise.all([walletTopUpsQuery, accessorySalesQuery]);
-
-    if (walletTopUpsError) throw walletTopUpsError;
-    if (accessorySalesError) throw accessorySalesError;
-
-    const bookingRevenueInWindow = (statusCounts || []).reduce((sum: number, booking: any) => {
-      return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
-    }, 0);
-    const walletRevenueInWindow = (walletTopUps || []).reduce((sum: number, sale: any) => {
-      return sum + Number(sale.paid_amount || 0);
-    }, 0);
-    const accessoryRevenueToday = (accessorySales || []).reduce((sum: number, sale: any) => {
-      return sum + Number(sale.paid_amount || 0);
-    }, 0);
-    const businessDayRevenue = bookingRevenueInWindow + walletRevenueInWindow;
-
-    // Group by status
-    const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
-      acc[item.status] = (acc[item.status] || 0) + 1;
-      return acc;
-    }, {});
-
-    return {
-      success: true,
-      stats: {
-        total: statusCounts?.length || 0,
-        confirmed: grouped.confirmed || 0,
-        checked_in: grouped.checked_in || 0,
-        completed: grouped.completed || 0,
-        cancelled: grouped.cancelled || 0,
-        locked: grouped.locked || 0,
-        businessDayRevenue,
-        accessoryRevenueToday,
-        accessorySales: accessorySales || [],
-        businessWindowLabel
-      }
-    };
+    return { success: true, stats };
   } catch (err: any) {
     console.error("Get booking stats error:", err);
     return { success: false, error: err.message, stats: null };
