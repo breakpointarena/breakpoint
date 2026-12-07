@@ -5,6 +5,7 @@ import { IndianRupee, TrendingUp, ReceiptIndianRupee, Calendar } from "lucide-re
 import { BookingStatusBadge } from "@/components/admin/bookings/BookingStatusBadge";
 import { formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { formatCurrency } from "@/lib/currency";
+import { revenueSplit } from "@/lib/payments/revenueSplit";
 
 interface TodaysRevenueModalProps {
   open: boolean;
@@ -21,33 +22,18 @@ export function TodaysRevenueModal({ open, onClose, bookings, walletSales, total
   let foodRevenue = 0;
 
   bookings.forEach(b => {
-    const amountPaid = Math.max(0, Number(b.amount_paid || 0) - Number(b.wallet_amount || 0));
-    const deviceSubtotal = Number(b.device_subtotal || 0);
-    const foodSubtotal = Number(b.food_subtotal || 0);
-    const subscriptionDiscount = Number(b.subscription_discount || 0);
-    const promoDiscount = Number(b.promo_discount || 0);
-    const happyHourDiscount = Number(b.happy_hour_discount || 0);
-    const hourPassDiscount = Number(b.hour_pass_discount || 0);
-    const totalDiscount = subscriptionDiscount + promoDiscount + happyHourDiscount + hourPassDiscount;
-
-    // Discounts apply only to device revenue
-    const deviceAfterDiscount = Math.max(0, deviceSubtotal - totalDiscount);
-
-    if (b.payment_status === 'partial') {
-      // For partial: amount_paid covers device first, then food
-      deviceRevenue += Math.min(amountPaid, deviceAfterDiscount);
-      foodRevenue += Math.max(0, amountPaid - deviceAfterDiscount);
-    } else {
-      // Fully paid
-      const expectedTotal = deviceAfterDiscount + foodSubtotal;
-      if (expectedTotal > 0) {
-        // Proportional split
-        deviceRevenue += (deviceAfterDiscount / expectedTotal) * amountPaid;
-        foodRevenue += (foodSubtotal / expectedTotal) * amountPaid;
-      } else {
-        deviceRevenue += amountPaid;
-      }
-    }
+    const split = revenueSplit({
+      deviceSubtotal: b.device_subtotal,
+      foodSubtotal: b.food_subtotal,
+      accessoriesSubtotal: b.accessories_subtotal,
+      subscriptionDiscount: b.subscription_discount,
+      promoDiscount: b.promo_discount,
+      happyHourDiscount: b.happy_hour_discount,
+      hourPassDiscount: b.hour_pass_discount,
+      amountPaid: Math.max(0, Number(b.amount_paid || 0) - Number(b.wallet_amount || 0)),
+    });
+    deviceRevenue += split.deviceCollected;
+    foodRevenue += split.foodCollected;
   });
 
   const paidAmount = bookings.filter(b => b.payment_status === 'paid').reduce((sum, b) => sum + Math.max(0, Number(b.amount_paid || 0) - Number(b.wallet_amount || 0)), 0);

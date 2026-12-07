@@ -11,7 +11,7 @@ import { AlertTriangle, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react'
 
 type Product = { id: string; name: string; category: string; price: number; inventory_rate?: number; stock_quantity: number; description: string; image_url: string | null; status: 'available' | 'hidden' }
 type Sale = {
-  id: string; sale_number: string; customer_name: string; customer_phone: string; product_name: string
+  id: string; source?: 'shop' | 'booking'; booking_id?: string | null; sale_number: string; customer_name: string; customer_phone: string; product_name: string
   category: string; quantity: number; unit_price: number; discount_amount: number
   total_amount: number; paid_amount: number; payment_method: string | null
   payment_status: string; sold_by_label: string; sale_date: string; created_at: string
@@ -124,7 +124,6 @@ export default function SnookerShopAdminPage() {
             <tr>
               <th className="px-4 py-3">Product</th>
               <th className="px-4 py-3">Category</th>
-              {isAdmin && <th className="px-4 py-3">Inventory Rate</th>}
               <th className="px-4 py-3">Market Selling Price</th>
               <th className="px-4 py-3">Stock</th>
               {isAdmin && <th className="px-4 py-3">Status</th>}
@@ -136,7 +135,6 @@ export default function SnookerShopAdminPage() {
               <tr key={item.id} className="border-t border-zinc-800">
                 <td className="px-4 py-3 font-semibold">{item.name}</td>
                 <td className="px-4 py-3">{item.category}</td>
-                {isAdmin && <td className="px-4 py-3">{money(Number(item.inventory_rate || 0))}</td>}
                 <td className="px-4 py-3">{money(Number(item.price))}</td>
                 <td className="px-4 py-3">{item.stock_quantity}</td>
                 {isAdmin && <td className="px-4 py-3 capitalize">{item.status}</td>}
@@ -152,7 +150,7 @@ export default function SnookerShopAdminPage() {
                 </td>
               </tr>
             ))}
-            {products.length === 0 && <tr><td colSpan={isAdmin ? 7 : 5} className="px-4 py-8 text-center text-zinc-500">No accessories in inventory yet.</td></tr>}
+            {products.length === 0 && <tr><td colSpan={isAdmin ? 6 : 5} className="px-4 py-8 text-center text-zinc-500">No accessories in inventory yet.</td></tr>}
           </tbody>
         </table>
       </div>
@@ -163,8 +161,18 @@ export default function SnookerShopAdminPage() {
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
           <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Qty','Unit price','Discount','Sale total','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
-          <tbody>{sales.map(sale => <tr key={sale.id} className="border-t border-zinc-800">
-            <td className="whitespace-nowrap px-4 py-3"><span className="font-semibold">{sale.sale_number}</span><span className="mt-1 block text-xs text-zinc-500">Sold {new Date(`${sale.sale_date}T00:00:00`).toLocaleDateString('en-IN')}</span></td>
+          <tbody>{sales.map(sale => <tr key={`${sale.source || 'shop'}-${sale.id}`} className="border-t border-zinc-800">
+            <td className="whitespace-nowrap px-4 py-3">
+              <div className="flex items-center gap-2">
+                <span className="font-semibold">{sale.sale_number}</span>
+                {sale.source === 'booking' && (
+                  <span className="rounded border border-violet-500/30 bg-violet-500/15 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-violet-300">
+                    Booking
+                  </span>
+                )}
+              </div>
+              <span className="mt-1 block text-xs text-zinc-500">Sold {sale.sale_date ? new Date(`${sale.sale_date}T00:00:00`).toLocaleDateString('en-IN') : '—'}</span>
+            </td>
             <td className="px-4 py-3">{sale.customer_name}<span className="mt-1 block text-xs text-zinc-500">{sale.customer_phone}</span></td>
             <td className="px-4 py-3">{sale.product_name}<span className="mt-1 block text-xs text-zinc-500">{sale.category}</span></td>
             <td className="whitespace-nowrap px-4 py-3">{sale.quantity}</td>
@@ -174,7 +182,15 @@ export default function SnookerShopAdminPage() {
             <td className="whitespace-nowrap px-4 py-3">{money(Number(sale.paid_amount))}</td>
             <td className="whitespace-nowrap px-4 py-3 capitalize">{sale.payment_status}</td>
             <td className="px-4 py-3 text-zinc-400">{sale.sold_by_label}</td>
-            {canDeleteSales && <td className="px-4 py-3"><button type="button" onClick={() => setSaleDeleteTarget(sale)} aria-label={`Delete sale ${sale.sale_number}`} title="Delete sale" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button></td>}
+            {canDeleteSales && (
+              <td className="px-4 py-3">
+                {sale.source === 'booking' ? (
+                  <span className="text-xs text-zinc-500" title="Manage or remove in Bookings">—</span>
+                ) : (
+                  <button type="button" onClick={() => setSaleDeleteTarget(sale)} aria-label={`Delete sale ${sale.sale_number}`} title="Delete sale" className="inline-flex h-8 w-8 items-center justify-center rounded-md text-red-400 transition-colors hover:bg-red-500/10"><Trash2 className="h-4 w-4" /></button>
+                )}
+              </td>
+            )}
           </tr>)}{sales.length === 0 && <tr><td colSpan={canDeleteSales ? 11 : 10} className="px-4 py-8 text-center text-zinc-500">No accessory sales recorded yet.</td></tr>}</tbody>
         </table>
       </div>

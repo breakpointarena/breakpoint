@@ -3,7 +3,8 @@
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getWalletBalance } from "@/lib/wallet/server";
-import { annotateRemovableFoodItems } from "@/lib/bookings/foodItems";
+import { annotateRemovableAccessoryItems, annotateRemovableFoodItems } from "@/lib/bookings/foodItems";
+import { revenueSplit } from "@/lib/payments/revenueSplit";
 import {
   foodItemsToCancel,
   stockToRestore,
@@ -44,9 +45,16 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
+import { arenaClockTime, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
 import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
-import type { DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
+import { MINUTES_PER_DAY, occupiedRangeFor, type DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
+import {
+  computeStationFreeWindows,
+  computeTypeAnyStationFreeWindows,
+  type BusyMinuteRange,
+  type DeviceTypeFreeSummary,
+  type StationFreeSummary,
+} from "@/lib/bookings/freeSlots";
 import { requiresIndividualStationSelection } from "@/lib/bookings/stationSelection";
 import { insertBookingWithUniqueNumber } from "@/lib/bookings/insertBooking";
 import { needsAttention } from "@/lib/bookings/attention";
@@ -61,6 +69,7 @@ import {
 import { requireAdmin, requireStaff } from "@/lib/auth/require-admin";
 import {
   countAvailableDevicesForRange,
+  shiftDate,
   timeToMinutes
 } from "@/lib/payments/availability";
 import { getOccupancyByDevice } from "@/lib/devices/occupancy";
@@ -163,6 +172,7 @@ const BOOKING_LIST_SELECT = `
         razorpay_payment_id,
         device_subtotal,
         food_subtotal,
+        accessories_subtotal,
         subscription_discount,
         promo_discount,
         happy_hour_discount,
@@ -207,6 +217,17 @@ const BOOKING_LIST_SELECT = `
           unit_price,
           line_total,
           status
+        ),
+        booking_accessory_items(
+          id,
+          accessory_id,
+          participant_id,
+          player_name,
+          item_name,
+          item_category,
+          quantity,
+          unit_price,
+          line_total
         )
       `;
 
@@ -222,6 +243,7 @@ const BOOKING_LIST_SELECT = `
 function withComputedTotals(booking: any) {
   const deviceSubtotal = Number(booking.device_subtotal || 0);
   const foodSubtotal = Number(booking.food_subtotal || 0);
+  const accessoriesSubtotal = Number(booking.accessories_subtotal || 0);
   const subscriptionDiscount = Number(booking.subscription_discount || 0);
   const promoDiscount = Number(booking.promo_discount || 0);
   const happyHourDiscount = Number(booking.happy_hour_discount || 0);
@@ -230,7 +252,7 @@ function withComputedTotals(booking: any) {
   const amountPaid = Number(booking.amount_paid || 0);
 
   const correctTotal = roundToTwo(
-    deviceSubtotal + foodSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
+    deviceSubtotal + foodSubtotal + accessoriesSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
   );
   const balanceDue = roundToTwo(correctTotal - amountPaid);
 
@@ -504,6 +526,18 @@ export async function getBookingDetails(bookingId: string) {
           line_total,
           status,
           created_at
+        ),
+        booking_accessory_items(
+          id,
+          accessory_id,
+          participant_id,
+          player_name,
+          item_name,
+          item_category,
+          quantity,
+          unit_price,
+          line_total,
+          created_at
         )
       `)
       .eq("id", bookingId)
@@ -585,6 +619,7 @@ export async function getBookingDetails(bookingId: string) {
     // Calculate correct total_amount (don't trust stored value)
     const deviceSubtotal = Number(data.device_subtotal || 0);
     const foodSubtotal = Number(data.food_subtotal || 0);
+    const accessoriesSubtotal = Number(data.accessories_subtotal || 0);
     const subscriptionDiscount = Number(data.subscription_discount || 0);
     const promoDiscount = Number(data.promo_discount || 0);
     const happyHourDiscount = Number(data.happy_hour_discount || 0);
@@ -593,7 +628,7 @@ export async function getBookingDetails(bookingId: string) {
     const amountPaid = Number(data.amount_paid || 0);
 
     const correctTotal = roundToTwo(
-      deviceSubtotal + foodSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
+      deviceSubtotal + foodSubtotal + accessoriesSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
     );
     const balanceDue = roundToTwo(correctTotal - amountPaid);
 
@@ -603,9 +638,10 @@ export async function getBookingDetails(bookingId: string) {
         ...data,
         latest_shared_play_change: latestSharedPlayChange,
         total_amount: correctTotal, // Override with calculated value
-        // Flags the food an admin added and nobody has paid for yet, which is
-        // the only food the UI may offer to remove.
+        // Flags the food/accessories an admin added and nobody has paid for yet, which is
+        // the only items the UI may offer to remove.
         booking_food_items: annotateRemovableFoodItems(data.booking_food_items, lineItems || []),
+        booking_accessory_items: annotateRemovableAccessoryItems(data.booking_accessory_items, lineItems || []),
         line_items: lineItems || [],
         unpaid_items: unpaidItems,
         balance_due: balanceDue,
@@ -1577,6 +1613,14 @@ async function sharedPlayParticipantCheckoutQuote(
   if (foodError) throw foodError;
   const foodAmount = roundToTwo((foodItems || []).reduce((sum: number, item: any) => sum + Number(item.line_total || 0), 0));
 
+  const { data: accessoryItems, error: accessoryError } = await supabaseAdmin
+    .from("booking_accessory_items")
+    .select("id, item_name, quantity, line_total")
+    .eq("participant_id", participantId)
+    .order("created_at", { ascending: true });
+  if (accessoryError) throw accessoryError;
+  const accessoriesAmount = roundToTwo((accessoryItems || []).reduce((sum: number, item: any) => sum + Number(item.line_total || 0), 0));
+
   let walletBalance = 0;
   if (participant.customer_id) {
     const wallet = await getWalletBalance(participant.customer_id);
@@ -1591,9 +1635,11 @@ async function sharedPlayParticipantCheckoutQuote(
     playedMinutes: Math.floor(participantPlayedMs / 60_000),
     deviceAmount,
     foodAmount,
-    totalAmount: roundToTwo(deviceAmount + foodAmount),
+    accessoriesAmount,
+    totalAmount: roundToTwo(deviceAmount + foodAmount + accessoriesAmount),
     walletBalance,
-    foodItems: foodItems || []
+    foodItems: foodItems || [],
+    accessoryItems: accessoryItems || []
   };
 }
 
@@ -2168,7 +2214,7 @@ export async function getHourPackCustomersForSharedPlay(bookingId: string) {
 async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
   const { data: booking, error: bookingError } = await supabaseAdmin
     .from("bookings")
-    .select("customer_phone, customer_name, checked_in_at, billed_on_actual_time, shared_play_enabled, device_subtotal, food_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, total_amount, amount_paid, payment_status, booking_device_slots(id, hourly_rate, player_count, included_players, extra_player_charge, duration_hours, slot_total, extra_players_total)")
+    .select("customer_phone, customer_name, checked_in_at, billed_on_actual_time, shared_play_enabled, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, total_amount, amount_paid, payment_status, booking_device_slots(id, hourly_rate, player_count, included_players, extra_player_charge, duration_hours, slot_total, extra_players_total)")
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError) throw bookingError;
@@ -2280,7 +2326,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
       }]);
       hourPassDiscount = redeemed.get(bookedPlayer.id)?.amountCovered || 0;
       const totalAmount = Math.max(0, roundToTwo(
-        deviceSubtotal + Number(booking.food_subtotal || 0) -
+        deviceSubtotal + Number(booking.food_subtotal || 0) + Number(booking.accessories_subtotal || 0) -
           otherDiscounts - hourPassDiscount - Number(booking.manual_discount || 0)
       ));
       const { error: bookingUpdateError } = await supabaseAdmin
@@ -2356,7 +2402,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
   );
   const totalDiscount = otherDiscounts + hourPassDiscount;
   const totalAmount = Math.max(0, roundToTwo(
-    sharedDeviceSubtotal + Number(booking.food_subtotal || 0) - totalDiscount - Number(booking.manual_discount || 0)
+    sharedDeviceSubtotal + Number(booking.food_subtotal || 0) + Number(booking.accessories_subtotal || 0) - totalDiscount - Number(booking.manual_discount || 0)
   ));
   const { error: bookingUpdateError } = await supabaseAdmin
     .from("bookings")
@@ -2425,18 +2471,25 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
   }
 
   const participantIdsForFood = playerRows.map((participant: any) => participant.id);
-  const { data: participantFood, error: participantFoodError } = participantIdsForFood.length > 0
-    ? await supabaseAdmin
-        .from("booking_food_items")
-        .select("participant_id, line_total")
-        .in("participant_id", participantIdsForFood)
-    : { data: [], error: null };
-  if (participantFoodError) throw participantFoodError;
-  const foodByParticipant = new Map<string, number>();
-  for (const item of participantFood || []) {
+  const [participantFoodRes, participantAccessoriesRes] = participantIdsForFood.length > 0
+    ? await Promise.all([
+        supabaseAdmin
+          .from("booking_food_items")
+          .select("participant_id, line_total")
+          .in("participant_id", participantIdsForFood),
+        supabaseAdmin
+          .from("booking_accessory_items")
+          .select("participant_id, line_total")
+          .in("participant_id", participantIdsForFood),
+      ])
+    : [{ data: [], error: null }, { data: [], error: null }];
+  if (participantFoodRes.error) throw participantFoodRes.error;
+  if (participantAccessoriesRes.error) throw participantAccessoriesRes.error;
+  const participantExtrasById = new Map<string, number>();
+  for (const item of [...(participantFoodRes.data || []), ...(participantAccessoriesRes.data || [])]) {
     if (!item.participant_id) continue;
-    foodByParticipant.set(item.participant_id, roundToTwo(
-      (foodByParticipant.get(item.participant_id) || 0) + Number(item.line_total || 0)
+    participantExtrasById.set(item.participant_id, roundToTwo(
+      (participantExtrasById.get(item.participant_id) || 0) + Number(item.line_total || 0)
     ));
   }
 
@@ -2448,7 +2501,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
     const participantUpdate: Record<string, number> = { billed_amount: billedAmount };
     if (player?.checked_out_at) {
       participantUpdate.charge_amount = Math.max(0, roundToTwo(
-        billedAmount + (foodByParticipant.get(share.participantId) || 0) - Number(player.manual_discount_amount || 0)
+        billedAmount + (participantExtrasById.get(share.participantId) || 0) - Number(player.manual_discount_amount || 0)
       ));
     }
     const { error } = await supabaseAdmin
@@ -2499,16 +2552,47 @@ async function computeBookingStatsFromRows(
   if (walletTopUpsError) throw walletTopUpsError;
   if (accessorySalesError) throw accessorySalesError;
 
-  const bookingRevenueInWindow = (statusCounts || []).reduce((sum: number, booking: any) => {
-    return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
-  }, 0);
+  let bookingRevenueInWindow = 0;
+  let bookingAccessoryRevenueInWindow = 0;
+  const bookingAccessorySalesList: any[] = [];
+  for (const booking of statusCounts || []) {
+    const paidNonWallet = Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
+    const split = revenueSplit({
+      deviceSubtotal: booking.device_subtotal,
+      foodSubtotal: booking.food_subtotal,
+      accessoriesSubtotal: booking.accessories_subtotal,
+      subscriptionDiscount: booking.subscription_discount,
+      promoDiscount: booking.promo_discount,
+      happyHourDiscount: booking.happy_hour_discount,
+      hourPassDiscount: booking.hour_pass_discount,
+      amountPaid: paidNonWallet,
+    });
+    bookingRevenueInWindow += split.deviceCollected + split.foodCollected;
+    if (split.accessoriesCollected > 0) {
+      bookingAccessoryRevenueInWindow += split.accessoriesCollected;
+      const accItems = booking.booking_accessory_items || [];
+      const label = accItems.length > 0
+        ? accItems.map((item: any) => `${item.item_name}${Number(item.quantity || 1) > 1 ? ` ×${item.quantity}` : ""}`).join(", ")
+        : `Booking Accessories (${booking.booking_number || "Booking"})`;
+      bookingAccessorySalesList.push({
+        id: `booking-acc-${booking.id}`,
+        product_name: label,
+        quantity: 1,
+        customer_name: booking.customer_name || "Customer",
+        created_at: booking.checked_in_at || booking.created_at,
+        payment_method: null,
+        paid_amount: split.accessoriesCollected,
+      });
+    }
+  }
   const walletRevenueInWindow = (walletTopUps || []).reduce((sum: number, sale: any) => {
     return sum + Number(sale.paid_amount || 0);
   }, 0);
-  const accessoryRevenueToday = (accessorySales || []).reduce((sum: number, sale: any) => {
-    return sum + Number(sale.paid_amount || 0);
-  }, 0);
+  const accessoryRevenueToday =
+    bookingAccessoryRevenueInWindow +
+    (accessorySales || []).reduce((sum: number, sale: any) => sum + Number(sale.paid_amount || 0), 0);
   const businessDayRevenue = bookingRevenueInWindow + walletRevenueInWindow;
+  const combinedAccessorySales = [...bookingAccessorySalesList, ...(accessorySales || [])];
 
   const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
     acc[item.status] = (acc[item.status] || 0) + 1;
@@ -2524,7 +2608,7 @@ async function computeBookingStatsFromRows(
     locked: grouped.locked || 0,
     businessDayRevenue,
     accessoryRevenueToday,
-    accessorySales: accessorySales || [],
+    accessorySales: combinedAccessorySales,
     businessWindowLabel,
   };
 }
@@ -2542,7 +2626,7 @@ export async function getBookingStats(
     };
 
     const statusCounts = await fetchBookingsInWindow(
-      "status, amount_paid, wallet_amount, created_at, checked_in_at, booking_device_slots(slot_date, slot_start_time)",
+      "id, booking_number, customer_name, status, amount_paid, wallet_amount, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, created_at, checked_in_at, booking_device_slots(slot_date, slot_start_time), booking_accessory_items(item_name, quantity)",
       { ...effectiveFilters, status: "all" }
     );
     const stats = await computeBookingStatsFromRows(statusCounts, effectiveFilters);
@@ -2569,19 +2653,27 @@ async function syncCheckedOutParticipantCharges(bookingId: string, participantId
   if (checkedOut.length === 0) return;
 
   const checkedOutIds = checkedOut.map((row: any) => row.id);
-  const { data: foodRows, error: foodError } = await supabaseAdmin
-    .from("booking_food_items")
-    .select("participant_id, line_total")
-    .eq("booking_id", bookingId)
-    .in("participant_id", checkedOutIds);
-  if (foodError) throw foodError;
+  const [foodRes, accessoriesRes] = await Promise.all([
+    supabaseAdmin
+      .from("booking_food_items")
+      .select("participant_id, line_total")
+      .in("participant_id", checkedOutIds)
+      .eq("booking_id", bookingId),
+    supabaseAdmin
+      .from("booking_accessory_items")
+      .select("participant_id, line_total")
+      .in("participant_id", checkedOutIds)
+      .eq("booking_id", bookingId),
+  ]);
+  if (foodRes.error) throw foodRes.error;
+  if (accessoriesRes.error) throw accessoriesRes.error;
 
-  const foodByParticipant = new Map<string, number>();
-  for (const row of foodRows || []) {
+  const extrasByParticipant = new Map<string, number>();
+  for (const row of [...(foodRes.data || []), ...(accessoriesRes.data || [])]) {
     if (!row.participant_id) continue;
-    foodByParticipant.set(
+    extrasByParticipant.set(
       row.participant_id,
-      roundToTwo((foodByParticipant.get(row.participant_id) || 0) + Number(row.line_total || 0))
+      roundToTwo((extrasByParticipant.get(row.participant_id) || 0) + Number(row.line_total || 0))
     );
   }
 
@@ -2590,7 +2682,7 @@ async function syncCheckedOutParticipantCharges(bookingId: string, participantId
       0,
       roundToTwo(
         Number(participant.billed_amount || 0) +
-          (foodByParticipant.get(participant.id) || 0) -
+          (extrasByParticipant.get(participant.id) || 0) -
           Number(participant.manual_discount_amount || 0)
       )
     );
@@ -3362,6 +3454,359 @@ export async function removeFoodItemFromBooking(bookingId: string, foodItemId: s
     return { success: true, newTotal, newFoodSubtotal, removedItemName: foodItem.item_name };
   } catch (err: any) {
     console.error("Remove food item from booking error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function getAvailableShopAccessories() {
+  await requireStaff();
+
+  try {
+    const { data, error } = await supabaseAdmin
+      .from("snooker_accessories")
+      .select("id, name, category, description, price, stock_quantity, status")
+      .eq("status", "available")
+      .order("category")
+      .order("name");
+
+    if (error) throw error;
+    return { success: true as const, accessories: data || [] };
+  } catch (err: any) {
+    console.error("Get available shop accessories error:", err);
+    return { success: false as const, error: err.message, accessories: [] };
+  }
+}
+
+export async function addAccessoryToBooking(
+  bookingId: string,
+  items: Array<{
+    accessoryId: string;
+    quantity: number;
+    participantId?: string | null;
+    playerName?: string | null;
+  }>
+) {
+  await requireStaff();
+
+  try {
+    if (!bookingId || !Array.isArray(items) || items.length === 0) {
+      return { success: false, error: "Select at least one accessory." };
+    }
+    if (items.some((item) => !item.accessoryId || !Number.isInteger(item.quantity) || item.quantity < 1)) {
+      return { success: false, error: "Each accessory quantity must be a whole number of at least 1." };
+    }
+
+    const { data: subject, error: subjectError } = await supabaseAdmin
+      .from("bookings")
+      .select("status, payment_status, amount_paid, total_amount, billed_on_actual_time, completed_at, shared_play_enabled")
+      .eq("id", bookingId)
+      .maybeSingle();
+
+    if (subjectError) throw subjectError;
+    if (!subject) return { success: false, error: "Booking not found." };
+
+    const subjectPaymentStatus = derivePaymentStatus(
+      Number(subject.total_amount || 0),
+      Number(subject.amount_paid || 0),
+      subject.payment_status,
+      subject.billed_on_actual_time === true && !subject.completed_at,
+      subject.billed_on_actual_time === true
+    );
+    if (
+      subject.status === "cancelled" ||
+      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      subjectPaymentStatus === "refunded"
+    ) {
+      return {
+        success: false,
+        error: subject.status === "cancelled"
+          ? "This booking is cancelled. Accessories can no longer be added."
+          : "This booking is fully settled. Accessories can no longer be added."
+      };
+    }
+
+    const assignedParticipantIds = [...new Set(items.map((item) => item.participantId).filter(Boolean))] as string[];
+    let participantNameById = new Map<string, string>();
+    if (assignedParticipantIds.length > 0) {
+      const { data: participants, error: participantsError } = await supabaseAdmin
+        .from("shared_play_participants")
+        .select("id, name, checked_out_at")
+        .eq("booking_id", bookingId)
+        .in("id", assignedParticipantIds);
+      if (participantsError) throw participantsError;
+      if (participants?.length !== assignedParticipantIds.length) {
+        throw new Error("Accessories must be assigned to someone in this booking.");
+      }
+      if (subject.status !== "completed" && participants.some((participant: any) => participant.checked_out_at)) {
+        throw new Error("Accessories cannot be added to a participant who has checked out.");
+      }
+      participantNameById = new Map(participants.map((p: any) => [p.id, p.name]));
+    }
+    if (subject.shared_play_enabled && items.some((item) => !item.participantId)) {
+      return { success: false, error: "Assign each accessory to a playing participant." };
+    }
+
+    // Aggregate quantities per accessory id to validate & decrement stock atomically
+    const qtyByAccessory = new Map<string, number>();
+    for (const item of items) {
+      qtyByAccessory.set(item.accessoryId, (qtyByAccessory.get(item.accessoryId) || 0) + item.quantity);
+    }
+
+    const accessoryIds = [...qtyByAccessory.keys()];
+    const { data: shopItems, error: shopError } = await supabaseAdmin
+      .from("snooker_accessories")
+      .select("id, name, category, price, stock_quantity, status")
+      .in("id", accessoryIds);
+    if (shopError) throw shopError;
+
+    const shopMap = new Map<string, any>((shopItems || []).map((row: any) => [row.id, row]));
+    const errors: string[] = [];
+    for (const [accessoryId, qty] of qtyByAccessory.entries()) {
+      const product = shopMap.get(accessoryId);
+      if (!product || product.status !== "available") {
+        errors.push("One or more selected accessories are unavailable.");
+      } else if (Number(product.stock_quantity || 0) < qty) {
+        errors.push(`${product.name} (Available: ${product.stock_quantity}, Requested: ${qty})`);
+      }
+    }
+    if (errors.length > 0) {
+      return { success: false, error: `Cannot add accessories: ${errors.join(", ")}` };
+    }
+
+    // Reserve stock atomically first so concurrent edits cannot oversell
+    const decremented: Array<{ accessoryId: string; quantity: number }> = [];
+    for (const [accessoryId, qty] of qtyByAccessory.entries()) {
+      const { data: reserved, error: decError } = await supabaseAdmin.rpc(
+        "decrement_snooker_accessory_quantity",
+        { item_id: accessoryId, decrement_by: qty }
+      );
+      if (decError || !reserved) {
+        for (const prev of decremented) {
+          await supabaseAdmin.rpc("increment_snooker_accessory_quantity", {
+            item_id: prev.accessoryId,
+            increment_by: prev.quantity,
+          });
+        }
+        const productName = shopMap.get(accessoryId)?.name || "Accessory";
+        return { success: false, error: `Insufficient stock for ${productName}.` };
+      }
+      decremented.push({ accessoryId, quantity: qty });
+    }
+
+    const accessoryRowsToInsert = items.map((item) => {
+      const product = shopMap.get(item.accessoryId)!;
+      const unitPrice = roundToTwo(Number(product.price || 0));
+      const trimmedPlayerName = String(item.playerName || "").trim() ||
+        (item.participantId ? participantNameById.get(item.participantId) || null : null);
+      return {
+        booking_id: bookingId,
+        accessory_id: item.accessoryId,
+        participant_id: item.participantId || null,
+        player_name: trimmedPlayerName,
+        item_name: product.name,
+        item_category: product.category,
+        quantity: item.quantity,
+        unit_price: unitPrice,
+        line_total: roundToTwo(unitPrice * item.quantity),
+      };
+    });
+
+    const { data: insertedAccessories, error: insertError } = await supabaseAdmin
+      .from("booking_accessory_items")
+      .insert(accessoryRowsToInsert)
+      .select();
+
+    if (insertError) {
+      for (const prev of decremented) {
+        await supabaseAdmin.rpc("increment_snooker_accessory_quantity", {
+          item_id: prev.accessoryId,
+          increment_by: prev.quantity,
+        });
+      }
+      throw insertError;
+    }
+
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("accessories_subtotal, total_amount, amount_paid")
+      .eq("id", bookingId)
+      .single();
+    if (bookingError) throw bookingError;
+
+    const { data: existingLineItems } = await supabaseAdmin
+      .from("booking_line_items")
+      .select("display_order")
+      .eq("booking_id", bookingId)
+      .order("display_order", { ascending: false })
+      .limit(1);
+    const startingOrder = (existingLineItems?.[0]?.display_order || 0) + 1;
+
+    const bookingLineItems = (insertedAccessories || []).map((row: any, index: number) => ({
+      booking_id: bookingId,
+      accessory_item_id: row.id,
+      item_type: "accessory",
+      description: row.player_name ? `${row.item_name} (${row.player_name})` : row.item_name,
+      quantity: row.quantity,
+      unit_price: row.unit_price,
+      line_total: row.line_total,
+      reference_id: row.accessory_id,
+      reference_type: "snooker_accessory",
+      added_by: "admin",
+      is_paid: false,
+      display_order: startingOrder + index,
+    }));
+
+    if (bookingLineItems.length > 0) {
+      const { error: lineItemsError } = await supabaseAdmin
+        .from("booking_line_items")
+        .insert(bookingLineItems);
+      if (lineItemsError) throw lineItemsError;
+    }
+
+    const newTotal = Number(booking.total_amount || 0);
+    const amountPaid = Number(booking.amount_paid || 0);
+    const newPaymentStatus = settlementStatus({ amountPaid, total: newTotal });
+
+    const { error: updateError } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        payment_status: newPaymentStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bookingId);
+    if (updateError) throw updateError;
+
+    await syncCheckedOutParticipantCharges(bookingId, assignedParticipantIds);
+
+    return {
+      success: true,
+      accessoryItems: insertedAccessories || [],
+      newTotal,
+      newAccessoriesSubtotal: Number(booking.accessories_subtotal || 0),
+    };
+  } catch (err: any) {
+    console.error("Add accessory to booking error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
+export async function removeAccessoryItemFromBooking(bookingId: string, accessoryItemId: string) {
+  await requireStaff();
+
+  try {
+    const { data: accessoryItem, error: itemError } = await supabaseAdmin
+      .from("booking_accessory_items")
+      .select("id, accessory_id, participant_id, item_name, quantity")
+      .eq("id", accessoryItemId)
+      .eq("booking_id", bookingId)
+      .maybeSingle();
+
+    if (itemError) throw itemError;
+    if (!accessoryItem) {
+      return { success: false, error: "That accessory item is no longer on this booking." };
+    }
+
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("status, payment_status, total_amount, amount_paid, billed_on_actual_time, completed_at")
+      .eq("id", bookingId)
+      .single();
+    if (bookingError) throw bookingError;
+
+    const bookingPaymentStatus = derivePaymentStatus(
+      Number(booking.total_amount || 0),
+      Number(booking.amount_paid || 0),
+      booking.payment_status,
+      booking.billed_on_actual_time === true && !booking.completed_at,
+      booking.billed_on_actual_time === true
+    );
+    if (
+      booking.status === "cancelled" ||
+      bookingPaymentStatus === "paid" ||
+      bookingPaymentStatus === "refunded"
+    ) {
+      return {
+        success: false,
+        error: booking.status === "cancelled"
+          ? "This booking is cancelled. Accessories can no longer be changed."
+          : "This booking is fully settled. Accessories can no longer be changed."
+      };
+    }
+
+    const { data: lineItems, error: lineError } = await supabaseAdmin
+      .from("booking_line_items")
+      .select("id, item_type, added_by, is_paid")
+      .eq("booking_id", bookingId)
+      .eq("accessory_item_id", accessoryItem.id)
+      .eq("item_type", "accessory")
+      .eq("added_by", "admin")
+      .eq("is_paid", false)
+      .limit(1);
+    if (lineError) throw lineError;
+
+    const lineItem = lineItems?.[0];
+    if (!lineItem) {
+      return {
+        success: false,
+        error: `${accessoryItem.item_name} has already been paid for. Refund it instead of removing it.`
+      };
+    }
+
+    const { error: deleteError } = await supabaseAdmin
+      .from("booking_accessory_items")
+      .delete()
+      .eq("id", accessoryItem.id)
+      .eq("booking_id", bookingId);
+    if (deleteError) throw deleteError;
+
+    const { error: deleteLineError } = await supabaseAdmin
+      .from("booking_line_items")
+      .delete()
+      .eq("id", lineItem.id);
+    if (deleteLineError) console.error("Failed to delete accessory line item:", deleteLineError);
+
+    const { data: refreshedBooking, error: refreshError } = await supabaseAdmin
+      .from("bookings")
+      .select("accessories_subtotal, total_amount, amount_paid")
+      .eq("id", bookingId)
+      .single();
+    if (refreshError) throw refreshError;
+
+    const newTotal = Number(refreshedBooking.total_amount || 0);
+    const newPaymentStatus = settlementStatus({
+      amountPaid: Number(refreshedBooking.amount_paid || 0),
+      total: newTotal,
+    });
+
+    const { error: updateError } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        payment_status: newPaymentStatus,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bookingId);
+    if (updateError) throw updateError;
+
+    if (accessoryItem.participant_id) {
+      await syncCheckedOutParticipantCharges(bookingId, [accessoryItem.participant_id]);
+    }
+
+    if (accessoryItem.accessory_id && Number(accessoryItem.quantity || 0) > 0) {
+      const { error: stockError } = await supabaseAdmin.rpc("increment_snooker_accessory_quantity", {
+        item_id: accessoryItem.accessory_id,
+        increment_by: Number(accessoryItem.quantity),
+      });
+      if (stockError) console.error("Failed to restore accessory stock:", stockError);
+    }
+
+    return {
+      success: true,
+      newTotal,
+      newAccessoriesSubtotal: Number(refreshedBooking.accessories_subtotal || 0),
+      removedItemName: accessoryItem.item_name,
+    };
+  } catch (err: any) {
+    console.error("Remove accessory item from booking error:", err);
     return { success: false, error: err.message };
   }
 }
@@ -4674,7 +5119,7 @@ export async function checkOutWalkInSession(
     const { data: current, error: currentError } = await supabaseAdmin
       .from("bookings")
       .select(
-        "customer_phone, food_subtotal, promo_discount, walk_in_device_type_id, walk_in_device_type_name, shared_play_enabled"
+        "customer_phone, food_subtotal, accessories_subtotal, promo_discount, walk_in_device_type_id, walk_in_device_type_name, shared_play_enabled"
       )
       .eq("id", bookingId)
       .single();
@@ -4786,6 +5231,7 @@ export async function checkOutWalkInSession(
     );
 
     const foodSubtotal = Number(current.food_subtotal || 0);
+    const accessoriesSubtotal = Number(current.accessories_subtotal || 0);
     const promoDiscount = Number(current.promo_discount || 0);
 
     // Discounts can never exceed the charges they apply to - the same cap the
@@ -4797,7 +5243,7 @@ export async function checkOutWalkInSession(
 
     const totalAmount = Math.max(
       0,
-      roundToTwo(deviceSubtotal + foodSubtotal - totalDiscount)
+      roundToTwo(deviceSubtotal + foodSubtotal + accessoriesSubtotal - totalDiscount)
     );
 
     const { error: bookingUpdateError } = await supabaseAdmin
@@ -4863,7 +5309,7 @@ export async function editWalkInCheckoutTime(
   try {
     const { data: booking, error: bookingError } = await supabaseAdmin
       .from("bookings")
-      .select("status, billed_on_actual_time, checked_in_at, completed_at, shared_play_enabled, customer_phone, food_subtotal, promo_discount, walk_in_device_type_id, walk_in_device_type_name, amount_paid, payment_status, hour_pass_discount, manual_discount")
+      .select("status, billed_on_actual_time, checked_in_at, completed_at, shared_play_enabled, customer_phone, food_subtotal, accessories_subtotal, promo_discount, walk_in_device_type_id, walk_in_device_type_name, amount_paid, payment_status, hour_pass_discount, manual_discount")
       .eq("id", bookingId)
       .maybeSingle();
     if (bookingError) throw bookingError;
@@ -4934,7 +5380,7 @@ export async function editWalkInCheckoutTime(
       deviceSubtotal
     );
     const totalAmount = Math.max(0, roundToTwo(
-      deviceSubtotal + Number(booking.food_subtotal || 0) - totalDiscount
+      deviceSubtotal + Number(booking.food_subtotal || 0) + Number(booking.accessories_subtotal || 0) - totalDiscount
     ));
     const updatedAt = new Date().toISOString();
 
@@ -5127,7 +5573,7 @@ export async function updatePlayerCount(slotId: string, newPlayerCount: number, 
     // Get current slot details and booking info
     const { data: slot, error: slotError } = await supabaseAdmin
       .from("booking_device_slots")
-      .select("*, devices(device_type:device_types(name, regular_hourly_rate, single_player_hourly_rate)), bookings!inner(id, status, payment_status, total_amount, amount_paid, device_subtotal, food_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, billed_on_actual_time, completed_at)")
+      .select("*, devices(device_type:device_types(name, regular_hourly_rate, single_player_hourly_rate)), bookings!inner(id, status, payment_status, total_amount, amount_paid, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, billed_on_actual_time, completed_at)")
       .eq("id", slotId)
       .single();
 
@@ -5222,13 +5668,14 @@ export async function updatePlayerCount(slotId: string, newPlayerCount: number, 
     // Recalculate booking amounts properly
     const newDeviceSubtotal = Number(slot.bookings.device_subtotal) + difference;
     const foodSubtotal = Number(slot.bookings.food_subtotal || 0);
+    const accessoriesSubtotal = Number(slot.bookings.accessories_subtotal || 0);
     const subscriptionDiscount = Number(slot.bookings.subscription_discount || 0);
     const promoDiscount = Number(slot.bookings.promo_discount || 0);
     const happyHourDiscount = Number(slot.bookings.happy_hour_discount || 0);
     const hourPassDiscount = Number(slot.bookings.hour_pass_discount || 0);
 
-    // Recalculate total: (device + food) - all discounts
-    const newTotalAmount = newDeviceSubtotal + foodSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount;
+    // Recalculate total: (device + food + accessories) - all discounts
+    const newTotalAmount = newDeviceSubtotal + foodSubtotal + accessoriesSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount;
 
     const { error: updateBookingError } = await supabaseAdmin
       .from("bookings")
@@ -5361,6 +5808,7 @@ export async function getBookingBillingDetails(bookingId: string) {
         amount_paid,
         device_subtotal,
         food_subtotal,
+        accessories_subtotal,
         subscription_discount,
         promo_discount,
         happy_hour_discount,
@@ -5384,6 +5832,14 @@ export async function getBookingBillingDetails(bookingId: string) {
         booking_food_items(
           id,
           item_name,
+          quantity,
+          unit_price,
+          line_total
+        ),
+        booking_accessory_items(
+          id,
+          item_name,
+          player_name,
           quantity,
           unit_price,
           line_total
@@ -5417,6 +5873,7 @@ export async function getBookingBillingDetails(bookingId: string) {
     // Calculate correct total_amount (don't trust stored value)
     const deviceSubtotal = Number(data.device_subtotal || 0);
     const foodSubtotal = Number(data.food_subtotal || 0);
+    const accessoriesSubtotal = Number(data.accessories_subtotal || 0);
     const subscriptionDiscount = Number(data.subscription_discount || 0);
     const promoDiscount = Number(data.promo_discount || 0);
     const happyHourDiscount = Number(data.happy_hour_discount || 0);
@@ -5427,7 +5884,7 @@ export async function getBookingBillingDetails(bookingId: string) {
     const componentTotal = Math.max(
       0,
       roundToTwo(
-        deviceSubtotal + foodSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
+        deviceSubtotal + foodSubtotal + accessoriesSubtotal - subscriptionDiscount - promoDiscount - happyHourDiscount - hourPassDiscount - manualDiscount
       )
     );
     const sharedParticipants = Array.isArray((data as any).shared_play_participants)
@@ -5482,7 +5939,7 @@ export async function getOutstandingPayments() {
   try {
     const { data, error } = await supabaseAdmin
       .from("bookings")
-      .select("id, booking_number, customer_id, customer_name, customer_phone, total_amount, amount_paid, device_subtotal, food_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, payment_status, status, shared_play_enabled, created_at, updated_at, shared_play_participants(id, name, customer_id, checked_out_at, charge_amount, settled_amount, customer:customers(name, phone))")
+      .select("id, booking_number, customer_id, customer_name, customer_phone, total_amount, amount_paid, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, payment_status, status, shared_play_enabled, created_at, updated_at, shared_play_participants(id, name, customer_id, checked_out_at, charge_amount, settled_amount, customer:customers(name, phone))")
       .neq("payment_status", "refunded")
       .order("updated_at", { ascending: false });
     if (error) throw error;
@@ -5491,7 +5948,7 @@ export async function getOutstandingPayments() {
     for (const booking of (data || []) as any[]) {
       if (booking.status === "cancelled") continue;
       const totalAmount = Math.max(0, roundToTwo(
-        Number(booking.device_subtotal || 0) + Number(booking.food_subtotal || 0)
+        Number(booking.device_subtotal || 0) + Number(booking.food_subtotal || 0) + Number(booking.accessories_subtotal || 0)
         - Number(booking.subscription_discount || 0) - Number(booking.promo_discount || 0)
         - Number(booking.happy_hour_discount || 0) - Number(booking.hour_pass_discount || 0)
         - Number(booking.manual_discount || 0)
@@ -5817,5 +6274,199 @@ export async function createFoodOnlyWalkInBooking(payload: {
   } catch (error: any) {
     console.error("Error creating food-only walk-in booking:", error);
     return { success: false, error: error.message };
+  }
+}
+
+export async function getUpcomingFreeSlots(dateString?: string): Promise<{
+  success: boolean;
+  error?: string;
+  date: string;
+  isToday: boolean;
+  currentTimeClock: string;
+  deviceTypes: DeviceTypeFreeSummary[];
+}> {
+  await requireStaff();
+
+  const now = new Date();
+  const todayStr = arenaToday(now);
+  const currentTimeClock = arenaClockTime(now);
+  const targetDate = dateString && /^\d{4}-\d{2}-\d{2}$/.test(dateString) ? dateString : todayStr;
+  const isToday = targetDate === todayStr;
+
+  try {
+    if (targetDate < todayStr) {
+      return {
+        success: true,
+        date: targetDate,
+        isToday: false,
+        currentTimeClock,
+        deviceTypes: [],
+      };
+    }
+
+    const dayBefore = shiftDate(targetDate, -1);
+    const dayAfter = shiftDate(targetDate, 1);
+
+    const [
+      { data: deviceTypesData, error: typesError },
+      { data: devicesData, error: devicesError },
+      { data: slotRows, error: slotsError },
+      occupancyMap,
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("device_types")
+        .select("id, name, display_name, regular_hourly_rate, display_order")
+        .eq("is_active", true)
+        .order("display_order", { ascending: true }),
+      supabaseAdmin
+        .from("devices")
+        .select("id, device_type_id, station_number")
+        .eq("status", "available")
+        .order("station_number", { ascending: true }),
+      supabaseAdmin
+        .from("booking_device_slots")
+        .select(`
+          device_id,
+          slot_date,
+          slot_start_time,
+          slot_end_time,
+          bookings!inner(
+            status,
+            lock_expires_at,
+            billed_on_actual_time,
+            checked_in_at,
+            walk_in_planned_end
+          )
+        `)
+        .not("device_id", "is", null)
+        .in("slot_date", [dayBefore, targetDate, dayAfter])
+        .in("bookings.status", ["locked", "confirmed", "checked_in"]),
+      getOccupancyByDevice(),
+    ]);
+
+    if (typesError) throw typesError;
+    if (devicesError) throw devicesError;
+    if (slotsError) throw slotsError;
+
+    const nowMinutes = isToday ? timeToMinutes(currentTimeClock) : 0;
+    const windowStart = Math.max(0, Math.min(MINUTES_PER_DAY, nowMinutes));
+
+    const busyByDevice = new Map<string, BusyMinuteRange[]>();
+    for (const row of (slotRows || []) as any[]) {
+      const booking = Array.isArray(row.bookings) ? row.bookings[0] : row.bookings;
+      if (!row.device_id || !booking) continue;
+      const range = occupiedRangeFor(
+        {
+          slotDate: row.slot_date,
+          startTime: row.slot_start_time,
+          endTime: row.slot_end_time,
+          status: booking.status,
+          lockExpiresAt: booking.lock_expires_at,
+          billedOnActualTime: booking.billed_on_actual_time,
+          checkedInAt: booking.checked_in_at,
+          plannedEnd: booking.walk_in_planned_end,
+        },
+        targetDate,
+        now
+      );
+      if (!range) continue;
+      const list = busyByDevice.get(row.device_id) || [];
+      list.push(range);
+      busyByDevice.set(row.device_id, list);
+    }
+
+    const devicesByType = new Map<string, Array<{ id: string; station_number: string }>>();
+    for (const dev of (devicesData || []) as any[]) {
+      const list = devicesByType.get(dev.device_type_id) || [];
+      list.push({ id: dev.id, station_number: String(dev.station_number || "") });
+      devicesByType.set(dev.device_type_id, list);
+    }
+
+    const summaries: DeviceTypeFreeSummary[] = [];
+
+    for (const dt of (deviceTypesData || []) as any[]) {
+      const stations = devicesByType.get(dt.id) || [];
+      if (stations.length === 0) continue;
+
+      const sortedStations = [...stations].sort((a, b) =>
+        a.station_number.localeCompare(b.station_number, undefined, { numeric: true })
+      );
+
+      const stationBusyLists: BusyMinuteRange[][] = [];
+      const stationSummaries: StationFreeSummary[] = sortedStations.map((station) => {
+        const ranges = [...(busyByDevice.get(station.id) || [])];
+        const live = isToday ? occupancyMap.get(station.id) : undefined;
+        const alreadyBlockedNow = ranges.some(
+          (r) => r.start <= windowStart && windowStart < r.end
+        );
+
+        if (live && isToday && !alreadyBlockedNow && windowStart < MINUTES_PER_DAY) {
+          ranges.push({
+            start: windowStart,
+            end: Math.min(MINUTES_PER_DAY, windowStart + 30),
+          });
+        }
+
+        stationBusyLists.push(ranges);
+        const freeWindows = computeStationFreeWindows(
+          ranges,
+          windowStart,
+          MINUTES_PER_DAY,
+          1,
+          isToday
+        );
+        const isOccupiedNow = isToday && (Boolean(live) || alreadyBlockedNow);
+
+        return {
+          deviceId: station.id,
+          stationNumber: station.station_number,
+          isOccupiedNow,
+          occupiedBy: live?.customerName || null,
+          occupiedSince: live?.since || null,
+          freeWindows,
+          nextFreeAtMinutes: freeWindows[0]?.startMinutes ?? null,
+        };
+      });
+
+      const anyStationFreeWindows = computeTypeAnyStationFreeWindows(
+        stationBusyLists,
+        windowStart,
+        MINUTES_PER_DAY,
+        1,
+        isToday
+      );
+
+      const freeNowCount = stationSummaries.filter((s) => !s.isOccupiedNow).length;
+      const nextFreeAtMinutes = anyStationFreeWindows[0]?.startMinutes ?? null;
+
+      summaries.push({
+        deviceTypeId: dt.id,
+        name: dt.display_name || dt.name || "Device",
+        hourlyRate: Number(dt.regular_hourly_rate || 0),
+        totalStations: stationSummaries.length,
+        freeNowCount,
+        stations: stationSummaries,
+        anyStationFreeWindows,
+        nextFreeAtMinutes,
+      });
+    }
+
+    return {
+      success: true,
+      date: targetDate,
+      isToday,
+      currentTimeClock,
+      deviceTypes: summaries,
+    };
+  } catch (err: any) {
+    console.error("Get upcoming free slots error:", err);
+    return {
+      success: false,
+      error: err.message || "Could not load upcoming free slots.",
+      date: targetDate,
+      isToday,
+      currentTimeClock,
+      deviceTypes: [],
+    };
   }
 }

@@ -6,6 +6,7 @@ import { formatPlayedDuration, sessionTimes } from "@/lib/bookings/walkInSession
 import { formatClockTime12h } from "@/lib/utils/dates";
 import { formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { getSharedPlaySessions, type SharedPlayPeriod } from "@/lib/bookings/sharedPlay";
+import { EditPlannedEndPopover } from "./EditPlannedEndPopover";
 
 /**
  * The three times a walk-in has, told apart.
@@ -157,11 +158,19 @@ export function SessionSummaryLine({
   completedAt,
   plannedEndAt,
   sharedPlayEnabled,
-  sharedPlayParticipants = []
+  sharedPlayParticipants = [],
+  bookingId,
+  billedOnActualTime = true,
+  slotEndTime,
+  onPlannedEndSaved,
 }: SessionTimes & {
   status: string;
   sharedPlayEnabled?: boolean | null;
   sharedPlayParticipants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
+  bookingId?: string;
+  billedOnActualTime?: boolean | null;
+  slotEndTime?: string | null;
+  onPlannedEndSaved?: () => void | Promise<void>;
 }) {
   if (status === "confirmed") {
     return (
@@ -187,8 +196,18 @@ export function SessionSummaryLine({
         <span className="text-green-400 font-semibold">In: {timeOnly(checkedInAt)}</span>
         {/* Only when the customer named one. "Till" and the paler blue keep it
             apart from the "Out:" below, which is a checkout that happened. */}
-        {plannedEndAt && (
-          <span className="text-blue-300/70 font-semibold">Till: {timeOnly(plannedEndAt)}</span>
+        {bookingId && onPlannedEndSaved ? (
+          <EditPlannedEndPopover
+            bookingId={bookingId}
+            plannedEndAt={plannedEndAt}
+            slotEndTime={slotEndTime}
+            billedOnActualTime={billedOnActualTime}
+            onSaved={onPlannedEndSaved}
+          />
+        ) : (
+          plannedEndAt && (
+            <span className="text-blue-300/70 font-semibold">Till: {timeOnly(plannedEndAt)}</span>
+          )
         )}
       </span>
     );
@@ -243,8 +262,10 @@ export function SessionSummaryLine({
 export function BookingTimingCell({
   booking,
   slot,
+  onPlannedEndSaved,
 }: {
   booking: {
+    id?: string;
     billed_on_actual_time?: boolean | null;
     status?: string | null;
     created_at?: string | null;
@@ -255,6 +276,7 @@ export function BookingTimingCell({
     shared_play_participants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   };
   slot?: { slot_start_time?: string | null; slot_end_time?: string | null } | null;
+  onPlannedEndSaved?: () => void | Promise<void>;
 }) {
   if (booking.billed_on_actual_time) {
     return (
@@ -266,6 +288,10 @@ export function BookingTimingCell({
         plannedEndAt={booking.walk_in_planned_end || null}
         sharedPlayEnabled={booking.shared_play_enabled}
         sharedPlayParticipants={booking.shared_play_participants || []}
+        bookingId={booking.id}
+        billedOnActualTime={booking.billed_on_actual_time}
+        slotEndTime={slot?.slot_end_time || null}
+        onPlannedEndSaved={onPlannedEndSaved}
       />
     );
   }
@@ -281,6 +307,19 @@ export function BookingTimingCell({
       </span>
       {booking.checked_in_at && (
         <span className="text-green-400 font-semibold">In: {timeOnly(booking.checked_in_at)}</span>
+      )}
+      {booking.status === "checked_in" && !booking.completed_at && booking.id && onPlannedEndSaved ? (
+        <EditPlannedEndPopover
+          bookingId={booking.id}
+          plannedEndAt={booking.walk_in_planned_end || null}
+          slotEndTime={slot?.slot_end_time || null}
+          billedOnActualTime={booking.billed_on_actual_time}
+          onSaved={onPlannedEndSaved}
+        />
+      ) : (
+        !booking.completed_at && booking.walk_in_planned_end && (
+          <span className="text-blue-300/70 font-semibold">Till: {timeOnly(booking.walk_in_planned_end)}</span>
+        )
       )}
       {booking.completed_at && (
         <span className="text-blue-400 font-semibold">Out: {timeOnly(booking.completed_at)}</span>

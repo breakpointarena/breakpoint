@@ -2,6 +2,8 @@
 
 import { revalidatePath } from 'next/cache'
 import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
+import { round2 } from '@/lib/payments/money'
+import { revenueSplit } from '@/lib/payments/revenueSplit'
 import { supabaseAdmin } from '@/lib/supabase/server'
 
 const categories = [
@@ -64,10 +66,12 @@ export async function setShopAccessoryStatus(id: string, status: 'available' | '
 export async function deleteShopAccessory(id: string) {
   await requireAdmin()
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false as const, error: 'Invalid accessory.' }
-  const { data: sale, error: saleError } = await supabaseAdmin.from('accessory_sales')
-    .select('id').eq('accessory_id', id).limit(1).maybeSingle()
-  if (saleError) return { success: false as const, error: 'Could not check this accessory’s sales history.' }
-  if (sale) return { success: false as const, error: 'This accessory has recorded sales and cannot be deleted. Hide it instead.' }
+  const [{ data: sale, error: saleError }, { data: bookingSale, error: bookingSaleError }] = await Promise.all([
+    supabaseAdmin.from('accessory_sales').select('id').eq('accessory_id', id).limit(1).maybeSingle(),
+    supabaseAdmin.from('booking_accessory_items').select('id').eq('accessory_id', id).limit(1).maybeSingle(),
+  ])
+  if (saleError || bookingSaleError) return { success: false as const, error: 'Could not check this accessory’s sales history.' }
+  if (sale || bookingSale) return { success: false as const, error: 'This accessory has recorded sales and cannot be deleted. Hide it instead.' }
   const { data, error } = await supabaseAdmin.from('snooker_accessories').delete().eq('id', id).select('id').maybeSingle()
   if (error) return { success: false as const, error: 'Could not delete this accessory.' }
   if (!data) return { success: false as const, error: 'This accessory no longer exists.' }
@@ -153,11 +157,56 @@ export async function createAccessorySale(input: AccessorySaleInput) {
 
 export async function getRecentAccessorySales() {
   const actor = await requireStaff()
-  const { data, error } = await supabaseAdmin.from('accessory_sales')
-    .select('id,sale_number,customer_name,customer_phone,product_name,category,quantity,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,sale_date,created_at')
-    .order('created_at', { ascending: false }).limit(100)
-  if (error) return { success: false as const, error: 'Could not load accessory sales.', sales: [] }
-  const sales: any[] = data || []
+  const [directResult, bookingItemsResult] = await Promise.all([
+    supabaseAdmin.from('accessory_sales')
+      .select('id,sale_number,customer_name,customer_phone,product_name,category,quantity,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,sale_date,created_at')
+      .order('created_at', { ascending: false }).limit(100),
+    supabaseAdmin.from('booking_accessory_items')
+      .select(`
+        id,
+        booking_id,
+        player_name,
+        item_name,
+        item_category,
+        quantity,
+        unit_price,
+        line_total,
+        created_at,
+        bookings!inner (
+          id,
+          booking_number,
+          customer_name,
+          customer_phone,
+          status,
+          device_subtotal,
+          food_subtotal,
+          accessories_subtotal,
+          subscription_discount,
+          promo_discount,
+          happy_hour_discount,
+          hour_pass_discount,
+          manual_discount,
+          amount_paid,
+          cash_amount,
+          card_amount,
+          upi_amount,
+          wallet_amount
+        )
+      `)
+      .neq('bookings.status', 'cancelled')
+      .order('created_at', { ascending: false })
+      .limit(100),
+  ])
+  if (directResult.error) {
+    console.error('Could not load direct accessory sales:', directResult.error)
+  }
+  if (bookingItemsResult.error) {
+    console.error('Could not load booking accessory sales:', bookingItemsResult.error)
+  }
+  if (directResult.error && bookingItemsResult.error) {
+    return { success: false as const, error: 'Could not load accessory sales.', sales: [], canDeleteSales: actor.role === 'admin' }
+  }
+  const sales: any[] = directResult.data || []
   const userIds = [...new Set<string>(sales
     .filter((sale: any) => !['Admin', 'Staff'].includes(sale.sold_by_email || '') && sale.sold_by_user_id)
     .map((sale: any) => String(sale.sold_by_user_id)))]
@@ -166,15 +215,93 @@ export async function getRecentAccessorySales() {
     const { data: result } = await supabaseAdmin.auth.admin.getUserById(userId)
     roles.set(userId, result.user?.app_metadata?.role === 'admin' ? 'Admin' : 'Staff')
   }))
+
+  const directRows = sales.map(({ sold_by_user_id, sold_by_email, ...sale }: any) => ({
+    ...sale,
+    source: 'shop' as const,
+    booking_id: null as string | null,
+    sold_by_label: ['Admin', 'Staff'].includes(sold_by_email || '')
+      ? sold_by_email
+      : roles.get(sold_by_user_id || '') || 'Staff',
+  }))
+
+  const bookingRows = (bookingItemsResult.data || []).map((row: any) => {
+    const booking = Array.isArray(row.bookings) ? row.bookings[0] : row.bookings
+    const lineTotal = round2(Number(row.line_total || 0))
+    const bookingAccSubtotal = round2(Number(booking?.accessories_subtotal || 0))
+    const accDenominator = bookingAccSubtotal > 0 ? bookingAccSubtotal : lineTotal
+    const split = revenueSplit({
+      deviceSubtotal: booking?.device_subtotal,
+      foodSubtotal: booking?.food_subtotal,
+      accessoriesSubtotal: accDenominator,
+      subscriptionDiscount: booking?.subscription_discount,
+      promoDiscount: Number(booking?.promo_discount || 0) + Number(booking?.manual_discount || 0),
+      happyHourDiscount: booking?.happy_hour_discount,
+      hourPassDiscount: booking?.hour_pass_discount,
+      amountPaid: booking?.amount_paid,
+    })
+    const share = accDenominator > 0 ? lineTotal / accDenominator : 0
+    const discountAmount = round2(Math.max(0, accDenominator - split.accessoriesCharged) * share)
+    const netTotal = Math.max(0, round2(lineTotal - discountAmount))
+    const paidAmount = Math.min(netTotal, round2(split.accessoriesCollected * share))
+    const paymentStatus = netTotal <= 0 || paidAmount >= netTotal - 0.01
+      ? 'paid'
+      : paidAmount > 0
+        ? 'partial'
+        : 'pending'
+
+    const methods = [
+      Number(booking?.cash_amount || 0) > 0 ? 'cash' : null,
+      Number(booking?.upi_amount || 0) > 0 ? 'upi' : null,
+      Number(booking?.card_amount || 0) > 0 ? 'card' : null,
+      Number(booking?.wallet_amount || 0) > 0 ? 'wallet' : null,
+    ].filter(Boolean) as string[]
+    const paymentMethod = paidAmount <= 0
+      ? null
+      : methods.length > 1
+        ? 'mixed'
+        : (methods[0] || null)
+
+    const playerName = String(row.player_name || '').trim()
+    const bookingCustomer = String(booking?.customer_name || '').trim()
+    const customerName = playerName && bookingCustomer && playerName.toLowerCase() !== bookingCustomer.toLowerCase()
+      ? `${playerName} (${bookingCustomer})`
+      : (playerName || bookingCustomer || 'Walk-in')
+
+    const istDate = row.created_at
+      ? new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date(row.created_at))
+      : ''
+
+    return {
+      id: row.id,
+      source: 'booking' as const,
+      booking_id: row.booking_id as string,
+      sale_number: booking?.booking_number || 'Booking',
+      customer_name: customerName,
+      customer_phone: booking?.customer_phone || '',
+      product_name: row.item_name,
+      category: row.item_category,
+      quantity: Number(row.quantity || 1),
+      unit_price: Number(row.unit_price || 0),
+      discount_amount: discountAmount,
+      total_amount: netTotal,
+      paid_amount: paidAmount,
+      payment_method: paymentMethod,
+      payment_status: paymentStatus,
+      sold_by_label: 'Booking',
+      sale_date: istDate,
+      created_at: row.created_at,
+    }
+  })
+
+  const merged = [...directRows, ...bookingRows]
+    .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
+    .slice(0, 100)
+
   return {
     success: true as const,
     canDeleteSales: actor.role === 'admin',
-    sales: sales.map(({ sold_by_user_id, sold_by_email, ...sale }: any) => ({
-      ...sale,
-      sold_by_label: ['Admin', 'Staff'].includes(sold_by_email || '')
-        ? sold_by_email
-        : roles.get(sold_by_user_id || '') || 'Staff',
-    })),
+    sales: merged,
   }
 }
 
