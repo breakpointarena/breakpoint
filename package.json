@@ -56,7 +56,9 @@
     "test:subscription": "tsx scripts/verify-subscription-payment.ts",
     "test:availability": "tsx scripts/verify-slot-availability.ts",
     "test:revenue-window": "tsx scripts/verify-revenue-window.ts",
-    "test:bounded-bookings": "tsx scripts/verify-bookings-bounded-queries.ts"
+    "test:bounded-bookings": "tsx scripts/verify-bookings-bounded-queries.ts",
+    "test:booking-accessories": "tsx scripts/verify-booking-accessories.ts",
+    "test:free-slots": "tsx scripts/verify-free-slots.ts"
   },
   "dependencies": {
     "@hookform/resolvers": "3.3.4",

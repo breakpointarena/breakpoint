@@ -6,8 +6,9 @@ import Link from "next/link";
 import { BookingTimingCell, SessionSummaryLine } from "./SessionTimeline";
 import { BookingStatusBadge } from "./BookingStatusBadge";
 import { AttentionBadges } from "./AttentionBadges";
+import { BookingTotalSplit } from "./BookingTotalSplit";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
-import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogOut, UtensilsCrossed, CreditCard, Link2, Ban, Undo2, Loader2 } from "lucide-react";
+import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, CreditCard, Link2, Ban, Undo2, Loader2 } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
@@ -22,6 +23,7 @@ interface BookingsGridProps {
     totalAmount: number;
     totalDevice: number;
     totalFood: number;
+    totalAccessories: number;
     hasBackToBack: boolean;
     earliestBooking: any;
   }>;
@@ -29,6 +31,8 @@ interface BookingsGridProps {
   onCheckIn: (bookingId: string, bookingNumber: string, booking: any) => void;
   onCheckOut: (bookingId: string, bookingNumber: string, booking: any) => void;
   onAddFood: (booking: any) => void;
+  onAddAccessory: (booking: any) => void;
+  onPlannedEndSaved?: () => void | Promise<void>;
   onCheckoutBilling: (bookingId: string) => void;
   /** Opens the cancel confirmation. Omitted where cancelling is not offered. */
   onCancel?: (booking: any) => void;
@@ -47,6 +51,8 @@ export function BookingsGrid({
   onCheckIn,
   onCheckOut,
   onAddFood,
+  onAddAccessory,
+  onPlannedEndSaved,
   onCheckoutBilling,
   onCancel,
   canCancel,
@@ -70,6 +76,17 @@ export function BookingsGrid({
           const isPlaying = isSession && booking.status === "checked_in";
           const liveEstimate = liveSessionEstimate(booking, new Date(liveNow));
           const displayedAmount = liveEstimate?.totalAmount ?? Number(booking.total_amount || 0);
+          const gameDiscounts =
+            Number(booking.subscription_discount || 0) +
+            Number(booking.promo_discount || 0) +
+            Number(booking.happy_hour_discount || 0) +
+            Number(booking.hour_pass_discount || 0);
+          const netDeviceAmount = Math.max(
+            0,
+            (liveEstimate?.deviceSubtotal ?? Number(booking.device_subtotal || 0)) - gameDiscounts
+          );
+          const foodAmount = Number(booking.food_subtotal || 0);
+          const accessoriesAmount = Number(booking.accessories_subtotal || 0);
           const canEditBilling =
             booking.status !== "cancelled" &&
             booking.payment_status !== "paid" &&
@@ -119,8 +136,13 @@ export function BookingsGrid({
                       createdAt={booking.created_at}
                       checkedInAt={booking.checked_in_at}
                       completedAt={booking.completed_at}
+                      plannedEndAt={booking.walk_in_planned_end || null}
                       sharedPlayEnabled={booking.shared_play_enabled}
                       sharedPlayParticipants={booking.shared_play_participants || []}
+                      bookingId={booking.id}
+                      billedOnActualTime={booking.billed_on_actual_time}
+                      slotEndTime={deviceSlot?.slot_end_time || null}
+                      onPlannedEndSaved={onPlannedEndSaved}
                     />
                     {awaitingCheckIn && (
                       <p className="text-[11px] text-amber-300/70 font-medium mt-1">
@@ -200,10 +222,14 @@ export function BookingsGrid({
                         {/* The session banner at the top of the card already carries
                             the play times, so only a fixed booking needs this. */}
                         {!isSession && (
-                          <p className="text-xs text-muted-content flex items-center gap-1">
-                            <Clock className="h-3 w-3" />
-                            <BookingTimingCell booking={booking} slot={deviceSlot} />
-                          </p>
+                          <div className="text-xs text-muted-content flex items-center gap-1">
+                            <Clock className="h-3 w-3 flex-shrink-0" />
+                            <BookingTimingCell
+                              booking={booking}
+                              slot={deviceSlot}
+                              onPlannedEndSaved={onPlannedEndSaved}
+                            />
+                          </div>
                         )}
                       </div>
                     </div>
@@ -211,25 +237,35 @@ export function BookingsGrid({
                 )}
 
                 {/* Payment Details */}
-                <div className="flex items-center gap-2 p-2 bg-gradient-to-br from-primary/5 to-primary/10 rounded-lg border border-primary/20">
-                  <div className="p-1.5 bg-primary/20 rounded">
-                    <IndianRupee className="h-4 w-4 text-primary" />
+                <div className="p-2.5 bg-gradient-to-br from-primary/5 to-primary/10 rounded-lg border border-primary/20 space-y-2">
+                  <div className="flex items-center gap-2">
+                    <div className="p-1.5 bg-primary/20 rounded flex-shrink-0">
+                      <IndianRupee className="h-4 w-4 text-primary" />
+                    </div>
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs text-primary/70">Total Amount</p>
+                      <p className="text-lg font-black text-primary leading-tight">
+                        ₹{formatCurrency(displayedAmount)}
+                      </p>
+                    </div>
+                    <PaymentStatusBadge
+                      status={booking.payment_status || 'pending'}
+                      bookingStatus={booking.status}
+                      size="sm"
+                      amountPaid={booking.amount_paid}
+                      balanceDue={liveEstimate
+                        ? Math.max(0, displayedAmount - Number(booking.amount_paid || 0))
+                        : booking.balance_due}
+                    />
                   </div>
-                  <div className="flex-1">
-                    <p className="text-xs text-primary/70">Total Amount</p>
-                    <p className="text-lg font-black text-primary">
-                      ₹{formatCurrency(displayedAmount)}
-                    </p>
+                  <div className="pt-1.5 border-t border-primary/15">
+                    <BookingTotalSplit
+                      deviceAmount={netDeviceAmount}
+                      foodAmount={foodAmount}
+                      accessoriesAmount={accessoriesAmount}
+                      className="flex flex-wrap items-center gap-x-3 gap-y-1"
+                    />
                   </div>
-                  <PaymentStatusBadge
-                    status={booking.payment_status || 'pending'}
-                    bookingStatus={booking.status}
-                    size="sm"
-                    amountPaid={booking.amount_paid}
-                    balanceDue={liveEstimate
-                      ? Math.max(0, displayedAmount - Number(booking.amount_paid || 0))
-                      : booking.balance_due}
-                  />
                 </div>
               </div>
 
@@ -293,15 +329,26 @@ export function BookingsGrid({
                       still owed. Cancelled and fully settled bookings are closed. */}
                   {canEditBilling &&
                     (isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || booking.status === "completed") && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onAddFood(booking)}
-                      className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10 rounded-lg"
-                      title="Add Food"
-                    >
-                      <UtensilsCrossed className="h-4 w-4" />
-                    </Button>
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onAddAccessory(booking)}
+                        className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 rounded-lg"
+                        title="Add Accessories"
+                      >
+                        <ShoppingBag className="h-4 w-4" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onAddFood(booking)}
+                        className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10 rounded-lg"
+                        title="Add Food"
+                      >
+                        <UtensilsCrossed className="h-4 w-4" />
+                      </Button>
+                    </>
                   )}
                   {/* Billing stays reachable while money is owed, whatever the status.
                       A walk-in session is only priced at checkout, which moves it to

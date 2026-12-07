@@ -42,6 +42,7 @@
 export interface BookingMoney {
   deviceSubtotal?: number | string | null;
   foodSubtotal?: number | string | null;
+  accessoriesSubtotal?: number | string | null;
   subscriptionDiscount?: number | string | null;
   promoDiscount?: number | string | null;
   happyHourDiscount?: number | string | null;
@@ -53,17 +54,20 @@ export interface RevenueSplit {
   /** What the booking is asking for, after discounts. */
   deviceCharged: number;
   foodCharged: number;
+  accessoriesCharged: number;
   totalCharged: number;
 
   /** What has actually been received against each. */
   deviceCollected: number;
   foodCollected: number;
-  /** `deviceCollected + foodCollected` - never more than was received. */
+  accessoriesCollected: number;
+  /** `deviceCollected + foodCollected + accessoriesCollected` - never more than was received. */
   collected: number;
 
   /** What is still owed against each. */
   deviceOutstanding: number;
   foodOutstanding: number;
+  accessoriesOutstanding: number;
   outstanding: number;
 
   /**
@@ -86,6 +90,7 @@ const toPaise = (value: number): number => Math.round(value * 100) / 100;
 export function revenueSplit(booking: BookingMoney): RevenueSplit {
   const device = Math.max(0, amount(booking.deviceSubtotal));
   const food = Math.max(0, amount(booking.foodSubtotal));
+  const accessories = Math.max(0, amount(booking.accessoriesSubtotal));
 
   const discounts =
     amount(booking.subscriptionDiscount) +
@@ -94,39 +99,48 @@ export function revenueSplit(booking: BookingMoney): RevenueSplit {
     amount(booking.hourPassDiscount);
 
   /**
-   * Discounts are priced against the device charge - food is never discounted,
-   * which `npm run test:pricing` pins down. A discount bigger than the device
-   * charge is not something the pricing code should produce, but if one is ever
-   * stored the remainder has to come off the food rather than vanish, or these
-   * two stop adding up to `total_amount` and every figure built on them is out.
+   * Discounts are priced against the device charge - food and accessories are
+   * never discounted, which `npm run test:pricing` pins down. A discount bigger
+   * than the device charge spills into food, then accessories, so totalCharged
+   * still equals the net booking total.
    */
   const deviceCharged = Math.max(0, device - discounts);
-  const foodCharged = Math.max(0, food - Math.max(0, discounts - device));
-  const totalCharged = toPaise(deviceCharged + foodCharged);
+  const remainderAfterDevice = Math.max(0, discounts - device);
+  const foodCharged = Math.max(0, food - remainderAfterDevice);
+  const remainderAfterFood = Math.max(0, remainderAfterDevice - food);
+  const accessoriesCharged = Math.max(0, accessories - remainderAfterFood);
+  const totalCharged = toPaise(deviceCharged + foodCharged + accessoriesCharged);
 
   // A negative amount_paid is not a refund model this codebase has; treat it as
   // nothing received rather than letting it subtract from the day's takings.
   const received = Math.max(0, amount(booking.amountPaid));
 
-  // The slot is settled first, then the food. Ordered, not proportional: this is
-  // the order the money is actually taken in.
+  // Settled in order: device first, then food, then booking-linked accessories.
   const deviceCollected = Math.min(received, deviceCharged);
   const foodCollected = Math.min(received - deviceCollected, foodCharged);
+  const accessoriesCollected = Math.min(
+    received - deviceCollected - foodCollected,
+    accessoriesCharged
+  );
+  const collected = toPaise(deviceCollected + foodCollected + accessoriesCollected);
 
   return {
     deviceCharged: toPaise(deviceCharged),
     foodCharged: toPaise(foodCharged),
+    accessoriesCharged: toPaise(accessoriesCharged),
     totalCharged,
 
     deviceCollected: toPaise(deviceCollected),
     foodCollected: toPaise(foodCollected),
-    collected: toPaise(deviceCollected + foodCollected),
+    accessoriesCollected: toPaise(accessoriesCollected),
+    collected,
 
     deviceOutstanding: toPaise(deviceCharged - deviceCollected),
     foodOutstanding: toPaise(foodCharged - foodCollected),
-    outstanding: toPaise(totalCharged - deviceCollected - foodCollected),
+    accessoriesOutstanding: toPaise(accessoriesCharged - accessoriesCollected),
+    outstanding: toPaise(totalCharged - collected),
 
-    overpaid: toPaise(Math.max(0, received - deviceCollected - foodCollected)),
+    overpaid: toPaise(Math.max(0, received - collected)),
   };
 }
 

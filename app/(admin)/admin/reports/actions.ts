@@ -21,6 +21,7 @@ function moneyOf(booking: any): BookingMoney {
   return {
     deviceSubtotal: booking.device_subtotal,
     foodSubtotal: booking.food_subtotal,
+    accessoriesSubtotal: booking.accessories_subtotal,
     subscriptionDiscount: booking.subscription_discount,
     promoDiscount: booking.promo_discount,
     happyHourDiscount: booking.happy_hour_discount,
@@ -49,6 +50,7 @@ export async function getFoodReports(filters?: ReportFilters) {
         customer_name,
         device_subtotal,
         food_subtotal,
+        accessories_subtotal,
         subscription_discount,
         promo_discount,
         happy_hour_discount,
@@ -254,6 +256,7 @@ export async function getDeviceReports(filters?: ReportFilters) {
         customer_name,
         device_subtotal,
         food_subtotal,
+        accessories_subtotal,
         subscription_discount,
         promo_discount,
         happy_hour_discount,
@@ -507,6 +510,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
         customer_name,
         device_subtotal,
         food_subtotal,
+        accessories_subtotal,
         subscription_discount,
         promo_discount,
         happy_hour_discount,
@@ -743,13 +747,16 @@ export async function getRevenueReports(filters?: ReportFilters) {
       const split = revenueSplit(moneyOf(booking));
       const deviceRev = split.deviceCollected;
       const foodRev = split.foodCollected;
+      const bookingAccessoryRev = split.accessoriesCollected;
+      const bookingBusinessRev = deviceRev + foodRev;
 
       unallocatedRevenue += split.overpaid;
 
       totalRevenue += revenue;
-      bookingRevenue += revenue;
+      bookingRevenue += bookingBusinessRev;
       deviceRevenue += deviceRev;
       foodRevenue += foodRev;
+      accessoryRevenue += bookingAccessoryRev;
 
       // Track payment method amounts
       totalCash += Number(booking.cash_amount || 0);
@@ -766,8 +773,21 @@ export async function getRevenueReports(filters?: ReportFilters) {
           transactionCount: 0,
         };
       }
-      sourceBreakdown[source].totalRevenue += revenue;
+      sourceBreakdown[source].totalRevenue += bookingBusinessRev;
       sourceBreakdown[source].bookingCount += 1;
+      if (bookingAccessoryRev > 0) {
+        const accSource = 'snooker_accessory_sales';
+        if (!sourceBreakdown[accSource]) {
+          sourceBreakdown[accSource] = {
+            source: accSource,
+            totalRevenue: 0,
+            bookingCount: 0,
+            transactionCount: 0,
+          };
+        }
+        sourceBreakdown[accSource].totalRevenue += bookingAccessoryRev;
+        sourceBreakdown[accSource].transactionCount += 1;
+      }
 
       // Daily revenue - track booking revenue by session date
       if (!dailyRevenue[revenueDate]) {
@@ -783,6 +803,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
       }
       dailyRevenue[revenueDate].deviceRevenue += deviceRev;
       dailyRevenue[revenueDate].foodRevenue += foodRev;
+      dailyRevenue[revenueDate].accessoryRevenue += bookingAccessoryRev;
       dailyRevenue[revenueDate].totalRevenue += revenue;
     });
 
@@ -1568,6 +1589,7 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
       .select(`
         device_subtotal,
         food_subtotal,
+        accessories_subtotal,
         subscription_discount,
         promo_discount,
         happy_hour_discount,
@@ -1596,39 +1618,15 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
       return paidDate >= filters.dateFrom && paidDate <= filters.dateTo;
     });
 
-    // Calculate revenue breakdown - use actual amount paid minus discounts
-    // Revenue = what we actually receive = amount_paid (which already has discounts deducted)
     let deviceRevenue = 0;
     let foodRevenue = 0;
+    let bookingAccessoryRevenue = 0;
 
     paidBookings.forEach((b: any) => {
-      const amountPaid = Math.max(0, Number(b.amount_paid || 0) - Number(b.wallet_amount || 0));
-      const deviceSubtotal = Number(b.device_subtotal || 0);
-      const foodSubtotal = Number(b.food_subtotal || 0);
-      const subscriptionDiscount = Number(b.subscription_discount || 0);
-      const promoDiscount = Number(b.promo_discount || 0);
-      const happyHourDiscount = Number(b.happy_hour_discount || 0);
-      const totalDiscount = subscriptionDiscount + promoDiscount + happyHourDiscount +
-        Number(b.hour_pass_discount || 0);
-
-      // Discounts apply only to device revenue, not food
-      const deviceAfterDiscount = Math.max(0, deviceSubtotal - totalDiscount);
-
-      if (b.payment_status === 'partial') {
-        // For partial: amount_paid usually covers device first
-        deviceRevenue += Math.min(amountPaid, deviceAfterDiscount);
-        foodRevenue += Math.max(0, amountPaid - deviceAfterDiscount);
-      } else {
-        // Fully paid - split based on actual amount paid proportionally
-        const expectedTotal = deviceAfterDiscount + foodSubtotal;
-        if (expectedTotal > 0) {
-          deviceRevenue += (deviceAfterDiscount / expectedTotal) * amountPaid;
-          foodRevenue += (foodSubtotal / expectedTotal) * amountPaid;
-        } else {
-          deviceRevenue += amountPaid;
-          foodRevenue += 0;
-        }
-      }
+      const split = revenueSplit(moneyOf(b));
+      deviceRevenue += split.deviceCollected;
+      foodRevenue += split.foodCollected;
+      bookingAccessoryRevenue += split.accessoriesCollected;
     });
 
     const { data: eventPaymentRows, error: eventPaymentError } = await supabaseAdmin
@@ -1650,7 +1648,7 @@ export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: stri
       .lte('sale_date', filters.dateTo);
     if (accessorySalesError) throw accessorySalesError;
     const filteredAccessorySales = accessorySaleRows || [];
-    const accessoryRevenue = filteredAccessorySales.reduce(
+    const accessoryRevenue = bookingAccessoryRevenue + filteredAccessorySales.reduce(
       (sum: number, sale: any) => sum + Math.max(0, Number(sale.paid_amount || 0)), 0
     );
 

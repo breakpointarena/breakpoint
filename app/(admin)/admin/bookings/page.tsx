@@ -13,9 +13,11 @@ import { Calendar as CalendarPicker } from "@/components/ui/calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { BookingStatusBadge } from "@/components/admin/bookings/BookingStatusBadge";
 import { AttentionBadges } from "@/components/admin/bookings/AttentionBadges";
+import { BookingTotalSplit } from "@/components/admin/bookings/BookingTotalSplit";
 import { PaymentStatusBadge } from "@/components/admin/bookings/PaymentStatusBadge";
 import { BookingsGrid } from "@/components/admin/bookings/BookingsGrid";
 import { BookingDetailModal } from "@/components/admin/bookings/BookingDetailModal";
+import { UpcomingFreeSlotsModal } from "@/components/admin/bookings/UpcomingFreeSlotsModal";
 import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { CheckoutModal } from "@/components/admin/bookings/CheckoutModal";
@@ -41,7 +43,7 @@ import {
 } from "@/lib/bookings/paymentSplit";
 import { getBookingsOverview, checkInBooking, checkInBookingOnStation, getBookingStationOptions, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking } from "./actions";
 import { BreakpointLoader, BreakpointLoaderFullScreen } from "@/components/shared/BreakpointLoader";
-import { Search, Filter, Calendar, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2 } from "lucide-react";
+import { Search, Filter, Calendar, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, LogIn, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { CountUp } from "@/components/shared/CountUp";
@@ -72,6 +74,7 @@ export default function AdminBookingsPage() {
   const [liveNow, setLiveNow] = useState(() => Date.now());
   const [stats, setStats] = useState<any>(null);
   const [statsLoading, setStatsLoading] = useState(true);
+  const [freeSlotsOpen, setFreeSlotsOpen] = useState(false);
   const [accessoryInfoOpen, setAccessoryInfoOpen] = useState(false);
   const [accessoryInfoPinned, setAccessoryInfoPinned] = useState(false);
   const accessoryCloseTimerRef = useRef<number | null>(null);
@@ -143,6 +146,7 @@ export default function AdminBookingsPage() {
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [openFoodModal, setOpenFoodModal] = useState(false);
+  const [openAccessoryModal, setOpenAccessoryModal] = useState(false);
   const [cancelTarget, setCancelTarget] = useState<any>(null);
   /** The waiting walk-in about to be started, while the dialog is open. */
   const [checkInTarget, setCheckInTarget] = useState<any>(null);
@@ -404,6 +408,7 @@ export default function AdminBookingsPage() {
     setSelectedBooking(null);
     setParticipantBillingBookingId(null);
     setOpenFoodModal(false);
+    setOpenAccessoryModal(false);
     // Reload data when closing booking detail modal
     refreshAll();
   };
@@ -949,6 +954,7 @@ export default function AdminBookingsPage() {
       return sum + Math.max(0, deviceSubtotal - discount);
     }, 0));
     const totalFood = roundToTwo(sorted.reduce((sum, b) => sum + Number(b.food_subtotal || 0), 0));
+    const totalAccessories = roundToTwo(sorted.reduce((sum, b) => sum + Number(b.accessories_subtotal || 0), 0));
 
     // Check for back-to-back bookings
     let hasBackToBack = false;
@@ -977,6 +983,7 @@ export default function AdminBookingsPage() {
       totalAmount,
       totalDevice,
       totalFood,
+      totalAccessories,
       hasBackToBack,
       earliestBooking: sorted[0] // Now returns most recent booking (sorted desc)
     };
@@ -1003,7 +1010,8 @@ export default function AdminBookingsPage() {
       checkOutTarget ||
       pendingPaymentModal.open ||
       cancelTarget ||
-      deleteTarget
+      deleteTarget ||
+      freeSlotsOpen
   );
   const showFullPageLoader =
     !hasOpenModal &&
@@ -1022,7 +1030,15 @@ export default function AdminBookingsPage() {
           <h1 className="text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
           <p className="text-description font-medium mt-1">View and manage all customer bookings</p>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <Button
+            onClick={() => setFreeSlotsOpen(true)}
+            variant="outline"
+            className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary font-black uppercase text-xs h-10 px-4"
+          >
+            <Clock className="h-4 w-4 mr-2" />
+            Free Slots
+          </Button>
           <Button
             onClick={handleRefresh}
             disabled={loading}
@@ -1482,6 +1498,11 @@ export default function AdminBookingsPage() {
             setSelectedBooking(booking);
             setOpenFoodModal(true);
           }}
+          onAddAccessory={(booking) => {
+            setSelectedBooking(booking);
+            setOpenAccessoryModal(true);
+          }}
+          onPlannedEndSaved={() => refreshAll()}
           onCheckoutBilling={handleCheckoutBillingClick}
           isPending={isPending}
           busyBookingAction={busyBookingAction}
@@ -1624,24 +1645,36 @@ export default function AdminBookingsPage() {
                           {isSingleBooking ? (
                             firstSlot ? (
                               <>
-                                <p className="text-sm font-bold text-data-visible">
-                                  {new Date(firstSlot.slot_date).toLocaleDateString()}
-                                </p>
-                                <p className="text-sm-readable text-secondary-content">
-                                  <BookingTimingCell booking={firstBooking} slot={firstSlot} />
-                                </p>
+                                {!firstBooking.billed_on_actual_time && (
+                                  <p className="text-sm font-bold text-data-visible">
+                                    {new Date(firstSlot.slot_date).toLocaleDateString()}
+                                  </p>
+                                )}
+                                <div className="text-sm-readable text-secondary-content">
+                                  <BookingTimingCell
+                                    booking={firstBooking}
+                                    slot={firstSlot}
+                                    onPlannedEndSaved={() => refreshAll()}
+                                  />
+                                </div>
                               </>
                             ) : (
                               <>
-                                <p className="text-sm font-bold text-data-visible">
-                                  {new Date(firstBooking.created_at).toLocaleDateString()}
-                                </p>
-                                <p className="text-sm-readable text-secondary-content">
+                                {!firstBooking.billed_on_actual_time && (
+                                  <p className="text-sm font-bold text-data-visible">
+                                    {new Date(firstBooking.created_at).toLocaleDateString()}
+                                  </p>
+                                )}
+                                <div className="text-sm-readable text-secondary-content">
                                   {/* A walk-in waiting for check-in has no slot yet, so this
                                       is the only row that ever shows its creation time - and
                                       it says so rather than passing it off as a start time. */}
-                                  <BookingTimingCell booking={firstBooking} slot={null} />
-                                </p>
+                                  <BookingTimingCell
+                                    booking={firstBooking}
+                                    slot={null}
+                                    onPlannedEndSaved={() => refreshAll()}
+                                  />
+                                </div>
                               </>
                             )
                           ) : (
@@ -1650,16 +1683,11 @@ export default function AdminBookingsPage() {
                         </td>
                         <td className="py-4 px-4">
                           <p className="text-sm font-black text-date-visible">₹{formatCurrency(group.totalAmount)}</p>
-                          <div className="flex flex-col gap-0.5 mt-1">
-                            <p className="text-min text-secondary-content">
-                              Games: ₹{formatCurrency(group.totalDevice)}
-                            </p>
-                            {group.totalFood > 0 && (
-                              <p className="text-min text-secondary-content">
-                                Food: ₹{formatCurrency(group.totalFood)}
-                              </p>
-                            )}
-                          </div>
+                          <BookingTotalSplit
+                            deviceAmount={group.totalDevice}
+                            foodAmount={group.totalFood}
+                            accessoriesAmount={group.totalAccessories}
+                          />
                         </td>
                         <td className="py-4 px-4">
                           {isSingleBooking ? (
@@ -1738,18 +1766,32 @@ export default function AdminBookingsPage() {
                                 (firstBooking.status === "confirmed" ||
                                   firstBooking.status === "checked_in" ||
                                   firstBooking.status === "completed") && (
-                                <Button
-                                  size="sm"
-                                  variant="ghost"
-                                  onClick={() => {
-                                    setSelectedBooking(firstBooking);
-                                    setOpenFoodModal(true);
-                                  }}
-                                  className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
-                                  title="Add Food"
-                                >
-                                  <UtensilsCrossed className="h-4 w-4" />
-                                </Button>
+                                <>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                      setSelectedBooking(firstBooking);
+                                      setOpenAccessoryModal(true);
+                                    }}
+                                    className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
+                                    title="Add Accessories"
+                                  >
+                                    <ShoppingBag className="h-4 w-4" />
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => {
+                                      setSelectedBooking(firstBooking);
+                                      setOpenFoodModal(true);
+                                    }}
+                                    className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                    title="Add Food"
+                                  >
+                                    <UtensilsCrossed className="h-4 w-4" />
+                                  </Button>
+                                </>
                               )}
                               {/* Still reachable once a session is checked out and owes money. */}
                               {(firstBooking.status === "confirmed" ||
@@ -1840,29 +1882,30 @@ export default function AdminBookingsPage() {
                               </p>
                             </td>
                             <td className="py-3 px-4">
-                              <p className="text-sm font-bold text-date-visible">
-                                {deviceSlot?.slot_date
-                                  ? new Date(deviceSlot.slot_date).toLocaleDateString()
-                                  : booking.checked_in_at
-                                    ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString()
-                                    : new Date(booking.created_at).toLocaleDateString()}
-                              </p>
-                              <p className="text-sm-readable text-secondary-content">
-                                <BookingTimingCell booking={booking} slot={deviceSlot} />
-                              </p>
+                              {!booking.billed_on_actual_time && (
+                                <p className="text-sm font-bold text-date-visible">
+                                  {deviceSlot?.slot_date
+                                    ? new Date(deviceSlot.slot_date).toLocaleDateString()
+                                    : booking.checked_in_at
+                                      ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString()
+                                      : new Date(booking.created_at).toLocaleDateString()}
+                                </p>
+                              )}
+                              <div className="text-sm-readable text-secondary-content">
+                                <BookingTimingCell
+                                  booking={booking}
+                                  slot={deviceSlot}
+                                  onPlannedEndSaved={() => refreshAll()}
+                                />
+                              </div>
                             </td>
                             <td className="py-3 px-4">
                               <p className="text-sm font-black text-data-visible">₹{formatCurrency(liveEstimate?.totalAmount ?? booking.total_amount)}</p>
-                              <div className="flex flex-col gap-0.5 mt-1">
-                                <p className="text-min text-secondary-content">
-                                  Games: ₹{formatCurrency(Math.max(0, (liveEstimate?.deviceSubtotal ?? Number(booking.device_subtotal || 0)) - (Number(booking.subscription_discount || 0) + Number(booking.promo_discount || 0) + Number(booking.happy_hour_discount || 0) + Number(booking.hour_pass_discount || 0))))}
-                                </p>
-                                {booking.food_subtotal > 0 && (
-                                  <p className="text-min text-secondary-content">
-                                    Food: ₹{formatCurrency(booking.food_subtotal)}
-                                  </p>
-                                )}
-                              </div>
+                              <BookingTotalSplit
+                                deviceAmount={Math.max(0, (liveEstimate?.deviceSubtotal ?? Number(booking.device_subtotal || 0)) - (Number(booking.subscription_discount || 0) + Number(booking.promo_discount || 0) + Number(booking.happy_hour_discount || 0) + Number(booking.hour_pass_discount || 0)))}
+                                foodAmount={Number(booking.food_subtotal || 0)}
+                                accessoriesAmount={Number(booking.accessories_subtotal || 0)}
+                              />
                             </td>
                             <td className="py-3 px-4">
                               <PaymentStatusBadge
@@ -1932,18 +1975,32 @@ export default function AdminBookingsPage() {
                                   (booking.status === "confirmed" ||
                                     booking.status === "checked_in" ||
                                     booking.status === "completed") && (
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setSelectedBooking(booking);
-                                      setOpenFoodModal(true);
-                                    }}
-                                    className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
-                                    title="Add Food"
-                                  >
-                                    <UtensilsCrossed className="h-4 w-4" />
-                                  </Button>
+                                  <>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelectedBooking(booking);
+                                        setOpenAccessoryModal(true);
+                                      }}
+                                      className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
+                                      title="Add Accessories"
+                                    >
+                                      <ShoppingBag className="h-4 w-4" />
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelectedBooking(booking);
+                                        setOpenFoodModal(true);
+                                      }}
+                                      className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                      title="Add Food"
+                                    >
+                                      <UtensilsCrossed className="h-4 w-4" />
+                                    </Button>
+                                  </>
                                 )}
                                 {/* Still reachable once a session is checked out and owes money. */}
                                 {(booking.status === "confirmed" ||
@@ -2018,6 +2075,7 @@ export default function AdminBookingsPage() {
           refreshAll();
         }}
         openFoodModalDirectly={openFoodModal}
+        openAccessoryModalDirectly={openAccessoryModal}
         openSharedParticipantBilling={participantBillingBookingId === selectedBooking?.id}
         onPendingPayment={async (bookingId, balanceDue, bookingNumber) => {
           // Show the pending payment modal (from checkout attempt)
@@ -2436,6 +2494,12 @@ export default function AdminBookingsPage() {
         loading={isPending}
         target={checkOutTarget}
         onConfirm={confirmWalkInCheckOut}
+      />
+
+      <UpcomingFreeSlotsModal
+        open={freeSlotsOpen}
+        onClose={() => setFreeSlotsOpen(false)}
+        onBookWalkIn={() => router.push("/admin/bookings/walk-in")}
       />
     </div>
   );

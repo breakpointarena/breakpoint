@@ -28,6 +28,7 @@ export interface LiveSessionBooking {
   walk_in_player_count?: number | null;
   device_subtotal?: number | string | null;
   food_subtotal?: number | string | null;
+  accessories_subtotal?: number | string | null;
   subscription_discount?: number | string | null;
   promo_discount?: number | string | null;
   happy_hour_discount?: number | string | null;
@@ -89,6 +90,7 @@ export function fixedBookingCheckoutEstimate(
   const deviceSubtotal = Math.max(0, round2(baseDevice + baseExtraPlayers + extensionAmount));
 
   const foodSubtotal = Number(booking.food_subtotal || 0);
+  const accessoriesSubtotal = Number(booking.accessories_subtotal || 0);
   const discounts =
     Number(booking.subscription_discount || 0) +
     Number(booking.promo_discount || 0) +
@@ -99,7 +101,7 @@ export function fixedBookingCheckoutEstimate(
     playedMinutes: playedMinutes({ startedAt, endedAt: checkoutAt }),
     deviceSubtotal,
     extensionAmount,
-    totalAmount: Math.max(0, round2(deviceSubtotal + foodSubtotal - discounts)),
+    totalAmount: Math.max(0, round2(deviceSubtotal + foodSubtotal + accessoriesSubtotal - discounts)),
   };
 }
 
@@ -159,6 +161,7 @@ export function liveSessionEstimate(
   }
 
   const foodSubtotal = Number(booking.food_subtotal || 0);
+  const accessoriesSubtotal = Number(booking.accessories_subtotal || 0);
   const discounts =
     Number(booking.subscription_discount || 0) +
     Number(booking.promo_discount || 0) +
@@ -167,6 +170,6 @@ export function liveSessionEstimate(
   return {
     playedMinutes: playedMinutesForEstimate,
     deviceSubtotal,
-    totalAmount: Math.max(0, round2(deviceSubtotal + foodSubtotal - discounts)),
+    totalAmount: Math.max(0, round2(deviceSubtotal + foodSubtotal + accessoriesSubtotal - discounts)),
   };
 }

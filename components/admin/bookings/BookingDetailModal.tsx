@@ -19,7 +19,7 @@ import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { SessionTimeline } from "./SessionTimeline";
 import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkInBooking, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { getBookingDetails, checkInBooking, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -29,7 +29,7 @@ import { QRCodeSVG } from "qrcode.react";
 import {
   User, Phone, Mail, Calendar, Clock, IndianRupee, Pencil, X,
   Loader2, CheckCircle2, LogIn, LogOut, Undo2,
-  UtensilsCrossed, QrCode, MapPin, Gamepad2, Plus, Minus, Search, Filter, Trash2, Play, Pause, UserPlus, ChevronDown, Info
+  UtensilsCrossed, ShoppingBag, QrCode, MapPin, Gamepad2, Plus, Minus, Search, Filter, Trash2, Play, Pause, UserPlus, ChevronDown, Info
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -63,6 +63,7 @@ interface BookingDetailModalProps {
   onClose: () => void;
   onUpdate?: () => void;
   openFoodModalDirectly?: boolean;
+  openAccessoryModalDirectly?: boolean;
   openSharedParticipantBilling?: boolean;
   onPendingPayment?: (bookingId: string, balanceDue: number, bookingNumber: string) => void;
   /**
@@ -80,7 +81,7 @@ interface BookingDetailModalProps {
   headerSlot?: React.ReactNode;
 }
 
-export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoodModalDirectly, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
+export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoodModalDirectly, openAccessoryModalDirectly, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
   const [booking, setBooking] = useState<any>(null);
   const participantBillingOpenedForRef = useRef<string | null>(null);
   const isFinalizedSharedPlayBilling = Boolean(
@@ -97,6 +98,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [menuItems, setMenuItems] = useState<any[]>([]);
   const [selectedFoodItems, setSelectedFoodItems] = useState<Record<string, number>>({});
   const [foodParticipantId, setFoodParticipantId] = useState("");
+  const [addAccessoryModalOpen, setAddAccessoryModalOpen] = useState(false);
+  const [shopAccessories, setShopAccessories] = useState<any[]>([]);
+  const [selectedAccessories, setSelectedAccessories] = useState<Record<string, number>>({});
+  const [accessoryParticipantId, setAccessoryParticipantId] = useState("");
+  const [accessoryPlayerName, setAccessoryPlayerName] = useState("");
+  const [accessorySearchQuery, setAccessorySearchQuery] = useState("");
+  const [selectedAccessoryCategory, setSelectedAccessoryCategory] = useState<string>("All");
+  const [accessoryItemToRemove, setAccessoryItemToRemove] = useState<any>(null);
+  const [removingAccessoryItem, setRemovingAccessoryItem] = useState(false);
   const [participantCheckoutQuote, setParticipantCheckoutQuote] = useState<any>(null);
   const [participantCheckoutCashAmount, setParticipantCheckoutCashAmount] = useState("0");
   const [participantCheckoutUpiAmount, setParticipantCheckoutUpiAmount] = useState("0");
@@ -195,7 +205,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       if (!participant.checked_out_at) return [];
       const foodItems = (booking.booking_food_items || []).filter((item: any) => item.participant_id === participant.id);
       const foodAmount = roundToTwo(foodItems.reduce((sum: number, item: any) => sum + Number(item.line_total || 0), 0));
-      const chargeAmount = Number(participant.charge_amount ?? Number(participant.billed_amount || 0) + foodAmount);
+      const accessoryItems = (booking.booking_accessory_items || []).filter((item: any) => item.participant_id === participant.id);
+      const accessoriesAmount = roundToTwo(accessoryItems.reduce((sum: number, item: any) => sum + Number(item.line_total || 0), 0));
+      const chargeAmount = Number(participant.charge_amount ?? Number(participant.billed_amount || 0) + foodAmount + accessoriesAmount);
       const paidAmount = Number(participant.settled_amount || 0);
       const balanceDue = roundToTwo(Math.max(0, chargeAmount - paidAmount));
       if (balanceDue < 0.01) return [];
@@ -215,7 +227,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         paidAmount,
         deviceAmount: Number(participant.billed_amount || 0),
         foodAmount,
+        accessoriesAmount,
         foodItems,
+        accessoryItems,
         walletBalance: 0,
         manualDiscount: 0,
       }];
@@ -238,6 +252,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [foodSearchQuery, setFoodSearchQuery] = useState("");
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const foodCategoryList = Array.from(new Set(menuItems.map((item: any) => item.category as string)));
+  const accessoryCategoryList = Array.from(new Set(shopAccessories.map((item: any) => item.category as string)));
   /**
    * The fetch only starts in the effect below, i.e. after the first paint, so
    * without this the first render has `loading === false` and `booking === null`
@@ -337,6 +352,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     setEditingPlannedEnd(false);
     setPlannedEndDraft("");
     await loadBookingDetails();
+    onUpdate?.();
   };
 
   useEffect(() => {
@@ -346,6 +362,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       setHasLoaded(false);
       loadBookingDetails();
       loadMenuItems();
+      loadShopAccessories();
       loadSharedPlayCustomers();
       if (openFoodModalDirectly) {
         setFoodParticipantId("");
@@ -353,8 +370,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         setSelectedCategory("All");
         setAddFoodModalOpen(true);
       }
+      if (openAccessoryModalDirectly) {
+        setAccessoryParticipantId("");
+        setAccessoryPlayerName("");
+        setAccessorySearchQuery("");
+        setSelectedAccessoryCategory("All");
+        setAddAccessoryModalOpen(true);
+      }
     }
-  }, [open, bookingId, openFoodModalDirectly]);
+  }, [open, bookingId, openFoodModalDirectly, openAccessoryModalDirectly]);
 
   useEffect(() => {
     if (!open || booking?.billed_on_actual_time !== true || booking.status !== "checked_in") return;
@@ -372,6 +396,16 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     const firstEligible = foodEligibleParticipants[0];
     if (firstEligible) setFoodParticipantId(firstEligible.id);
   }, [addFoodModalOpen, booking?.shared_play_enabled, foodEligibleParticipants, foodParticipantId]);
+
+  useEffect(() => {
+    if (!addAccessoryModalOpen) return;
+    if (booking?.shared_play_enabled && !accessoryParticipantId) {
+      const firstEligible = foodEligibleParticipants[0];
+      if (firstEligible) setAccessoryParticipantId(firstEligible.id);
+    } else if (!booking?.shared_play_enabled && !accessoryPlayerName && booking?.customer_name) {
+      setAccessoryPlayerName(booking.customer_name);
+    }
+  }, [addAccessoryModalOpen, booking?.shared_play_enabled, booking?.customer_name, foodEligibleParticipants, accessoryParticipantId, accessoryPlayerName]);
 
   const loadBookingDetails = async () => {
     if (!bookingId) return;
@@ -415,6 +449,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       // Filter only available items
       const availableItems = result.menuItems.filter((item: any) => item.status === "available");
       setMenuItems(availableItems);
+    }
+  };
+
+  const loadShopAccessories = async () => {
+    const result = await getAvailableShopAccessories();
+    if (result.success) {
+      setShopAccessories(result.accessories || []);
     }
   };
 
@@ -482,6 +523,56 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     setFoodSearchQuery("");
     setSelectedCategory("All");
     setAddFoodModalOpen(true);
+  };
+
+  const openAccessoryPicker = () => {
+    const firstEligible = foodEligibleParticipants[0];
+    setAccessoryParticipantId(booking?.shared_play_enabled ? firstEligible?.id || "" : "");
+    setAccessoryPlayerName(booking?.shared_play_enabled ? "" : booking?.customer_name || "");
+    setSelectedAccessories({});
+    setAccessorySearchQuery("");
+    setSelectedAccessoryCategory("All");
+    setAddAccessoryModalOpen(true);
+  };
+
+  const handleAddAccessoryItems = async () => {
+    if (!bookingId || Object.keys(selectedAccessories).length === 0) {
+      toast.error("Please select at least one accessory");
+      return;
+    }
+    if (booking?.shared_play_enabled && !accessoryParticipantId) {
+      toast.error("Choose which playing participant is taking this accessory");
+      return;
+    }
+
+    setActionLoading(true);
+    const items = Object.entries(selectedAccessories)
+      .filter(([_, qty]) => qty > 0)
+      .map(([accessoryId, quantity]) => ({
+        accessoryId,
+        quantity,
+        participantId: booking?.shared_play_enabled ? accessoryParticipantId : null,
+        playerName: booking?.shared_play_enabled ? null : accessoryPlayerName.trim() || null,
+      }));
+
+    const result = await addAccessoryToBooking(bookingId, items);
+    if (result.success) {
+      toast.success("Accessories added to booking!");
+      setSelectedAccessories({});
+      setAccessorySearchQuery("");
+      setSelectedAccessoryCategory("All");
+      setAddAccessoryModalOpen(false);
+      if (openAccessoryModalDirectly) {
+        onClose();
+      } else {
+        loadBookingDetails();
+        loadShopAccessories();
+        onUpdate?.();
+      }
+    } else {
+      toast.error("Failed to add accessories", { description: result.error });
+    }
+    setActionLoading(false);
   };
 
   const handleOpenParticipantCheckout = async (participantId: string) => {
@@ -914,6 +1005,26 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     }
 
     setRemovingFoodItem(false);
+  };
+
+  const handleRemoveAccessoryItem = async () => {
+    if (!bookingId || !accessoryItemToRemove) return;
+    setRemovingAccessoryItem(true);
+
+    const result = await removeAccessoryItemFromBooking(bookingId, accessoryItemToRemove.id);
+    if (result.success) {
+      toast.success(`${accessoryItemToRemove.item_name} removed`, {
+        description: `New total: ₹${Number(result.newTotal || 0).toLocaleString("en-IN")}`
+      });
+      setAccessoryItemToRemove(null);
+      loadBookingDetails();
+      loadShopAccessories();
+      onUpdate?.();
+    } else {
+      toast.error("Could not remove accessory", { description: result.error });
+    }
+
+    setRemovingAccessoryItem(false);
   };
 
   const handleIncreaseFoodItem = async (item: any) => {
@@ -1490,7 +1601,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       Number(booking?.promo_discount || 0) +
       Number(booking?.happy_hour_discount || 0) +
       Number(booking?.hour_pass_discount || 0);
-    const liveTotal = liveDeviceTotal + Number(booking?.food_subtotal || 0) - discounts;
+    const liveTotal =
+      liveDeviceTotal +
+      Number(booking?.food_subtotal || 0) +
+      Number(booking?.accessories_subtotal || 0) -
+      discounts;
     return Math.max(0, Number((liveTotal - Number(booking?.amount_paid || 0)).toFixed(2)));
   })();
 
@@ -2102,13 +2217,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             (total: number, item: any) => total + (item.participant_id === participant?.id ? Number(item.line_total || 0) : 0),
                             0
                           );
+                          const participantAccessoriesAmount = (booking.booking_accessory_items || []).reduce(
+                            (total: number, item: any) => total + (item.participant_id === participant?.id ? Number(item.line_total || 0) : 0),
+                            0
+                          );
                           // `charge_amount` is persisted when a participant checks out;
                           // before then it can be its database default (0), which must
                           // not hide the live play and food estimate shown above.
                           const hasFinalCharge = booking.status === "completed" || Boolean(participant?.checked_out_at);
                           const participantChargeAmount = hasFinalCharge && participant?.charge_amount != null
                             ? Number(participant.charge_amount)
-                            : participantPlayAmount + participantFoodAmount;
+                            : participantPlayAmount + participantFoodAmount + participantAccessoriesAmount;
                           const participantPaidAmount = Number(participant?.settled_amount || 0);
                           const participantBalanceDue = roundToTwo(Math.max(0, participantChargeAmount - participantPaidAmount));
                           return (
@@ -2177,6 +2296,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     <div className="space-y-2 text-sm">
                                       <div className="flex justify-between gap-4"><span className="text-secondary-content">Play time</span><span className="font-semibold">&#8377;{participantPlayAmount.toFixed(2)}</span></div>
                                       <div className="flex justify-between gap-4"><span className="text-secondary-content">Food &amp; beverages</span><span className="font-semibold">&#8377;{participantFoodAmount.toFixed(2)}</span></div>
+                                      {participantAccessoriesAmount > 0 && (
+                                        <div className="flex justify-between gap-4"><span className="text-secondary-content">Accessories</span><span className="font-semibold">&#8377;{participantAccessoriesAmount.toFixed(2)}</span></div>
+                                      )}
                                       <div className="flex justify-between gap-4 border-t border-[#3f3f46] pt-2"><span className="text-white font-semibold">Total</span><span className="text-primary font-black">&#8377;{participantChargeAmount.toFixed(2)}</span></div>
                                     </div>
                                   </PopoverContent>
@@ -2562,6 +2684,72 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 )}
               </Card>
 
+              {/* Snooker Accessories */}
+              <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
+                <div className="flex justify-between items-center border-b border-[#27272a] pb-3 mb-2">
+                  <h3 className="text-section-header flex items-center gap-2">
+                    <ShoppingBag className="h-5 w-5 text-violet-400" />
+                    Snooker Accessories
+                  </h3>
+                  {canEditBilling && (
+                    <Button
+                      onClick={openAccessoryPicker}
+                      size="sm"
+                      className="bg-violet-500 hover:bg-violet-400 text-white font-black uppercase text-xs h-9 px-4"
+                    >
+                      <Plus className="h-4 w-4 mr-1" />
+                      Add Accessories
+                    </Button>
+                  )}
+                </div>
+                {booking.booking_accessory_items && booking.booking_accessory_items.length > 0 ? (
+                  <div className="space-y-3">
+                    {booking.booking_accessory_items.map((item: any) => {
+                      const assigneeName =
+                        (item.participant_id &&
+                          booking.shared_play_participants?.find((p: any) => p.id === item.participant_id)?.name) ||
+                        item.player_name ||
+                        null;
+                      return (
+                        <div key={item.id} className="flex justify-between items-center p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg hover:border-violet-500/30 transition-colors">
+                          <div className="flex-1 min-w-0">
+                            <p className="text-base font-bold text-white mb-0.5">{item.item_name}</p>
+                            <div className="flex flex-wrap items-center gap-2 text-sm-enhanced text-secondary-content">
+                              <span>Qty: <span className="font-bold text-white">{item.quantity}</span></span>
+                              <span>× ₹{Number(item.unit_price).toLocaleString("en-IN")}</span>
+                              {assigneeName && (
+                                <span className="text-xs font-semibold text-violet-300">
+                                  · Player: {assigneeName}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-3">
+                            <p className="text-lg font-black text-violet-300">
+                              ₹{Number(item.line_total).toLocaleString("en-IN")}
+                            </p>
+                            {item.removable && canEditBilling && (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setAccessoryItemToRemove(item)}
+                                disabled={removingAccessoryItem}
+                                className="h-9 w-9 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                                title={`Remove ${item.item_name}`}
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-sm-enhanced text-center py-4">No accessories added yet</p>
+                )}
+              </Card>
+
               {/* Payment Summary - Detailed Breakdown */}
               <Card className="bg-gradient-to-br from-[#0a0a0a] via-zinc-950 to-[#0a0a0a] border-2 border-primary/30 p-6 shadow-[0_0_30px_rgba(184,134,11,0.2)]">
                 <h3 className="text-section-header text-primary mb-5 flex items-center gap-2">
@@ -2625,14 +2813,18 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       : isLiveStandardSession
                         ? standardLivePricing.deviceSubtotal
                       : Number(booking.device_subtotal);
-                    const calculatedSubtotal = liveDeviceSubtotal + Number(booking.food_subtotal);
+                    const calculatedSubtotal =
+                      liveDeviceSubtotal +
+                      Number(booking.food_subtotal || 0) +
+                      Number(booking.accessories_subtotal || 0);
 
                     // Calculate total (subtract all discounts)
                     const calculatedTotal = calculatedSubtotal -
                       Number(booking.subscription_discount || 0) -
                       Number(booking.promo_discount || 0) -
                       Number(booking.happy_hour_discount || 0) -
-                      Number(booking.hour_pass_discount || 0);
+                      Number(booking.hour_pass_discount || 0) -
+                      Number(booking.manual_discount || 0);
 
                     return (
                       <>
@@ -2668,6 +2860,26 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                               <div key={item.id} className="flex items-center justify-between text-sm">
                                 <span className="text-secondary-content font-medium">
                                   {item.item_name} x{item.quantity}
+                                </span>
+                                <span className="text-muted-content font-semibold">₹{item.line_total}</span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {Number(booking.accessories_subtotal || 0) > 0 && (
+                          <div className="flex items-center justify-between py-3 border-b border-zinc-800">
+                            <span className="text-secondary-content font-semibold text-base">Accessories:</span>
+                            <span className="text-white font-bold text-lg">₹{Number(booking.accessories_subtotal).toFixed(2)}</span>
+                          </div>
+                        )}
+
+                        {booking.booking_accessory_items && booking.booking_accessory_items.length > 0 && (
+                          <div className="ml-4 space-y-2 py-3 border-b border-zinc-800">
+                            {booking.booking_accessory_items.map((item: any) => (
+                              <div key={item.id} className="flex items-center justify-between text-sm">
+                                <span className="text-secondary-content font-medium">
+                                  {item.item_name} x{item.quantity}{item.player_name ? ` (${item.player_name})` : ""}
                                 </span>
                                 <span className="text-muted-content font-semibold">₹{item.line_total}</span>
                               </div>
@@ -3269,6 +3481,248 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         </DialogContent>
       </Dialog>
 
+      {/* Add Accessories Modal */}
+      <Dialog open={addAccessoryModalOpen} onOpenChange={(val) => {
+        setAddAccessoryModalOpen(val);
+        if (!val) {
+          setSelectedAccessories({});
+          setAccessoryParticipantId("");
+          setAccessorySearchQuery("");
+          setSelectedAccessoryCategory("All");
+          if (openAccessoryModalDirectly) {
+            onClose();
+          }
+        }
+      }}>
+        <DialogContent className="bg-[var(--surface)] border-[#27272a] text-white max-w-2xl max-h-[90vh] p-0 overflow-hidden flex flex-col">
+          <DialogHeader className="p-6 pb-4 flex-shrink-0">
+            <DialogTitle className="text-xl font-black uppercase tracking-tight flex items-center gap-2">
+              <ShoppingBag className="h-5 w-5 text-violet-400" />
+              Add Snooker Accessories
+            </DialogTitle>
+          </DialogHeader>
+
+          {booking?.shared_play_enabled ? (
+            <div className="px-6 pb-4">
+              <Label className="mb-2 block text-xs font-bold uppercase text-secondary-content">
+                Assign accessory to playing participant
+              </Label>
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Assign accessory to playing participant">
+                {foodEligibleParticipants.map((participant: any) => {
+                  const selected = accessoryParticipantId === participant.id;
+                  const linkedCustomerLabel =
+                    participant.customer?.name &&
+                    participant.customer.name.trim().toLowerCase() !== participant.name.trim().toLowerCase()
+                      ? ` (${participant.customer.name})`
+                      : "";
+                  return (
+                    <button
+                      key={participant.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() => setAccessoryParticipantId(participant.id)}
+                      className={`rounded-md border px-3 py-2 text-sm font-bold transition-colors ${selected
+                        ? "border-violet-400 bg-violet-500 text-white"
+                        : "border-[#3f3f46] bg-[var(--background)] text-secondary-content hover:border-violet-400/50 hover:text-white"
+                      }`}
+                    >
+                      {participant.name}{linkedCustomerLabel}
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="mt-1 text-[11px] text-secondary-content">
+                {booking.status === "completed"
+                  ? "The accessory cost will be added to this participant’s final bill."
+                  : "The accessory cost will be added to this participant’s checkout."}
+              </p>
+            </div>
+          ) : (
+            <div className="px-6 pb-4 space-y-2">
+              <Label htmlFor="accessory-player-name" className="block text-xs font-bold uppercase text-secondary-content">
+                Player name in this booking
+              </Label>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  booking?.customer_name,
+                  ...(booking?.shared_play_participants || []).map((p: any) => p.name),
+                ]
+                  .filter((value, index, self) => Boolean(value) && self.indexOf(value) === index)
+                  .map((name: string) => {
+                    const selected = accessoryPlayerName.trim().toLowerCase() === name.trim().toLowerCase();
+                    return (
+                      <button
+                        key={name}
+                        type="button"
+                        onClick={() => setAccessoryPlayerName(name)}
+                        className={`rounded-md border px-2.5 py-1 text-xs font-bold transition-colors ${selected
+                          ? "border-violet-400 bg-violet-500/20 text-violet-200"
+                          : "border-[#3f3f46] bg-[var(--background)] text-secondary-content hover:border-violet-400/50 hover:text-white"
+                        }`}
+                      >
+                        {name}
+                      </button>
+                    );
+                  })}
+              </div>
+              <Input
+                id="accessory-player-name"
+                type="text"
+                value={accessoryPlayerName}
+                onChange={(e) => setAccessoryPlayerName(e.target.value)}
+                placeholder="Enter playing person's name (optional)"
+                maxLength={80}
+                className="bg-[var(--background)] border-[#27272a] text-white placeholder:text-muted-content focus:border-violet-400/50"
+              />
+            </div>
+          )}
+
+          <div className="space-y-3 px-6 pb-4 border-b border-[#27272a] flex-shrink-0">
+            <div className="relative">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-content" />
+              <Input
+                type="text"
+                placeholder="Search snooker accessories..."
+                value={accessorySearchQuery}
+                onChange={(e) => setAccessorySearchQuery(e.target.value)}
+                className="pl-10 bg-[var(--background)] border-[#27272a] text-white placeholder:text-muted-content focus:border-violet-400/50"
+              />
+            </div>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              <Filter className="h-4 w-4 text-muted-content" />
+              {["All", ...accessoryCategoryList].map((category) => (
+                <button
+                  key={category}
+                  type="button"
+                  onClick={() => setSelectedAccessoryCategory(category)}
+                  className={`px-3 py-1.5 text-xs font-bold rounded-md transition-all ${selectedAccessoryCategory === category
+                    ? "bg-violet-500 text-white"
+                    : "bg-[var(--background)] text-muted-content hover:text-white border border-[#27272a] hover:border-violet-400/30"
+                  }`}
+                >
+                  {category}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex-1 overflow-y-auto px-6">
+            <div className="space-y-4 py-4">
+              {accessoryCategoryList.map((category) => {
+                const categoryItems = shopAccessories.filter((item) => {
+                  const matchesCategory = selectedAccessoryCategory === "All" || item.category === selectedAccessoryCategory;
+                  const matchesSearch = accessorySearchQuery === "" ||
+                    item.name.toLowerCase().includes(accessorySearchQuery.toLowerCase());
+                  return item.category === category && matchesCategory && matchesSearch;
+                });
+
+                if (categoryItems.length === 0) return null;
+
+                return (
+                  <div key={category} className="space-y-3">
+                    <h4 className="text-label-enhanced border-b border-[#27272a] pb-2">
+                      {category}
+                    </h4>
+                    <div className="grid gap-3">
+                      {categoryItems.map((item) => {
+                        const qty = selectedAccessories[item.id] || 0;
+                        const stock = Number(item.stock_quantity || 0);
+                        return (
+                          <div key={item.id} className="flex items-center justify-between p-4 bg-[var(--background)] border border-[#27272a] rounded-xl hover:border-violet-400/30 transition-colors">
+                            <div>
+                              <p className="font-bold text-white text-base">{item.name}</p>
+                              <p className="text-sm font-black text-violet-300 mt-0.5">₹{Number(item.price).toLocaleString("en-IN")}</p>
+                              <p className={`text-xs mt-1 font-medium ${stock <= 0 ? "text-red-400" : stock <= 3 ? "text-amber-400" : "text-secondary-content"}`}>
+                                {stock <= 0 ? "Out of stock" : `${stock} in stock`}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={qty <= 0}
+                                onClick={() => {
+                                  const nextQty = Math.max(0, qty - 1);
+                                  const next = { ...selectedAccessories };
+                                  if (nextQty === 0) delete next[item.id];
+                                  else next[item.id] = nextQty;
+                                  setSelectedAccessories(next);
+                                }}
+                                className="h-10 w-10 p-0 border-[#27272a]"
+                              >
+                                <Minus className="h-4 w-4" />
+                              </Button>
+                              <span className="w-8 text-center font-black text-white">{qty}</span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={qty >= stock}
+                                onClick={() => setSelectedAccessories({ ...selectedAccessories, [item.id]: qty + 1 })}
+                                className="h-10 w-10 p-0 bg-violet-500 hover:bg-violet-400 text-white"
+                              >
+                                <Plus className="h-4 w-4" />
+                              </Button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {shopAccessories.length === 0 && (
+                <p className="text-center text-muted-content py-8">No snooker accessories available</p>
+              )}
+
+              {shopAccessories.length > 0 &&
+                !accessoryCategoryList.some((category) =>
+                  shopAccessories.some((item) => {
+                    const matchesCategory = selectedAccessoryCategory === "All" || item.category === selectedAccessoryCategory;
+                    const matchesSearch = accessorySearchQuery === "" ||
+                      item.name.toLowerCase().includes(accessorySearchQuery.toLowerCase());
+                    return item.category === category && matchesCategory && matchesSearch;
+                  })
+                ) && (
+                  <p className="text-center text-muted-content py-8">
+                    No accessories match your search or filter criteria
+                  </p>
+                )}
+            </div>
+          </div>
+
+          <div className="flex justify-end gap-2 px-6 py-4 border-t border-[#27272a] flex-shrink-0">
+            <Button
+              variant="ghost"
+              onClick={() => {
+                setAddAccessoryModalOpen(false);
+                setSelectedAccessories({});
+                setAccessoryParticipantId("");
+                setAccessoryPlayerName("");
+                setAccessorySearchQuery("");
+                setSelectedAccessoryCategory("All");
+                if (openAccessoryModalDirectly) {
+                  onClose();
+                }
+              }}
+              className="border-[#27272a] text-muted-content hover:text-white"
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={handleAddAccessoryItems}
+              disabled={actionLoading || Object.values(selectedAccessories).every((qty) => qty === 0) || (booking?.shared_play_enabled && !accessoryParticipantId)}
+              className="bg-violet-500 hover:bg-violet-400 text-white font-black uppercase"
+            >
+              {actionLoading ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              Add Accessories
+            </Button>
+          </div>
+        </DialogContent>
+      </Dialog>
+
       <AlertDialog open={deleteBookingOpen} onOpenChange={(open) => !deletingBooking && setDeleteBookingOpen(open)}>
         <AlertDialogContent className="border-[#27272a] bg-[var(--surface)] text-white">
           <AlertDialogHeader>
@@ -3291,6 +3745,42 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             >
               {deletingBooking && <Loader2 className="h-4 w-4 animate-spin" />}
               Delete Booking
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Remove Accessory Item Confirmation Dialog */}
+      <AlertDialog
+        open={!!accessoryItemToRemove}
+        onOpenChange={(open) => !open && setAccessoryItemToRemove(null)}
+      >
+        <AlertDialogContent className="bg-[var(--surface)] border-[#27272a] text-white">
+          <AlertDialogHeader>
+            <AlertDialogTitle className="text-xl font-bold">Remove Accessory Item?</AlertDialogTitle>
+            <AlertDialogDescription className="text-muted-content">
+              <span className="text-violet-300 font-bold">
+                {accessoryItemToRemove?.quantity} × {accessoryItemToRemove?.item_name}
+              </span>{" "}
+              (₹{Number(accessoryItemToRemove?.line_total || 0).toLocaleString("en-IN")}) will be taken
+              off this booking, the amount deducted from the bill and the stock returned to the
+              shop. This cannot be undone.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel className="bg-[#27272a] text-white border-zinc-700 hover:bg-zinc-800">
+              Keep Item
+            </AlertDialogCancel>
+            <AlertDialogAction
+              onClick={(event) => {
+                event.preventDefault();
+                handleRemoveAccessoryItem();
+              }}
+              disabled={removingAccessoryItem}
+              className="bg-red-600 hover:bg-red-700 text-white font-semibold"
+            >
+              {removingAccessoryItem ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
+              Remove Item
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
@@ -3502,6 +3992,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       <span>₹{Number(item.line_total).toFixed(2)}</span>
                     </div>
                   ))}
+                  {Number(quote.accessoriesAmount || 0) > 0 && (
+                    <>
+                      <div className="mt-2 flex justify-between text-xs text-secondary-content">
+                        <span>Assigned accessories</span><span>₹{Number(quote.accessoriesAmount).toFixed(2)}</span>
+                      </div>
+                      {(quote.accessoryItems || []).map((item: any) => (
+                        <div key={item.id} className="mt-1 flex justify-between gap-3 text-xs text-secondary-content">
+                          <span>{item.quantity} × {item.item_name}</span>
+                          <span>₹{Number(item.line_total).toFixed(2)}</span>
+                        </div>
+                      ))}
+                    </>
+                  )}
                   {isFinalizedSharedPlayBilling && !quote.customerId && (
                     <ParticipantCustomerLinkControl
                       participantName={quote.participantName}
@@ -3652,6 +4155,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 {participantCheckoutQuote.foodItems.map((item: any) => (
                   <p key={item.id} className="mt-1 text-xs text-secondary-content">{item.quantity} × {item.item_name}</p>
                 ))}
+                {Number(participantCheckoutQuote.accessoriesAmount || 0) > 0 && (
+                  <>
+                    <div className="mt-2 flex justify-between"><span className="text-secondary-content">Assigned accessories</span><span>₹{Number(participantCheckoutQuote.accessoriesAmount).toFixed(2)}</span></div>
+                    {(participantCheckoutQuote.accessoryItems || []).map((item: any) => (
+                      <p key={item.id} className="mt-1 text-xs text-secondary-content">{item.quantity} × {item.item_name}</p>
+                    ))}
+                  </>
+                )}
                 <div className="mt-3 flex justify-between border-t border-[#27272a] pt-3 font-black">
                   <span>Total due</span><span className="text-primary">₹{participantDiscountedTotal.toFixed(2)}</span>
                 </div>

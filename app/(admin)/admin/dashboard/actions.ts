@@ -16,6 +16,7 @@ import {
   mergeBookingRows,
   revenueWindowStart,
 } from "@/lib/reports/revenueWindow";
+import { revenueSplit } from "@/lib/payments/revenueSplit";
 
 /**
  * Everything the dashboard needs on load, in one call.
@@ -122,7 +123,7 @@ export async function getDashboardData() {
       // slot rows would omit revenue that Reports correctly assigns to today.
       supabaseAdmin
         .from("bookings")
-        .select("amount_paid, wallet_amount, payment_status, created_at, updated_at, checked_in_at, booking_device_slots(slot_date), payment_groups(paid_at)")
+        .select("amount_paid, wallet_amount, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, payment_status, created_at, updated_at, checked_in_at, booking_device_slots(slot_date), payment_groups(paid_at)")
         .neq("status", "cancelled"),
 
 
@@ -153,6 +154,13 @@ export async function getDashboardData() {
           id,
           amount_paid,
           wallet_amount,
+          device_subtotal,
+          food_subtotal,
+          accessories_subtotal,
+          subscription_discount,
+          promo_discount,
+          happy_hour_discount,
+          hour_pass_discount,
           payment_status,
           created_at,
           updated_at,
@@ -173,6 +181,13 @@ export async function getDashboardData() {
           id,
           amount_paid,
           wallet_amount,
+          device_subtotal,
+          food_subtotal,
+          accessories_subtotal,
+          subscription_discount,
+          promo_discount,
+          happy_hour_discount,
+          hour_pass_discount,
           payment_status,
           created_at,
           updated_at,
@@ -265,11 +280,21 @@ export async function getDashboardData() {
       settledInWindow as { id: string }[] | null
     );
 
-    // Booking revenue follows the same date attribution as Reports, and each
-    // booking is naturally counted once even when it has multiple device slots.
+    // Booking revenue follows the same date attribution as Reports; accessory
+    // collections stay tracked under Snooker Accessories rather than Business Revenue.
     let todaysRevenue = (revenueBookings || []).reduce((sum: number, booking: any) => {
       if (bookingRevenueDate(booking) !== today) return sum;
-      return sum + Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
+      const split = revenueSplit({
+        deviceSubtotal: booking.device_subtotal,
+        foodSubtotal: booking.food_subtotal,
+        accessoriesSubtotal: booking.accessories_subtotal,
+        subscriptionDiscount: booking.subscription_discount,
+        promoDiscount: booking.promo_discount,
+        happyHourDiscount: booking.happy_hour_discount,
+        hourPassDiscount: booking.hour_pass_discount,
+        amountPaid: Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0)),
+      });
+      return sum + split.deviceCollected + split.foodCollected;
     }, 0);
     let todaysBookingSettlements = 0;
     let thisWeekRevenue = 0;
@@ -285,7 +310,17 @@ export async function getDashboardData() {
         if (!paidAt) continue;
 
         const day = arenaDate(new Date(paidAt));
-        const amount = Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0));
+        const split = revenueSplit({
+          deviceSubtotal: booking.device_subtotal,
+          foodSubtotal: booking.food_subtotal,
+          accessoriesSubtotal: booking.accessories_subtotal,
+          subscriptionDiscount: booking.subscription_discount,
+          promoDiscount: booking.promo_discount,
+          happyHourDiscount: booking.happy_hour_discount,
+          hourPassDiscount: booking.hour_pass_discount,
+          amountPaid: Math.max(0, Number(booking.amount_paid || 0) - Number(booking.wallet_amount || 0)),
+        });
+        const amount = split.deviceCollected + split.foodCollected;
 
         if (day === today) {
           // The alternate view counts the wallet credits redeemed on bookings,
@@ -460,6 +495,7 @@ export async function getTodaysRevenueDetails() {
           wallet_amount,
           device_subtotal,
           food_subtotal,
+          accessories_subtotal,
           subscription_discount,
           promo_discount,
           happy_hour_discount,
