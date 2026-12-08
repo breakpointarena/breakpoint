@@ -56,6 +56,7 @@ import { formatDateForDB, formatDateForDisplay, handleDobInput, isValidDob, DOB_
 import { allFilled, isPlausibleEmail } from "@/lib/utils/forms";
 import Link from "next/link";
 import { formatCurrency } from "@/lib/currency";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
 /**
  * "otp" proves the customer owns the number before anything is priced.
@@ -95,9 +96,13 @@ export default function FoodCheckoutPage() {
     totalAmount: number;
   } | null>(null);
   const [mounted, setMounted] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
 
   useEffect(() => {
     setMounted(true);
+    getPublicArenaSettings()
+      .then((res) => setFoodEnabled(res.foodEnabled))
+      .catch(() => {});
     if (bookingContext.customerPhone) setPhone(bookingContext.customerPhone);
     if (bookingContext.customerName) setName(bookingContext.customerName);
     if (bookingContext.customerDob) setCustomerDob(bookingContext.customerDob);
@@ -425,6 +430,22 @@ export default function FoodCheckoutPage() {
   };
 
   if (!mounted) return null;
+
+  if (!foodEnabled && step !== "success") {
+    return (
+      <div className="h-[60vh] flex items-center justify-center bg-[#0d0a14] px-4">
+        <Card className="bg-[#111] border-zinc-900 p-10 max-w-md mx-auto rounded-2xl text-center space-y-4">
+          <h2 className="text-xl font-black uppercase text-white">Food Ordering Unavailable</h2>
+          <p className="text-sm text-zinc-400">
+            Online food ordering is currently disabled.
+          </p>
+          <Button variant="gradient" onClick={() => router.push("/")} className="text-black font-black uppercase text-xs">
+            Back to Home
+          </Button>
+        </Card>
+      </div>
+    );
+  }
 
 
   if (cartItems.length === 0 && step !== "success") {

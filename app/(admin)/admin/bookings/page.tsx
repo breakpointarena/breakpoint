@@ -51,6 +51,7 @@ import { roundToTwo, formatCurrency } from "@/lib/currency";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { getUserRole } from "@/lib/auth/roles";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { BookingTimingCell } from "@/components/admin/bookings/SessionTimeline";
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import {
@@ -143,6 +144,9 @@ export default function AdminBookingsPage() {
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [openFoodModal, setOpenFoodModal] = useState(false);
   const [openAccessoryModal, setOpenAccessoryModal] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+  const [accessoriesEnabled, setAccessoriesEnabled] = useState(true);
+  const [walletEnabled, setWalletEnabled] = useState(true);
   const [cancelTarget, setCancelTarget] = useState<any>(null);
   /** The booking whose Check-In time / station confirmation popup is open. */
   const [checkInTarget, setCheckInTarget] = useState<any>(null);
@@ -157,7 +161,21 @@ export default function AdminBookingsPage() {
     void getUserRole().then((role) => {
       if (active) setIsAdmin(role === "admin");
     });
-    return () => { active = false; };
+    const loadSettings = () => {
+      void getArenaSettingsAction().then((res) => {
+        if (active && res.success) {
+          setFoodEnabled(res.settings.foodEnabled);
+          setAccessoriesEnabled(res.settings.accessoriesEnabled);
+          setWalletEnabled(res.settings.walletEnabled);
+        }
+      });
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => {
+      active = false;
+      window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
+    };
   }, []);
   const [cancelReason, setCancelReason] = useState("");
   const [checkoutBookingId, setCheckoutBookingId] = useState<string | null>(null);
@@ -944,6 +962,7 @@ export default function AdminBookingsPage() {
                 {stats?.businessWindowLabel || (businessWindow ? "8 AM – 8 AM IST" : "Selected range")}
               </p>
             </div>
+            {accessoriesEnabled && (
             <div
               className="shrink-0"
               onMouseEnter={openAccessoryInfoOnHover}
@@ -1038,6 +1057,7 @@ export default function AdminBookingsPage() {
                 </PopoverContent>
               </Popover>
             </div>
+            )}
           </div>
         </Card>
 
@@ -1373,6 +1393,8 @@ export default function AdminBookingsPage() {
             setSelectedBooking(booking);
             setOpenAccessoryModal(true);
           }}
+          foodEnabled={foodEnabled}
+          accessoriesEnabled={accessoriesEnabled}
           onPlannedEndSaved={() => refreshAll()}
           onCheckoutBilling={handleCheckoutBillingClick}
           isPending={isPending}
@@ -1558,6 +1580,8 @@ export default function AdminBookingsPage() {
                             deviceAmount={group.totalDevice}
                             foodAmount={group.totalFood}
                             accessoriesAmount={group.totalAccessories}
+                            showFood={foodEnabled}
+                            showAccessories={accessoriesEnabled}
                           />
                         </td>
                         <td className="py-4 px-4">
@@ -1634,34 +1658,39 @@ export default function AdminBookingsPage() {
                               {firstBooking.status !== "cancelled" &&
                                 firstBooking.payment_status !== "paid" &&
                                 firstBooking.payment_status !== "refunded" &&
+                                (foodEnabled || accessoriesEnabled) &&
                                 (firstBooking.status === "confirmed" ||
                                   firstBooking.status === "checked_in" ||
                                   firstBooking.status === "completed") && (
                                 <>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setSelectedBooking(firstBooking);
-                                      setOpenAccessoryModal(true);
-                                    }}
-                                    className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
-                                    title="Add Accessories"
-                                  >
-                                    <ShoppingBag className="h-4 w-4" />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setSelectedBooking(firstBooking);
-                                      setOpenFoodModal(true);
-                                    }}
-                                    className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
-                                    title="Add Food"
-                                  >
-                                    <UtensilsCrossed className="h-4 w-4" />
-                                  </Button>
+                                  {accessoriesEnabled && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelectedBooking(firstBooking);
+                                        setOpenAccessoryModal(true);
+                                      }}
+                                      className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
+                                      title="Add Accessories"
+                                    >
+                                      <ShoppingBag className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                  {foodEnabled && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelectedBooking(firstBooking);
+                                        setOpenFoodModal(true);
+                                      }}
+                                      className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                      title="Add Food"
+                                    >
+                                      <UtensilsCrossed className="h-4 w-4" />
+                                    </Button>
+                                  )}
                                 </>
                               )}
                               {/* Still reachable once a session is checked out and owes money. */}
@@ -1776,6 +1805,8 @@ export default function AdminBookingsPage() {
                                 deviceAmount={Math.max(0, (liveEstimate?.deviceSubtotal ?? Number(booking.device_subtotal || 0)) - (Number(booking.subscription_discount || 0) + Number(booking.promo_discount || 0) + Number(booking.happy_hour_discount || 0) + Number(booking.hour_pass_discount || 0)))}
                                 foodAmount={Number(booking.food_subtotal || 0)}
                                 accessoriesAmount={Number(booking.accessories_subtotal || 0)}
+                                showFood={foodEnabled}
+                                showAccessories={accessoriesEnabled}
                               />
                             </td>
                             <td className="py-3 px-4">
@@ -1843,34 +1874,39 @@ export default function AdminBookingsPage() {
                                 {booking.status !== "cancelled" &&
                                   booking.payment_status !== "paid" &&
                                   booking.payment_status !== "refunded" &&
+                                  (foodEnabled || accessoriesEnabled) &&
                                   (booking.status === "confirmed" ||
                                     booking.status === "checked_in" ||
                                     booking.status === "completed") && (
                                   <>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setSelectedBooking(booking);
-                                        setOpenAccessoryModal(true);
-                                      }}
-                                      className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
-                                      title="Add Accessories"
-                                    >
-                                      <ShoppingBag className="h-4 w-4" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setSelectedBooking(booking);
-                                        setOpenFoodModal(true);
-                                      }}
-                                      className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
-                                      title="Add Food"
-                                    >
-                                      <UtensilsCrossed className="h-4 w-4" />
-                                    </Button>
+                                    {accessoriesEnabled && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          setSelectedBooking(booking);
+                                          setOpenAccessoryModal(true);
+                                        }}
+                                        className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
+                                        title="Add Accessories"
+                                      >
+                                        <ShoppingBag className="h-4 w-4" />
+                                      </Button>
+                                    )}
+                                    {foodEnabled && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          setSelectedBooking(booking);
+                                          setOpenFoodModal(true);
+                                        }}
+                                        className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                        title="Add Food"
+                                      >
+                                        <UtensilsCrossed className="h-4 w-4" />
+                                      </Button>
+                                    )}
                                   </>
                                 )}
                                 {/* Still reachable once a session is checked out and owes money. */}
@@ -1947,6 +1983,9 @@ export default function AdminBookingsPage() {
         }}
         openFoodModalDirectly={openFoodModal}
         openAccessoryModalDirectly={openAccessoryModal}
+        foodEnabled={foodEnabled}
+        accessoriesEnabled={accessoriesEnabled}
+        walletEnabled={walletEnabled}
         openSharedParticipantBilling={participantBillingBookingId === selectedBooking?.id}
         onPendingPayment={async (bookingId, balanceDue, bookingNumber) => {
           // Show the pending payment modal (from checkout attempt)
@@ -2195,6 +2234,7 @@ export default function AdminBookingsPage() {
       <CheckoutModal
         bookingId={checkoutBookingId}
         isOpen={openCheckoutModal}
+        walletEnabled={walletEnabled}
         onClose={() => {
           setOpenCheckoutModal(false);
           setCheckoutBookingId(null);

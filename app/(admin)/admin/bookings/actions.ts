@@ -75,6 +75,7 @@ import {
 } from "@/lib/payments/availability";
 import { getOccupancyByDevice } from "@/lib/devices/occupancy";
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
 
 /** Rupee tolerance for float comparisons on money. */
 const MONEY_EPSILON = 0.01
@@ -2757,6 +2758,11 @@ export async function addFoodToBooking(
   await requireStaff();
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     // Keep the server guard in step with the UI: checked-out bookings remain
     // editable until fully paid, while cancelled and settled bookings are closed.
     const { data: subject, error: subjectError } = await supabaseAdmin
@@ -3042,6 +3048,11 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
   let updatedFoodItem: { id: string; quantity: number; line_total: number } | null = null;
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
       .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total, participant_id")
@@ -3200,6 +3211,11 @@ export async function decreaseFoodItemQuantity(bookingId: string, foodItemId: st
   let updatedFoodItem: { id: string; quantity: number; line_total: number } | null = null;
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
       .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total, participant_id")
@@ -3550,6 +3566,11 @@ export async function addAccessoryToBooking(
   await requireStaff();
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.accessoriesEnabled) {
+      return { success: false, error: "Accessories are currently disabled in Arena Settings." };
+    }
+
     if (!bookingId || !Array.isArray(items) || items.length === 0) {
       return { success: false, error: "Select at least one accessory." };
     }
@@ -6256,6 +6277,11 @@ export async function createFoodOnlyWalkInBooking(payload: {
   await requireStaff();
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     // Step 1: Get or create customer
     let customerId = payload.customerId;
 

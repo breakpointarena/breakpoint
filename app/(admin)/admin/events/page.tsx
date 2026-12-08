@@ -7,11 +7,31 @@ import { Button } from '@/components/ui/button'
 import { createEvent, getAdminEvents } from '@/app/(admin)/admin/events/actions'
 import { requireStaff } from '@/lib/auth/require-admin'
 import { EventImageUpload } from '@/components/admin/events/EventImageUpload'
+import { getArenaSettings } from '@/lib/settings/server'
 
 export const dynamic = 'force-dynamic'
 
 export default async function AdminEventsPage() {
-  await requireStaff()
+  const actor = await requireStaff()
+  const arenaSettings = await getArenaSettings()
+  if (!arenaSettings.eventsEnabled) {
+    return (
+      <div className="mx-auto w-full max-w-7xl p-4 sm:p-6 lg:p-8">
+        <Card className="border-white/10 bg-[#111114] max-w-lg p-6 space-y-4">
+          <h1 className="text-xl font-black text-white">Events Module Disabled</h1>
+          <p className="text-sm text-secondary-content">
+            Events &amp; Tournaments are currently turned off in Arena Settings.
+          </p>
+          {actor.role === 'admin' && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover w-fit">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </Card>
+      </div>
+    )
+  }
+
   const events = await getAdminEvents()
 
   return (

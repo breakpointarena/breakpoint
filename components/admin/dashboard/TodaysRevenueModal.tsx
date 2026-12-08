@@ -13,10 +13,21 @@ interface TodaysRevenueModalProps {
   bookings: any[];
   walletSales: any[];
   totalRevenue: number;
+  foodEnabled?: boolean;
+  walletEnabled?: boolean;
   onBookingClick: (bookingId: string) => void;
 }
 
-export function TodaysRevenueModal({ open, onClose, bookings, walletSales, totalRevenue, onBookingClick }: TodaysRevenueModalProps) {
+export function TodaysRevenueModal({
+  open,
+  onClose,
+  bookings,
+  walletSales,
+  totalRevenue,
+  foodEnabled = true,
+  walletEnabled = true,
+  onBookingClick,
+}: TodaysRevenueModalProps) {
   // Calculate device and food revenue based on actual amount paid
   let deviceRevenue = 0;
   let foodRevenue = 0;
@@ -60,10 +71,16 @@ export function TodaysRevenueModal({ open, onClose, bookings, walletSales, total
           <div className="p-4 bg-gradient-to-br from-green-500/10 to-green-600/5 border border-green-500/20 rounded-lg">
             <p className="text-xs text-green-400 mb-1">Total Revenue</p>
             <p className="text-2xl font-black text-white">₹{totalRevenue.toLocaleString('en-IN')}</p>
-            <p className="text-label mt-1">{bookings.length} bookings · {walletSales.length} wallet top-ups</p>
+            <p className="text-label mt-1">
+              {bookings.length} bookings{walletEnabled ? ` · ${walletSales.length} wallet top-ups` : ""}
+            </p>
           </div>
 
-          <p className="col-span-2 text-xs text-secondary-content">Device bookings count on their session date, food-only orders on their order date, and wallet top-ups on the date paid.</p>
+          <p className="col-span-2 text-xs text-secondary-content">
+            Device bookings count on their session date
+            {foodEnabled ? ", food-only orders on their order date" : ""}
+            {walletEnabled ? ", and wallet top-ups on the date paid" : ""}.
+          </p>
 
           <div className="p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg">
             <p className="text-xs text-muted-content mb-1">Booking Payments</p>
@@ -79,17 +96,21 @@ export function TodaysRevenueModal({ open, onClose, bookings, walletSales, total
             <p className="text-lg font-black text-white">₹{formatCurrency(deviceRevenue)}</p>
           </div>
 
-          <div className="p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg">
-            <p className="text-xs text-muted-content mb-1">Food Revenue</p>
-            <p className="text-lg font-black text-white">₹{formatCurrency(foodRevenue)}</p>
-          </div>
-          <div className="p-4 bg-[var(--surface)] border border-emerald-500/20 rounded-lg">
-            <p className="text-xs text-emerald-300 mb-1">Wallet top-ups paid today</p>
-            <p className="text-lg font-black text-white">₹{formatCurrency(walletTopUpsTotal)}</p>
-            {walletBonusTotal > 0 && (
-              <p className="text-[11px] text-secondary-content mt-1">₹{formatCurrency(walletBonusTotal)} bonus credits excluded</p>
-            )}
-          </div>
+          {foodEnabled && (
+            <div className="p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg">
+              <p className="text-xs text-muted-content mb-1">Food Revenue</p>
+              <p className="text-lg font-black text-white">₹{formatCurrency(foodRevenue)}</p>
+            </div>
+          )}
+          {walletEnabled && (
+            <div className="p-4 bg-[var(--surface)] border border-emerald-500/20 rounded-lg">
+              <p className="text-xs text-emerald-300 mb-1">Wallet top-ups paid today</p>
+              <p className="text-lg font-black text-white">₹{formatCurrency(walletTopUpsTotal)}</p>
+              {walletBonusTotal > 0 && (
+                <p className="text-[11px] text-secondary-content mt-1">₹{formatCurrency(walletBonusTotal)} bonus credits excluded</p>
+              )}
+            </div>
+          )}
         </div>
 
         {/* Payment Methods Breakdown */}

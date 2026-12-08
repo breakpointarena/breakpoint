@@ -3,6 +3,7 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getVerifiedCustomerPhone } from "@/lib/auth/customer-session";
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
 
 const fetchCachedBookingMenuItems = createCachedQuery(
   async () => {
@@ -42,6 +43,11 @@ export async function addFoodToBooking(
   }>
 ) {
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled." };
+    }
+
     // Get booking details first
     const { data: booking, error: bookingError } = await supabaseAdmin
       .from("bookings")

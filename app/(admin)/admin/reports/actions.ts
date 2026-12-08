@@ -15,6 +15,7 @@ import { arenaDate } from "@/lib/utils/dates";
 import { randomUUID } from "node:crypto";
 import { CAPITAL_ASSET_CATEGORIES, OPERATING_EXPENSE_GROUPS } from "@/lib/expenses/categories";
 import type { ExpenseSubmissionInput } from "@/lib/expenses/types";
+import { getArenaSettings } from "@/lib/settings/server";
 
 /** The money columns, named as `revenueSplit` wants them. */
 function moneyOf(booking: any): BookingMoney {
@@ -1393,6 +1394,10 @@ function prepareExpenseRecord(expense: ExpenseSubmissionInput):
 
 export async function addExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireAdmin();
+  const arenaSettings = await getArenaSettings();
+  if (!arenaSettings.expensesEnabled) {
+    return { success: false, error: "Expenses are currently disabled in Arena Settings." };
+  }
   const prepared = prepareExpenseRecord(expense);
   if (!prepared.success) return prepared;
   const receiptImagePath = expense.receiptImagePath || null;
@@ -1423,6 +1428,10 @@ export async function addExpense(expense: ExpenseSubmissionInput) {
 /** Staff may record an expense, but the action returns no ledger data. */
 export async function submitStaffExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireStaff();
+  const arenaSettings = await getArenaSettings();
+  if (!arenaSettings.expensesEnabled) {
+    return { success: false, error: "Expenses are currently disabled in Arena Settings." };
+  }
   const prepared = prepareExpenseRecord(expense);
   if (!prepared.success) return prepared;
   const receiptImagePath = expense.receiptImagePath || null;

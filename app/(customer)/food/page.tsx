@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import Link from "next/link";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
 function FoodMenuPageContent() {
   const router = useRouter();
@@ -52,6 +53,7 @@ function FoodMenuPageContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
   const [isCartListOpen, setIsCartListOpen] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
 
   // Dynamically set main element z-index to ensure the fixed cart bar stays above the footer
   useEffect(() => {
@@ -103,6 +105,13 @@ function FoodMenuPageContent() {
    */
   const loadMenuData = async () => {
     setLoading(true);
+    const settings = await getPublicArenaSettings().catch(() => ({ foodEnabled: true }));
+    if (!settings.foodEnabled) {
+      setFoodEnabled(false);
+      setLoading(false);
+      return;
+    }
+    setFoodEnabled(true);
     const menuResult = await getMenuItems({ availableOnly: true });
 
     if (menuResult.success) {
@@ -197,6 +206,22 @@ function FoodMenuPageContent() {
     return (
       <div className="h-[60vh] w-full flex items-center justify-center bg-[#0d0a14]">
         <BreakpointLoader size="md" />
+      </div>
+    );
+  }
+
+  if (!foodEnabled) {
+    return (
+      <div className="w-full max-w-xl mx-auto py-16 px-4">
+        <Card className="bg-[#111] border-zinc-900 p-8 text-center space-y-4 rounded-2xl">
+          <h2 className="text-xl font-black uppercase text-white">Food Ordering Unavailable</h2>
+          <p className="text-sm text-zinc-400">
+            Online food ordering is currently disabled. Please check back later or contact the front desk.
+          </p>
+          <Button variant="gradient" onClick={() => router.push("/")} className="text-black font-black uppercase text-xs">
+            Back to Home
+          </Button>
+        </Card>
       </div>
     );
   }

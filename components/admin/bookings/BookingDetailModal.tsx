@@ -57,6 +57,7 @@ import {
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
 import { roundToTwo } from "@/lib/currency";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 
 interface BookingDetailModalProps {
   bookingId: string | null;
@@ -65,6 +66,9 @@ interface BookingDetailModalProps {
   onUpdate?: () => void;
   openFoodModalDirectly?: boolean;
   openAccessoryModalDirectly?: boolean;
+  foodEnabled?: boolean;
+  accessoriesEnabled?: boolean;
+  walletEnabled?: boolean;
   openSharedParticipantBilling?: boolean;
   onPendingPayment?: (bookingId: string, balanceDue: number, bookingNumber: string) => void;
   /**
@@ -82,7 +86,11 @@ interface BookingDetailModalProps {
   headerSlot?: React.ReactNode;
 }
 
-export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoodModalDirectly, openAccessoryModalDirectly, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
+export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled: foodEnabledProp, accessoriesEnabled: accessoriesEnabledProp, walletEnabled: walletEnabledProp, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
+  const [loadedArenaFlags, setLoadedArenaFlags] = useState({ foodEnabled: true, accessoriesEnabled: true, walletEnabled: true });
+  const foodEnabled = foodEnabledProp ?? loadedArenaFlags.foodEnabled;
+  const accessoriesEnabled = accessoriesEnabledProp ?? loadedArenaFlags.accessoriesEnabled;
+  const walletEnabled = walletEnabledProp ?? loadedArenaFlags.walletEnabled;
   const [booking, setBooking] = useState<any>(null);
   const participantBillingOpenedForRef = useRef<string | null>(null);
   const isFinalizedSharedPlayBilling = Boolean(
@@ -358,6 +366,21 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   useEffect(() => {
+    if (foodEnabledProp !== undefined && accessoriesEnabledProp !== undefined && walletEnabledProp !== undefined) return;
+    getArenaSettingsAction()
+      .then((res) => {
+        if (res.success) {
+          setLoadedArenaFlags({
+            foodEnabled: res.settings.foodEnabled,
+            accessoriesEnabled: res.settings.accessoriesEnabled,
+            walletEnabled: res.settings.walletEnabled,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [foodEnabledProp, accessoriesEnabledProp, walletEnabledProp]);
+
+  useEffect(() => {
     if (open && bookingId) {
       // Reset so switching to a different booking shows the loader again rather
       // than the previous booking's details.
@@ -366,13 +389,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       loadMenuItems();
       loadShopAccessories();
       loadSharedPlayCustomers();
-      if (openFoodModalDirectly) {
+      if (openFoodModalDirectly && foodEnabled) {
         setFoodParticipantId("");
         setFoodSearchQuery("");
         setSelectedCategory("All");
         setAddFoodModalOpen(true);
       }
-      if (openAccessoryModalDirectly) {
+      if (openAccessoryModalDirectly && accessoriesEnabled) {
         setAccessoryParticipantId("");
         setAccessoryPlayerName("");
         setAccessorySearchQuery("");
@@ -380,7 +403,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         setAddAccessoryModalOpen(true);
       }
     }
-  }, [open, bookingId, openFoodModalDirectly, openAccessoryModalDirectly]);
+  }, [open, bookingId, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled, accessoriesEnabled]);
 
   useEffect(() => {
     if (!open || booking?.billed_on_actual_time !== true || booking.status !== "checked_in") return;
@@ -2559,13 +2582,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               )}
 
               {/* Food Items */}
+              {foodEnabled && (
               <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
                 <div className="flex justify-between items-center border-b border-[#27272a] pb-3 mb-2">
                   <h3 className="text-section-header flex items-center gap-2">
                     <UtensilsCrossed className="h-5 w-5 text-primary" />
                     Food & Beverage Orders
                   </h3>
-                  {canEditBilling && (
+                  {canEditBilling && foodEnabled && (
                     <Button
                       onClick={openFoodPicker}
                       size="sm"
@@ -2613,7 +2637,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => handleIncreaseFoodItem(item)}
-                                  disabled={Boolean(updatingFoodItemId) || !item.menu_item_id}
+                                  disabled={Boolean(updatingFoodItemId) || !item.menu_item_id || !foodEnabled}
                                   className="h-7 w-7 p-0 text-primary hover:text-primary hover:bg-primary/10"
                                   title={`Increase ${item.item_name} quantity`}
                                   aria-label={`Increase ${item.item_name} quantity`}
@@ -2665,15 +2689,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   <p className="text-sm-enhanced text-center py-6">No food items ordered yet</p>
                 )}
               </Card>
+              )}
 
               {/* Snooker Accessories */}
+              {accessoriesEnabled && (
               <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
                 <div className="flex justify-between items-center border-b border-[#27272a] pb-3 mb-2">
                   <h3 className="text-section-header flex items-center gap-2">
                     <ShoppingBag className="h-5 w-5 text-violet-400" />
                     Snooker Accessories
                   </h3>
-                  {canEditBilling && (
+                  {canEditBilling && accessoriesEnabled && (
                     <Button
                       onClick={openAccessoryPicker}
                       size="sm"
@@ -2731,6 +2757,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   <p className="text-sm-enhanced text-center py-4">No accessories added yet</p>
                 )}
               </Card>
+              )}
 
               {/* Payment Summary - Detailed Breakdown */}
               <Card className="bg-gradient-to-br from-[#0a0a0a] via-zinc-950 to-[#0a0a0a] border-2 border-primary/30 p-6 shadow-[0_0_30px_rgba(184,134,11,0.2)]">
@@ -2829,14 +2856,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </div>
                         )}
 
-                        {booking.food_subtotal > 0 && (
+                        {foodEnabled && booking.food_subtotal > 0 && (
                           <div className="flex items-center justify-between py-3 border-b border-zinc-800">
                             <span className="text-secondary-content font-semibold text-base">Food & Beverages:</span>
                             <span className="text-white font-bold text-lg">₹{Number(booking.food_subtotal).toFixed(2)}</span>
                           </div>
                         )}
 
-                        {booking.booking_food_items && booking.booking_food_items.length > 0 && (
+                        {foodEnabled && booking.booking_food_items && booking.booking_food_items.length > 0 && (
                           <div className="ml-4 space-y-2 py-3 border-b border-zinc-800">
                             {booking.booking_food_items.map((item: any) => (
                               <div key={item.id} className="flex items-center justify-between text-sm">
@@ -2849,14 +2876,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </div>
                         )}
 
-                        {Number(booking.accessories_subtotal || 0) > 0 && (
+                        {accessoriesEnabled && Number(booking.accessories_subtotal || 0) > 0 && (
                           <div className="flex items-center justify-between py-3 border-b border-zinc-800">
                             <span className="text-secondary-content font-semibold text-base">Accessories:</span>
                             <span className="text-white font-bold text-lg">₹{Number(booking.accessories_subtotal).toFixed(2)}</span>
                           </div>
                         )}
 
-                        {booking.booking_accessory_items && booking.booking_accessory_items.length > 0 && (
+                        {accessoriesEnabled && booking.booking_accessory_items && booking.booking_accessory_items.length > 0 && (
                           <div className="ml-4 space-y-2 py-3 border-b border-zinc-800">
                             {booking.booking_accessory_items.map((item: any) => (
                               <div key={item.id} className="flex items-center justify-between text-sm">
@@ -4045,7 +4072,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       Mark paid
                     </Button>
                   </div>
-                  {!isFinalizedSharedPlayBilling && <label className="mt-3 flex w-full min-w-0 cursor-pointer flex-wrap items-start gap-x-2 gap-y-1 border-t border-[#27272a] pt-3">
+                  {walletEnabled && !isFinalizedSharedPlayBilling && <label className="mt-3 flex w-full min-w-0 cursor-pointer flex-wrap items-start gap-x-2 gap-y-1 border-t border-[#27272a] pt-3">
                     <input
                       type="checkbox"
                       checked={useWallet}
@@ -4162,6 +4189,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 {!participantDiscountValid && <p className="mt-2 text-xs text-red-400">Discount cannot exceed this participant&apos;s bill of ₹{participantRawTotal.toFixed(2)}.</p>}
               </div>
 
+              {walletEnabled && (
               <label className="flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-[#27272a] p-3">
                 <input
                   type="checkbox"
@@ -4186,6 +4214,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   </span>
                 </span>
               </label>
+              )}
 
               {participantExternalDue > 0 && (
                 <div className="space-y-3 rounded-lg border border-[#27272a] p-3">

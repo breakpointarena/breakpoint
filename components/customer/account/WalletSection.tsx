@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import { useCallback, useEffect, useState } from 'react'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
@@ -62,9 +62,10 @@ export function WalletSection({
   showBalance = true,
   showHistory = true,
 }: { showBreadcrumb?: boolean; showHeader?: boolean; showBalance?: boolean; showHistory?: boolean } = {}) {
-  const [overview, setOverview] = useState<WalletOverview | null>(null)
+  const [overview, setOverview] = useState<(WalletOverview & { disabled?: boolean }) | null>(null)
   const [customerName, setCustomerName] = useState('')
   const [loading, setLoading] = useState(true)
+  const [walletDisabled, setWalletDisabled] = useState(false)
   const [purchasingOffer, setPurchasingOffer] = useState<string | null>(null)
   const [showPurchaseVerification, setShowPurchaseVerification] = useState(false)
   const [showPurchaseReview, setShowPurchaseReview] = useState(false)
@@ -78,7 +79,13 @@ export function WalletSection({
       setOverview(null)
       setLoading(false)
       return null
+    } else if ('disabled' in result && result.disabled) {
+      setWalletDisabled(true)
+      setOverview(null)
+      setLoading(false)
+      return null
     } else {
+      setWalletDisabled(false)
       setOverview(result as WalletOverview)
       if (result.customerName) setCustomerName(result.customerName)
       setLoading(false)
@@ -144,6 +151,10 @@ export function WalletSection({
     setShowPurchaseVerification(false)
     const refreshed = await loadWallet()
     if (refreshed && pendingOffer) setShowPurchaseReview(true)
+  }
+
+  if (walletDisabled) {
+    return null
   }
 
   return (

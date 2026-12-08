@@ -28,6 +28,8 @@ import { MonthlyAnalyticsTab } from "@/components/admin/reports/MonthlyAnalytics
 import { CountUp, CurrencyCountUp } from "@/components/shared/CountUp";
 import { roundToTwo, formatCurrency } from "@/lib/currency";
 import { checkReportsAccess } from "@/lib/auth/roles";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 import {
   formatLocalDate,
   parseLocalDate,
@@ -38,6 +40,7 @@ import {
 export default function AdminReportsPage() {
   const router = useRouter();
   const [hasAccess, setHasAccess] = useState<boolean | null>(null);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
   const [activeTab, setActiveTab] = useState<"overview" | "food" | "device" | "revenue" | "monthly" | "expenses" | "profit">("overview");
   const [loading, setLoading] = useState(true);
 
@@ -112,7 +115,7 @@ export default function AdminReportsPage() {
   const [revenueData, setRevenueData] = useState<any>(null);
   const [monthlyData, setMonthlyData] = useState<any>(null);
 
-  // Check access on mount
+  // Check access and module flags on mount
   useEffect(() => {
     checkReportsAccess().then((access) => {
       setHasAccess(access);
@@ -126,7 +129,25 @@ export default function AdminReportsPage() {
         }, 2000);
       }
     });
+    const loadSettings = () => {
+      getArenaSettingsAction()
+        .then((res) => {
+          if (res.success) setArenaSettings(res.settings);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
   }, [router]);
+
+  useEffect(() => {
+    if (activeTab === "food" && !arenaSettings.foodEnabled) {
+      setActiveTab("overview");
+    } else if (activeTab === "expenses" && !arenaSettings.expensesEnabled) {
+      setActiveTab("overview");
+    }
+  }, [activeTab, arenaSettings.foodEnabled, arenaSettings.expensesEnabled]);
 
   /**
    * One effect for every input the report query actually depends on.
@@ -274,13 +295,11 @@ export default function AdminReportsPage() {
   const tabs = [
     { id: "overview", label: "Overview", icon: BarChart3 },
     { id: "profit", label: "Profit & Loss", icon: TrendingUp },
-    { id: "food", label: "Food Reports", icon: UtensilsCrossed },
+    ...(arenaSettings.foodEnabled ? [{ id: "food", label: "Food Reports", icon: UtensilsCrossed }] : []),
     { id: "device", label: "Device Reports", icon: Gamepad2 },
     { id: "revenue", label: "Revenue Reports", icon: IndianRupee },
     { id: "monthly", label: "Monthly Analytics", icon: CalendarRange },
-    // Receipt draws a dollar sign inside the receipt outline; the rupee variant
-    // is the same outline with ₹ in it.
-    { id: "expenses", label: "Expenses", icon: ReceiptIndianRupee }
+    ...(arenaSettings.expensesEnabled ? [{ id: "expenses", label: "Expenses", icon: ReceiptIndianRupee }] : []),
   ];
 
   // Show loading while checking access
@@ -589,54 +608,62 @@ export default function AdminReportsPage() {
                   </div>
                 </Card>
 
-                <Card className="bg-gradient-to-br from-amber-500/10 to-amber-600/5 border-amber-500/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs font-black uppercase text-amber-500/70 mb-1 leading-tight">
-                        <span className="block">Food</span>
-                        <span className="block">Revenue</span>
-                      </p>
-                      <h3 className="text-2xl font-black text-white">
-                        <CurrencyCountUp amount={overviewData.foodRevenue} duration={1300} />
-                      </h3>
+                {arenaSettings.foodEnabled && (
+                  <Card className="bg-gradient-to-br from-amber-500/10 to-amber-600/5 border-amber-500/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="text-xs font-black uppercase text-amber-500/70 mb-1 leading-tight">
+                          <span className="block">Food</span>
+                          <span className="block">Revenue</span>
+                        </p>
+                        <h3 className="text-2xl font-black text-white">
+                          <CurrencyCountUp amount={overviewData.foodRevenue} duration={1300} />
+                        </h3>
+                      </div>
+                      <div className="p-2 bg-amber-500/10 rounded-lg">
+                        <UtensilsCrossed className="h-5 w-5 text-amber-500" />
+                      </div>
                     </div>
-                    <div className="p-2 bg-amber-500/10 rounded-lg">
-                      <UtensilsCrossed className="h-5 w-5 text-amber-500" />
-                    </div>
-                  </div>
-                </Card>
+                  </Card>
+                )}
 
-                <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs font-black uppercase text-primary/70 mb-1 leading-tight">
-                        <span className="block">Wallet</span>
-                        <span className="block">Sales</span>
-                      </p>
-                      <h3 className="text-2xl font-black text-white">
-                        <CurrencyCountUp amount={overviewData.walletRevenue || 0} duration={1300} />
-                      </h3>
+                {arenaSettings.walletEnabled && (
+                  <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="text-xs font-black uppercase text-primary/70 mb-1 leading-tight">
+                          <span className="block">Wallet</span>
+                          <span className="block">Sales</span>
+                        </p>
+                        <h3 className="text-2xl font-black text-white">
+                          <CurrencyCountUp amount={overviewData.walletRevenue || 0} duration={1300} />
+                        </h3>
+                      </div>
+                      <div className="rounded-lg bg-primary/10 p-2"><WalletCards className="h-5 w-5 text-primary" /></div>
                     </div>
-                    <div className="rounded-lg bg-primary/10 p-2"><WalletCards className="h-5 w-5 text-primary" /></div>
-                  </div>
-                </Card>
+                  </Card>
+                )}
 
-                <Card className="bg-gradient-to-br from-violet-500/10 to-violet-600/5 border-violet-500/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div><p className="mb-1 text-xs font-black uppercase text-violet-300/80">Snooker Accessories</p><h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.accessoryRevenue || 0} duration={1300} /></h3></div>
-                    <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300"><ShoppingBag className="h-5 w-5" /></div>
-                  </div>
-                </Card>
-
-                <Card className="bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border-emerald-500/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="mb-1 text-xs font-black uppercase text-emerald-400/80">Event Revenue</p>
-                      <h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.eventRevenue || 0} duration={1300} /></h3>
+                {arenaSettings.accessoriesEnabled && (
+                  <Card className="bg-gradient-to-br from-violet-500/10 to-violet-600/5 border-violet-500/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div><p className="mb-1 text-xs font-black uppercase text-violet-300/80">Snooker Accessories</p><h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.accessoryRevenue || 0} duration={1300} /></h3></div>
+                      <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300"><ShoppingBag className="h-5 w-5" /></div>
                     </div>
-                    <div className="rounded-lg bg-emerald-500/10 p-2"><Trophy className="h-5 w-5 text-emerald-400" /></div>
-                  </div>
-                </Card>
+                  </Card>
+                )}
+
+                {arenaSettings.eventsEnabled && (
+                  <Card className="bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border-emerald-500/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="mb-1 text-xs font-black uppercase text-emerald-400/80">Event Revenue</p>
+                        <h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.eventRevenue || 0} duration={1300} /></h3>
+                      </div>
+                      <div className="rounded-lg bg-emerald-500/10 p-2"><Trophy className="h-5 w-5 text-emerald-400" /></div>
+                    </div>
+                  </Card>
+                )}
 
                 <Card className="bg-gradient-to-br from-amber-500/10 to-orange-600/5 border-amber-500/20 p-5">
                   <div className="flex items-start justify-between">
@@ -672,20 +699,22 @@ export default function AdminReportsPage() {
 
               {/* Additional Stats */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <Card className="bg-[var(--surface)] hover:border-primary border-1 p-5 hover:-translate-y-1">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-label text-muted-content">
-                      Food Orders
+                {arenaSettings.foodEnabled && (
+                  <Card className="bg-[var(--surface)] hover:border-primary border-1 p-5 hover:-translate-y-1">
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-label text-muted-content">
+                        Food Orders
+                      </p>
+                      <ShoppingBag className="h-4 w-4 text-muted-content" />
+                    </div>
+                    <h4 className="text-xl font-black text-primary">
+                      <CountUp end={overviewData.totalFoodOrders} duration={900} />
+                    </h4>
+                    <p className="text-xs text-data-placeholder mt-1">
+                      <CountUp end={overviewData.totalItemsSold} duration={1000} /> items sold
                     </p>
-                    <ShoppingBag className="h-4 w-4 text-muted-content" />
-                  </div>
-                  <h4 className="text-xl font-black text-primary">
-                    <CountUp end={overviewData.totalFoodOrders} duration={900} />
-                  </h4>
-                  <p className="text-xs text-data-placeholder mt-1">
-                    <CountUp end={overviewData.totalItemsSold} duration={1000} /> items sold
-                  </p>
-                </Card>
+                  </Card>
+                )}
 
                 <Card className="bg-[var(--surface)] p-5 hover:border-primary border-1 hover:-translate-y-1">
                   <div className="flex items-center justify-between mb-2">
@@ -1100,19 +1129,25 @@ export default function AdminReportsPage() {
                         <CurrencyCountUp amount={revenueData.summary.deviceRevenue} duration={1200} />
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-data-placeholder">Food Revenue:</span>
-                      <span className="font-bold text-white">
-                        <CurrencyCountUp amount={revenueData.summary.foodRevenue} duration={1200} />
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-data-placeholder">Wallet Credit Sales:</span>
-                      <span className="font-bold text-white">
-                        <CurrencyCountUp amount={revenueData.summary.walletRevenue || 0} duration={1200} />
-                      </span>
-                    </div>
-                    <div className="flex justify-between"><span className="text-data-placeholder">Snooker Accessories:</span><span className="font-bold text-white"><CurrencyCountUp amount={revenueData.summary.accessoryRevenue || 0} duration={1200} /></span></div>
+                    {arenaSettings.foodEnabled && (
+                      <div className="flex justify-between">
+                        <span className="text-data-placeholder">Food Revenue:</span>
+                        <span className="font-bold text-white">
+                          <CurrencyCountUp amount={revenueData.summary.foodRevenue} duration={1200} />
+                        </span>
+                      </div>
+                    )}
+                    {arenaSettings.walletEnabled && (
+                      <div className="flex justify-between">
+                        <span className="text-data-placeholder">Wallet Credit Sales:</span>
+                        <span className="font-bold text-white">
+                          <CurrencyCountUp amount={revenueData.summary.walletRevenue || 0} duration={1200} />
+                        </span>
+                      </div>
+                    )}
+                    {arenaSettings.accessoriesEnabled && (
+                      <div className="flex justify-between"><span className="text-data-placeholder">Snooker Accessories:</span><span className="font-bold text-white"><CurrencyCountUp amount={revenueData.summary.accessoryRevenue || 0} duration={1200} /></span></div>
+                    )}
                   </div>
                 </Card>
 
@@ -1213,45 +1248,53 @@ export default function AdminReportsPage() {
                         />
                       </div>
                     </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Wallet Credits</span>
-                        <span className="text-sm font-black text-primary">
-                          <CountUp end={revenueData.summary.walletRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" />
-                        </span>
+                    {arenaSettings.walletEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Wallet Credits</span>
+                          <span className="text-sm font-black text-primary">
+                            <CountUp end={revenueData.summary.walletRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" />
+                          </span>
+                        </div>
+                        <div className="w-full bg-zinc-900 rounded-full h-2">
+                          <div className="bg-primary h-2 rounded-full transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.walletRevenuePercentage || 0}%` }} />
+                        </div>
                       </div>
-                      <div className="w-full bg-zinc-900 rounded-full h-2">
-                        <div className="bg-primary h-2 rounded-full transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.walletRevenuePercentage || 0}%` }} />
+                    )}
+                    {arenaSettings.foodEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Food</span>
+                          <span className="text-sm font-black text-amber-500">
+                            <CountUp end={revenueData.summary.foodRevenuePercentage} duration={1000} decimals={1} suffix="%" />
+                          </span>
+                        </div>
+                        <div className="w-full bg-zinc-900 rounded-full h-2">
+                          <div
+                            className="bg-amber-500 h-2 rounded-full transition-all duration-[1500ms] ease-out"
+                            style={{ width: `${revenueData.summary.foodRevenuePercentage}%` }}
+                          />
+                        </div>
                       </div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Food</span>
-                        <span className="text-sm font-black text-amber-500">
-                          <CountUp end={revenueData.summary.foodRevenuePercentage} duration={1000} decimals={1} suffix="%" />
-                        </span>
+                    )}
+                    {arenaSettings.eventsEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Events</span>
+                          <span className="text-sm font-black text-emerald-400"><CountUp end={revenueData.summary.eventRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
+                        </div>
+                        <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${revenueData.summary.eventRevenuePercentage || 0}%` }} /></div>
                       </div>
-                      <div className="w-full bg-zinc-900 rounded-full h-2">
-                        <div
-                          className="bg-amber-500 h-2 rounded-full transition-all duration-[1500ms] ease-out"
-                          style={{ width: `${revenueData.summary.foodRevenuePercentage}%` }}
-                        />
+                    )}
+                    {arenaSettings.accessoriesEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Snooker Accessories</span>
+                          <span className="text-sm font-black text-violet-300"><CountUp end={revenueData.summary.accessoryRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
+                        </div>
+                        <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.accessoryRevenuePercentage || 0}%` }} /></div>
                       </div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Events</span>
-                        <span className="text-sm font-black text-emerald-400"><CountUp end={revenueData.summary.eventRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
-                      </div>
-                      <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${revenueData.summary.eventRevenuePercentage || 0}%` }} /></div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Snooker Accessories</span>
-                        <span className="text-sm font-black text-violet-300"><CountUp end={revenueData.summary.accessoryRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
-                      </div>
-                      <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.accessoryRevenuePercentage || 0}%` }} /></div>
-                    </div>
+                    )}
                   </div>
                 </Card>
               </div>
@@ -1262,7 +1305,14 @@ export default function AdminReportsPage() {
                   Revenue by Source
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                  {revenueData.sourceBreakdown.map((source: any) => (
+                  {revenueData.sourceBreakdown
+                    .filter((source: any) => {
+                      if (source.source === "snooker_accessory_sales") return arenaSettings.accessoriesEnabled;
+                      if (source.source === "wallet_online" || source.source === "wallet_admin") return arenaSettings.walletEnabled;
+                      if (source.source === "event_registration") return arenaSettings.eventsEnabled;
+                      return true;
+                    })
+                    .map((source: any) => (
                     <div
                       key={source.source}
                       className="p-4 bg-[var(--background)] border border-[#27272a] rounded-lg"
@@ -1376,32 +1426,48 @@ export default function AdminReportsPage() {
                                 width: `${(day.deviceRevenue / day.totalRevenue) * percentage}%`
                               }}
                             />
-                            <div
-                              className="bg-amber-500 transition-all duration-[1500ms] ease-out"
-                              style={{
-                                width: `${(day.foodRevenue / day.totalRevenue) * percentage}%`
-                              }}
-                            />
-                            <div
-                              className="bg-violet-500 transition-all duration-[1500ms] ease-out"
-                              style={{ width: `${(day.walletRevenue / day.totalRevenue) * percentage}%` }}
-                            />
-                            <div className="bg-emerald-500 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.eventRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
-                            <div className="bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.accessoryRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            {arenaSettings.foodEnabled && (
+                              <div
+                                className="bg-amber-500 transition-all duration-[1500ms] ease-out"
+                                style={{
+                                  width: `${(day.foodRevenue / day.totalRevenue) * percentage}%`
+                                }}
+                              />
+                            )}
+                            {arenaSettings.walletEnabled && (
+                              <div
+                                className="bg-violet-500 transition-all duration-[1500ms] ease-out"
+                                style={{ width: `${(day.walletRevenue / day.totalRevenue) * percentage}%` }}
+                              />
+                            )}
+                            {arenaSettings.eventsEnabled && (
+                              <div className="bg-emerald-500 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.eventRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            )}
+                            {arenaSettings.accessoriesEnabled && (
+                              <div className="bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.accessoryRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            )}
                           </div>
                         </div>
-                        <div className="flex justify-between text-xs mt-1">
+                        <div className="flex flex-wrap justify-between gap-2 text-xs mt-1">
                           <span className="text-blue-400">
                             Device: <CurrencyCountUp amount={day.deviceRevenue} duration={800} />
                           </span>
-                          <span className="text-amber-400">
-                            Food: <CurrencyCountUp amount={day.foodRevenue} duration={800} />
-                          </span>
-                          <span className="text-violet-400">
-                            Wallet: <CurrencyCountUp amount={day.walletRevenue || 0} duration={800} />
-                          </span>
-                          <span className="text-emerald-400">Events: <CurrencyCountUp amount={day.eventRevenue || 0} duration={800} /></span>
-                          <span className="text-violet-300">Accessories: <CurrencyCountUp amount={day.accessoryRevenue || 0} duration={800} /></span>
+                          {arenaSettings.foodEnabled && (
+                            <span className="text-amber-400">
+                              Food: <CurrencyCountUp amount={day.foodRevenue} duration={800} />
+                            </span>
+                          )}
+                          {arenaSettings.walletEnabled && (
+                            <span className="text-violet-400">
+                              Wallet: <CurrencyCountUp amount={day.walletRevenue || 0} duration={800} />
+                            </span>
+                          )}
+                          {arenaSettings.eventsEnabled && (
+                            <span className="text-emerald-400">Events: <CurrencyCountUp amount={day.eventRevenue || 0} duration={800} /></span>
+                          )}
+                          {arenaSettings.accessoriesEnabled && (
+                            <span className="text-violet-300">Accessories: <CurrencyCountUp amount={day.accessoryRevenue || 0} duration={800} /></span>
+                          )}
                         </div>
                       </div>
                     );
@@ -1412,32 +1478,51 @@ export default function AdminReportsPage() {
                     <div className="w-3 h-3 bg-blue-500 rounded"></div>
                     <span className="text-xs text-data-placeholder">Device</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-amber-500 rounded"></div>
-                    <span className="text-xs text-data-placeholder">Food</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-violet-500 rounded"></div>
-                    <span className="text-xs text-data-placeholder">Wallet Top-ups</span>
-                  </div>
-                  <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-emerald-500"></div><span className="text-xs text-data-placeholder">Events</span></div>
+                  {arenaSettings.foodEnabled && (
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 bg-amber-500 rounded"></div>
+                      <span className="text-xs text-data-placeholder">Food</span>
+                    </div>
+                  )}
+                  {arenaSettings.walletEnabled && (
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 bg-violet-500 rounded"></div>
+                      <span className="text-xs text-data-placeholder">Wallet Top-ups</span>
+                    </div>
+                  )}
+                  {arenaSettings.eventsEnabled && (
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-emerald-500"></div><span className="text-xs text-data-placeholder">Events</span></div>
+                  )}
                 </div>
               </Card>
             </div>
           )}
 
-          {/* Profit & Loss Tab */}
+          {/* Monthly Analytics Tab */}
           {activeTab === "monthly" && monthlyData && (
-            <MonthlyAnalyticsTab report={monthlyData} />
+            <MonthlyAnalyticsTab
+              report={monthlyData}
+              foodEnabled={arenaSettings.foodEnabled}
+              accessoriesEnabled={arenaSettings.accessoriesEnabled}
+              walletEnabled={arenaSettings.walletEnabled}
+              eventsEnabled={arenaSettings.eventsEnabled}
+            />
           )}
 
           {/* Profit & Loss Tab */}
           {activeTab === "profit" && (
-            <ProfitTab dateFrom={dateFrom} dateTo={dateTo} />
+            <ProfitTab
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              foodEnabled={arenaSettings.foodEnabled}
+              accessoriesEnabled={arenaSettings.accessoriesEnabled}
+              expensesEnabled={arenaSettings.expensesEnabled}
+              eventsEnabled={arenaSettings.eventsEnabled}
+            />
           )}
 
           {/* Expenses Tab */}
-          {activeTab === "expenses" && (
+          {activeTab === "expenses" && arenaSettings.expensesEnabled && (
             <ExpensesTab dateFrom={dateFrom} dateTo={dateTo} />
           )}
         </>

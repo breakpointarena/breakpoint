@@ -32,6 +32,7 @@ import {
   checkActiveSessionAction,
 } from '@/app/(customer)/booking/otp-actions'
 import OTPVerification from '@/components/auth/OTPVerification'
+import { getPublicArenaSettings } from '@/app/(customer)/settings-actions'
 
 type Step = 'phone' | 'otp' | 'details' | 'summary' | 'processing' | 'already-member'
 
@@ -67,6 +68,7 @@ export default function PlanDetailsPage() {
 
   // Loading states
   const [isLoading, setIsLoading] = useState(true)
+  const [subscriptionEnabled, setSubscriptionEnabled] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [isActivating, setIsActivating] = useState(false)
   /** True only between Razorpay returning and the membership being written. */
@@ -99,6 +101,13 @@ export default function PlanDetailsPage() {
     const fetchPlan = async () => {
       try {
         setIsLoading(true)
+        const settings = await getPublicArenaSettings().catch(() => ({ subscriptionEnabled: true }))
+        if (!settings.subscriptionEnabled) {
+          setSubscriptionEnabled(false)
+          setIsLoading(false)
+          return
+        }
+        setSubscriptionEnabled(true)
         const planId = Array.isArray(params.planId) ? params.planId[0] : params.planId
 
         if (planId) {
@@ -398,6 +407,22 @@ export default function PlanDetailsPage() {
     return (
       <div className="min-h-screen flex items-center justify-center bg-[#0d0a14]">
         <BreakpointLoader size="lg" />
+      </div>
+    )
+  }
+
+  if (!subscriptionEnabled) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#0d0a14] px-4">
+        <Card className="bg-[#111] border-zinc-900 max-w-md w-full p-8 text-center space-y-4 rounded-2xl">
+          <h1 className="text-xl font-black uppercase text-white">Subscriptions Unavailable</h1>
+          <p className="text-sm text-zinc-400">
+            Membership plans are currently disabled.
+          </p>
+          <Button variant="gradient" onClick={() => router.push('/')} className="text-black font-black uppercase text-xs">
+            Back to Home
+          </Button>
+        </Card>
       </div>
     )
   }

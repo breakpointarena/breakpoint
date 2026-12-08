@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { getLiveCustomerRegistryAction } from "./actions";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { CustomerTable } from "@/components/admin/customers/CustomerTable";
 import { AddCustomerModal } from "@/components/admin/customers/AddCustomerModal";
 import { CustomerRow } from "@/lib/types/customers";
@@ -15,9 +16,24 @@ export default function AdminCustomersDashboard() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [canAdjustWallet, setCanAdjustWallet] = useState(false);
+  const [walletEnabled, setWalletEnabled] = useState(true);
+  const [subscriptionEnabled, setSubscriptionEnabled] = useState(true);
 
   useEffect(() => {
     loadCustomerDatabase();
+    const loadSettings = () => {
+      getArenaSettingsAction()
+        .then((res) => {
+          if (res.success) {
+            setWalletEnabled(res.settings.walletEnabled);
+            setSubscriptionEnabled(res.settings.subscriptionEnabled);
+          }
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
   }, []);
 
   async function loadCustomerDatabase() {
@@ -43,7 +59,9 @@ export default function AdminCustomersDashboard() {
             <Users className="h-6 w-6 text-primary" /> Customer Directory
           </h1>
           <p className="mt-1 max-w-2xl text-sm text-zinc-500">
-            Search customer profiles, manage memberships, and add wallet credit.
+            Search and manage customer profiles
+            {subscriptionEnabled ? ", memberships" : ""}
+            {walletEnabled ? ", and wallet credits" : ""}.
           </p>
         </div>
         <AddCustomerModal onCreated={loadCustomerDatabase} />
@@ -69,7 +87,9 @@ export default function AdminCustomersDashboard() {
         <CustomerTable
           customers={customers}
           onSubscriptionAssigned={loadCustomerDatabase}
-          canAdjustWallet={canAdjustWallet}
+          canAdjustWallet={canAdjustWallet && walletEnabled}
+          walletEnabled={walletEnabled}
+          subscriptionEnabled={subscriptionEnabled}
         />
       )}
     </div>

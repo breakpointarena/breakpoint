@@ -5,6 +5,8 @@ interface BookingTotalSplitProps {
   deviceAmount: number;
   foodAmount: number;
   accessoriesAmount: number;
+  showFood?: boolean;
+  showAccessories?: boolean;
   className?: string;
 }
 
@@ -16,6 +18,8 @@ export function BookingTotalSplit({
   deviceAmount,
   foodAmount,
   accessoriesAmount,
+  showFood = true,
+  showAccessories = true,
   className = "flex flex-wrap items-center gap-x-2.5 gap-y-0.5 mt-1",
 }: BookingTotalSplitProps) {
   return (
@@ -28,7 +32,7 @@ export function BookingTotalSplit({
         <Gamepad2 className="h-3.5 w-3.5 text-blue-400 flex-shrink-0" />
         <span>₹{formatCurrency(deviceAmount)}</span>
       </span>
-      {foodAmount > 0 && (
+      {showFood && foodAmount > 0 && (
         <span
           className="inline-flex items-center gap-1 whitespace-nowrap text-min text-secondary-content leading-none"
           title="Food"
@@ -38,7 +42,7 @@ export function BookingTotalSplit({
           <span>₹{formatCurrency(foodAmount)}</span>
         </span>
       )}
-      {accessoriesAmount > 0 && (
+      {showAccessories && accessoriesAmount > 0 && (
         <span
           className="inline-flex items-center gap-1 whitespace-nowrap text-min text-secondary-content leading-none"
           title="Accessories"

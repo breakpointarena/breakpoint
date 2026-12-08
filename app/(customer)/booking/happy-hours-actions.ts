@@ -3,6 +3,7 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { HappyHourRule } from "@/lib/happy-hours";
 import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
 
 const fetchCachedActiveHappyHours = createCachedQuery(
   async () => {
@@ -39,6 +40,10 @@ const fetchCachedHappyHourById = createCachedQuery(
  */
 export async function getActiveHappyHours(): Promise<{ success: boolean; rules: HappyHourRule[]; error?: string }> {
   try {
+    const settings = await getArenaSettings();
+    if (!settings.happyHoursEnabled) {
+      return { success: true, rules: [] };
+    }
     const rules = await fetchCachedActiveHappyHours();
     return {
       success: true,

@@ -1,19 +1,42 @@
-import React from 'react';
+'use client';
+
+import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Gamepad2, Facebook, Twitter, MessageSquare, Music, Youtube } from 'lucide-react';
+import { getPublicArenaSettings } from '@/app/(customer)/settings-actions';
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from '@/lib/settings/arenaSettings';
 
 export default function Footer() {
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+
+  useEffect(() => {
+    let active = true;
+    const loadSettings = () => {
+      getPublicArenaSettings()
+        .then((res) => {
+          if (active && res) setArenaSettings(res);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener('breakpoint:arena-settings-changed', loadSettings);
+    return () => {
+      active = false;
+      window.removeEventListener('breakpoint:arena-settings-changed', loadSettings);
+    };
+  }, []);
+
   // Fetch current year dynamically
   const currentYear = new Date().getFullYear();
 
   const footerLinks = [
     { label: 'HOME', path: '/' },
-    { label: 'SUBSCRIPTIONS', path: '/subscription' },
-    { label: 'Wallet', path: '/wallet' },
+    ...(arenaSettings.subscriptionEnabled ? [{ label: 'SUBSCRIPTIONS', path: '/subscription' }] : []),
+    ...(arenaSettings.walletEnabled ? [{ label: 'Wallet', path: '/wallet' }] : []),
     { label: 'Retrieve Booking', path: '/retrieve' },
-    { label: 'Food Menu', path: '/food' },
-    { label: 'Events', path: '/events' },
+    ...(arenaSettings.foodEnabled ? [{ label: 'Food Menu', path: '/food' }] : []),
+    ...(arenaSettings.eventsEnabled ? [{ label: 'Events', path: '/events' }] : []),
     { label: 'Book Slot', path: '/booking' },
   ];
 

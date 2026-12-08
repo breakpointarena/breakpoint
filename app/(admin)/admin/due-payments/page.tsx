@@ -9,8 +9,10 @@ import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import Link from "next/link";
 import { getOutstandingPayments, markBookingAsPaid, markSharedPlayParticipantBalanceAsPaid } from "@/app/(admin)/admin/bookings/actions";
 import { recordAccessorySaleDuePayment } from "@/app/(admin)/admin/snooker-shop/actions";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { formatCurrency } from "@/lib/currency";
 
 type PaymentMethod = "upi" | "cash" | "card";
@@ -18,6 +20,8 @@ type PaymentMethod = "upi" | "cash" | "card";
 export default function DuePaymentsPage() {
   const [payments, setPayments] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
+  const [duePaymentsEnabled, setDuePaymentsEnabled] = useState(true);
+  const [canEditSettings, setCanEditSettings] = useState(false);
   const [saving, setSaving] = useState(false);
   const [selected, setSelected] = useState<any>(null);
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>("upi");
@@ -25,6 +29,16 @@ export default function DuePaymentsPage() {
 
   const loadPayments = useCallback(async () => {
     setLoading(true);
+    const settingsRes = await getArenaSettingsAction().catch(() => null);
+    if (settingsRes?.success) {
+      setCanEditSettings(settingsRes.canEdit);
+      if (!settingsRes.settings.duePaymentsEnabled) {
+        setDuePaymentsEnabled(false);
+        setLoading(false);
+        return;
+      }
+      setDuePaymentsEnabled(true);
+    }
     const result = await getOutstandingPayments();
     if (result.success) setPayments(result.payments);
     else toast.error("Could not load due payments", { description: result.error });
@@ -72,6 +86,24 @@ export default function DuePaymentsPage() {
     }
     setSaving(false);
   };
+
+  if (!loading && !duePaymentsEnabled) {
+    return (
+      <div className="min-h-screen p-4 md:p-6 lg:p-8">
+        <Card className="border-zinc-800 bg-[var(--surface)] max-w-lg p-6 space-y-4">
+          <h1 className="text-xl font-black uppercase text-white">Due Payments Module Disabled</h1>
+          <p className="text-sm text-secondary-content">
+            Due Payments management is currently turned off in Arena Settings.
+          </p>
+          {canEditSettings && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover w-fit">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen p-4 md:p-6 lg:p-8">

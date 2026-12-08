@@ -2,9 +2,18 @@
 
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { escapeLikePattern } from "@/lib/utils/sqlPattern";
+import { getArenaSettings } from "@/lib/settings/server";
 
 export async function validatePromoCode(code: string) {
   try {
+    const settings = await getArenaSettings();
+    if (!settings.promoCodesEnabled) {
+      return {
+        success: false,
+        error: "Promo codes are currently unavailable",
+      };
+    }
+
     if (!code || code.trim() === "") {
       return {
         success: false,

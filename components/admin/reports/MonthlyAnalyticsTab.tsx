@@ -42,7 +42,19 @@ const SERIES = [
   { key: "accessoryRevenue", label: "Snooker accessories", color: "bg-violet-400" },
 ] as const;
 
-export function MonthlyAnalyticsTab({ report: initialReport }: { report: MonthlyReport }) {
+export function MonthlyAnalyticsTab({
+  report: initialReport,
+  foodEnabled = true,
+  accessoriesEnabled = true,
+  walletEnabled = true,
+  eventsEnabled = true,
+}: {
+  report: MonthlyReport;
+  foodEnabled?: boolean;
+  accessoriesEnabled?: boolean;
+  walletEnabled?: boolean;
+  eventsEnabled?: boolean;
+}) {
   const [report, setReport] = useState(initialReport);
   const [fromMonth, setFromMonth] = useState(initialReport.fromMonth);
   const [toMonth, setToMonth] = useState(initialReport.toMonth);
@@ -135,7 +147,13 @@ export function MonthlyAnalyticsTab({ report: initialReport }: { report: Monthly
             <p className="mt-1 text-xs text-muted-content">Select a bar to inspect its breakdown. {report.isCurrentMonth ? "Current month is month-to-date." : "The selected end month is complete."}</p>
           </div>
           <div className="flex flex-wrap gap-x-4 gap-y-2">
-            {SERIES.map((series) => (
+            {SERIES.filter((series) => {
+              if (series.key === "foodRevenue") return foodEnabled;
+              if (series.key === "walletRevenue") return walletEnabled;
+              if (series.key === "accessoryRevenue") return accessoriesEnabled;
+              if (series.key === "eventRevenue") return eventsEnabled;
+              return true;
+            }).map((series) => (
               <span key={series.key} className="flex items-center gap-2 text-xs text-secondary-content">
                 <span className={`h-2.5 w-2.5 rounded-sm ${series.color}`} /> {series.label}
               </span>
@@ -165,10 +183,10 @@ export function MonthlyAnalyticsTab({ report: initialReport }: { report: Monthly
                   {month.totalRevenue ? `₹${formatCurrency(month.totalRevenue)}` : "₹0"}
                 </span>
                 <span className="flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t-sm" style={{ height: `${totalHeight}%` }}>
-                  {month.walletRevenue > 0 && <span className="min-h-[2px] bg-sky-400" style={{ height: `${(month.walletRevenue / month.totalRevenue) * 100}%` }} />}
-                  {month.eventRevenue > 0 && <span className="min-h-[2px] bg-emerald-500" style={{ height: `${(month.eventRevenue / month.totalRevenue) * 100}%` }} />}
-                  {month.accessoryRevenue > 0 && <span className="min-h-[2px] bg-violet-400" style={{ height: `${(month.accessoryRevenue / month.totalRevenue) * 100}%` }} />}
-                  {month.foodRevenue > 0 && <span className="min-h-[2px] bg-amber-400" style={{ height: `${(month.foodRevenue / month.totalRevenue) * 100}%` }} />}
+                  {walletEnabled && month.walletRevenue > 0 && <span className="min-h-[2px] bg-sky-400" style={{ height: `${(month.walletRevenue / month.totalRevenue) * 100}%` }} />}
+                  {eventsEnabled && month.eventRevenue > 0 && <span className="min-h-[2px] bg-emerald-500" style={{ height: `${(month.eventRevenue / month.totalRevenue) * 100}%` }} />}
+                  {accessoriesEnabled && month.accessoryRevenue > 0 && <span className="min-h-[2px] bg-violet-400" style={{ height: `${(month.accessoryRevenue / month.totalRevenue) * 100}%` }} />}
+                  {foodEnabled && month.foodRevenue > 0 && <span className="min-h-[2px] bg-amber-400" style={{ height: `${(month.foodRevenue / month.totalRevenue) * 100}%` }} />}
                   {month.deviceRevenue > 0 && <span className="min-h-[2px] bg-primary" style={{ height: `${(month.deviceRevenue / month.totalRevenue) * 100}%` }} />}
                   {month.totalRevenue > month.deviceRevenue + month.foodRevenue + month.walletRevenue + month.eventRevenue + month.accessoryRevenue && (
                     <span className="min-h-[2px] bg-zinc-400" style={{ height: `${((month.totalRevenue - month.deviceRevenue - month.foodRevenue - month.walletRevenue - month.eventRevenue - month.accessoryRevenue) / month.totalRevenue) * 100}%` }} />
@@ -188,10 +206,10 @@ export function MonthlyAnalyticsTab({ report: initialReport }: { report: Monthly
             <p className="mt-1 text-3xl font-black text-white">₹{formatCurrency(selected.totalRevenue)}</p>
             <div className="mt-3 flex flex-wrap gap-x-5 gap-y-2 text-xs text-secondary-content">
               <span>Devices <strong className="ml-1 text-white">₹{formatCurrency(selected.deviceRevenue)}</strong></span>
-              <span>Food <strong className="ml-1 text-white">₹{formatCurrency(selected.foodRevenue)}</strong></span>
-              <span>Wallet <strong className="ml-1 text-white">₹{formatCurrency(selected.walletRevenue)}</strong></span>
-              <span>Events <strong className="ml-1 text-white">₹{formatCurrency(selected.eventRevenue)}</strong></span>
-              <span>Accessories <strong className="ml-1 text-white">₹{formatCurrency(selected.accessoryRevenue)}</strong></span>
+              {foodEnabled && <span>Food <strong className="ml-1 text-white">₹{formatCurrency(selected.foodRevenue)}</strong></span>}
+              {walletEnabled && <span>Wallet <strong className="ml-1 text-white">₹{formatCurrency(selected.walletRevenue)}</strong></span>}
+              {eventsEnabled && <span>Events <strong className="ml-1 text-white">₹{formatCurrency(selected.eventRevenue)}</strong></span>}
+              {accessoriesEnabled && <span>Accessories <strong className="ml-1 text-white">₹{formatCurrency(selected.accessoryRevenue)}</strong></span>}
             </div>
           </div>
           <div className="rounded-lg border border-zinc-800 px-4 py-3 md:text-right">
