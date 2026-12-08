@@ -2568,7 +2568,7 @@ async function computeBookingStatsFromRows(
 
   let accessorySalesQuery = supabaseAdmin
     .from("accessory_sales")
-    .select("id, sale_number, product_name, category, quantity, customer_name, paid_amount, payment_method, created_at")
+    .select("id, sale_number, product_name, category, quantity, customer_name, paid_amount, payment_method, cash_amount, upi_amount, card_amount, other_amount, created_at")
     .gt("paid_amount", 0)
     .order("created_at", { ascending: false });
   if (revenueWindowStartMs !== null) {
@@ -2626,7 +2626,19 @@ async function computeBookingStatsFromRows(
     bookingAccessoryRevenueInWindow +
     (accessorySales || []).reduce((sum: number, sale: any) => sum + Number(sale.paid_amount || 0), 0);
   const businessDayRevenue = bookingRevenueInWindow + walletRevenueInWindow;
-  const combinedAccessorySales = [...bookingAccessorySalesList, ...(accessorySales || [])];
+  const directAccessorySales = (accessorySales || []).map((sale: any) => {
+    const methods = [
+      Number(sale.upi_amount || 0) > 0 ? "UPI" : null,
+      Number(sale.cash_amount || 0) > 0 ? "CASH" : null,
+      Number(sale.card_amount || 0) > 0 ? "CARD" : null,
+      Number(sale.other_amount || 0) > 0 ? "OTHER" : null,
+    ].filter(Boolean) as string[];
+    return {
+      ...sale,
+      payment_method: methods.length > 0 ? methods.join(" + ") : sale.payment_method,
+    };
+  });
+  const combinedAccessorySales = [...bookingAccessorySalesList, ...directAccessorySales];
 
   const grouped = (statusCounts || []).reduce((acc: any, item: any) => {
     acc[item.status] = (acc[item.status] || 0) + 1;
@@ -6046,6 +6058,47 @@ export async function getOutstandingPayments() {
         balance_due: balanceDue,
       });
     }
+
+    const { data: unpaidAccessories, error: accessoryError } = await (supabaseAdmin as any)
+      .from("accessory_sales")
+      .select("id, sale_number, customer_id, customer_name, customer_phone, product_name, quantity, total_amount, paid_amount, payment_status, created_at, sale_date")
+      .in("payment_status", ["unpaid", "partial"])
+      .order("created_at", { ascending: false })
+      .limit(200);
+
+    if (accessoryError) throw accessoryError;
+
+    for (const sale of unpaidAccessories || []) {
+      const totalAmount = roundToTwo(Number(sale.total_amount) || 0);
+      const amountPaid = roundToTwo(Number(sale.paid_amount) || 0);
+      const balanceDue = roundToTwo(Math.max(0, totalAmount - amountPaid));
+      if (balanceDue < 0.01) continue;
+
+      payments.push({
+        id: sale.id,
+        payment_target: "accessory_sale",
+        participant_id: null,
+        participant_name: null,
+        booking_number: sale.sale_number,
+        customer_id: sale.customer_id,
+        customer_name: sale.customer_name,
+        customer_phone: sale.customer_phone,
+        accessory_name: sale.product_name,
+        accessory_quantity: Math.max(1, Math.round(Number(sale.quantity) || 1)),
+        payment_status: sale.payment_status,
+        total_amount: totalAmount,
+        amount_paid: amountPaid,
+        balance_due: balanceDue,
+        created_at: sale.created_at,
+        updated_at: sale.created_at,
+      });
+    }
+
+    payments.sort(
+      (a, b) =>
+        new Date(b.updated_at || b.created_at || 0).getTime() -
+        new Date(a.updated_at || a.created_at || 0).getTime()
+    );
 
     return { success: true as const, payments };
   } catch (error: any) {

@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
 import { round2 } from '@/lib/payments/money'
+import { computeAccessoryDuePayment, type AccessoryDuePaymentInput } from '@/lib/payments/accessoryDuePayment'
 import { revenueSplit } from '@/lib/payments/revenueSplit'
 import { supabaseAdmin } from '@/lib/supabase/server'
 
@@ -103,7 +104,11 @@ export type AccessorySaleInput = {
   discountType: 'value' | 'percentage'
   discountValue: number
   paidAmount: number
-  paymentMethod: 'cash' | 'upi' | 'card' | 'other' | null
+  paymentMethod: 'cash' | 'upi' | 'card' | 'other' | 'split' | null
+  cashAmount?: number
+  upiAmount?: number
+  cardAmount?: number
+  otherAmount?: number
   notes?: string
 }
 
@@ -122,11 +127,45 @@ export async function createAccessorySale(input: AccessorySaleInput) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(input.saleDate) || Number.isNaN(parsedSaleDate.getTime()) || parsedSaleDate.toISOString().slice(0, 10) !== input.saleDate) {
     return { success: false as const, error: 'Choose a valid sale date.' }
   }
+  const hasSplit =
+    input.cashAmount !== undefined ||
+    input.upiAmount !== undefined ||
+    input.cardAmount !== undefined ||
+    input.otherAmount !== undefined
+  const cashAmount = round2(Math.max(0, Number(input.cashAmount || 0)))
+  const upiAmount = round2(Math.max(0, Number(input.upiAmount || 0)))
+  const cardAmount = round2(Math.max(0, Number(input.cardAmount || 0)))
+  const otherAmount = round2(Math.max(0, Number(input.otherAmount || 0)))
+  if (
+    hasSplit &&
+    [input.cashAmount ?? 0, input.upiAmount ?? 0, input.cardAmount ?? 0, input.otherAmount ?? 0].some(
+      (amt) => !Number.isFinite(amt) || amt < 0
+    )
+  ) {
+    return { success: false as const, error: 'Split payment amounts cannot be negative.' }
+  }
+  const resolvedPaidAmount = hasSplit
+    ? round2(cashAmount + upiAmount + cardAmount + otherAmount)
+    : round2(Number(input.paidAmount || 0))
+  const activeSplitMethods = [
+    cashAmount > 0 ? 'cash' : null,
+    upiAmount > 0 ? 'upi' : null,
+    cardAmount > 0 ? 'card' : null,
+    otherAmount > 0 ? 'other' : null,
+  ].filter(Boolean) as Array<'cash' | 'upi' | 'card' | 'other'>
+  const resolvedMethod = hasSplit
+    ? activeSplitMethods.length === 0
+      ? null
+      : activeSplitMethods.length > 1
+        ? 'split'
+        : activeSplitMethods[0]
+    : input.paymentMethod
+
   if (!['value', 'percentage'].includes(input.discountType) || !Number.isFinite(input.discountValue) || input.discountValue < 0 ||
-      (input.discountType === 'percentage' && input.discountValue > 100) || !Number.isFinite(input.paidAmount) || input.paidAmount < 0) {
+      (input.discountType === 'percentage' && input.discountValue > 100) || !Number.isFinite(resolvedPaidAmount) || resolvedPaidAmount < 0) {
     return { success: false as const, error: 'Check the discount and payment amounts.' }
   }
-  if (input.paymentMethod !== null && !['cash', 'upi', 'card', 'other'].includes(input.paymentMethod)) {
+  if (resolvedMethod !== null && !['cash', 'upi', 'card', 'other', 'split'].includes(resolvedMethod)) {
     return { success: false as const, error: 'Choose a valid payment method.' }
   }
 
@@ -139,8 +178,12 @@ export async function createAccessorySale(input: AccessorySaleInput) {
       p_quantity: input.quantity,
       p_discount_type: input.discountType,
       p_discount_value: input.discountValue,
-      p_paid_amount: input.paidAmount,
-      p_payment_method: input.paymentMethod,
+      p_paid_amount: resolvedPaidAmount,
+      p_payment_method: resolvedMethod,
+      p_cash_amount: hasSplit ? cashAmount : null,
+      p_upi_amount: hasSplit ? upiAmount : null,
+      p_card_amount: hasSplit ? cardAmount : null,
+      p_other_amount: hasSplit ? otherAmount : null,
       p_notes: String(input.notes || '').trim().slice(0, 500),
       p_sold_by_user_id: actor.userId,
       p_sold_by_email: actor.role === 'admin' ? 'Admin' : 'Staff',
@@ -159,7 +202,7 @@ export async function getRecentAccessorySales() {
   const actor = await requireStaff()
   const [directResult, bookingItemsResult] = await Promise.all([
     supabaseAdmin.from('accessory_sales')
-      .select('id,sale_number,customer_name,customer_phone,product_name,category,quantity,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,sale_date,created_at')
+      .select('id,sale_number,customer_name,customer_phone,product_name,category,quantity,unit_price,discount_amount,total_amount,paid_amount,payment_method,cash_amount,upi_amount,card_amount,other_amount,payment_status,sold_by_email,sold_by_user_id,sale_date,created_at')
       .order('created_at', { ascending: false }).limit(500),
     supabaseAdmin.from('booking_accessory_items')
       .select(`
@@ -311,6 +354,60 @@ export async function deleteAccessorySale(id: string) {
   const { error } = await supabaseAdmin.rpc('delete_snooker_accessory_sale', { p_sale_id: id })
   if (error) return { success: false as const, error: error.message || 'Could not delete this sale.' }
   revalidatePath('/admin/snooker-shop')
+  revalidatePath('/admin/due-payments')
+  revalidatePath('/admin/reports')
+  return { success: true as const }
+}
+
+/**
+ * Record a cash/UPI/card/other due payment against an unpaid or partial accessory sale.
+ */
+export async function recordAccessorySaleDuePayment(saleId: string, payment: AccessoryDuePaymentInput) {
+  await requireStaff()
+  if (!/^[0-9a-f-]{36}$/i.test(saleId)) {
+    return { success: false as const, error: 'Invalid accessory sale.' }
+  }
+
+  const { data: sale, error: fetchError } = await (supabaseAdmin as any)
+    .from('accessory_sales')
+    .select('id, total_amount, paid_amount, cash_amount, upi_amount, card_amount, other_amount, payment_method, payment_status')
+    .eq('id', saleId)
+    .maybeSingle()
+
+  if (fetchError || !sale) {
+    return { success: false as const, error: fetchError?.message || 'Accessory sale not found.' }
+  }
+
+  const computed = computeAccessoryDuePayment(sale, payment)
+  if (!computed.ok) {
+    return { success: false as const, error: computed.error }
+  }
+
+  const { data: updated, error: updateError } = await (supabaseAdmin as any)
+    .from('accessory_sales')
+    .update({
+      cash_amount: computed.cash_amount,
+      upi_amount: computed.upi_amount,
+      card_amount: computed.card_amount,
+      other_amount: computed.other_amount,
+      paid_amount: computed.paid_amount,
+      payment_method: computed.payment_method,
+      payment_status: computed.payment_status,
+    })
+    .eq('id', saleId)
+    .eq('paid_amount', sale.paid_amount)
+    .select('id')
+    .maybeSingle()
+
+  if (updateError) {
+    return { success: false as const, error: updateError.message || 'Could not record accessory payment.' }
+  }
+  if (!updated) {
+    return { success: false as const, error: 'Payment was updated concurrently. Please refresh and try again.' }
+  }
+
+  revalidatePath('/admin/snooker-shop')
+  revalidatePath('/admin/due-payments')
   revalidatePath('/admin/reports')
   return { success: true as const }
 }

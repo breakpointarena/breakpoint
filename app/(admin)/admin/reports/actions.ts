@@ -570,7 +570,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
         .select('id, amount, entry_type, payment_method, paid_at'),
       supabaseAdmin
         .from('accessory_sales')
-        .select('id, paid_amount, discount_amount, payment_method, sale_date'),
+        .select('id, paid_amount, discount_amount, payment_method, cash_amount, upi_amount, card_amount, other_amount, sale_date'),
     ]);
     if (onlineWalletError) throw onlineWalletError;
     if (adminWalletError) throw adminWalletError;
@@ -877,9 +877,19 @@ export async function getRevenueReports(filters?: ReportFilters) {
       totalDiscountsGiven += Number(sale.discount_amount || 0);
       totalRevenue += amount;
       accessoryRevenue += amount;
-      if (sale.payment_method === 'cash') totalCash += amount;
-      else if (sale.payment_method === 'card') totalCard += amount;
-      else if (sale.payment_method === 'upi') totalUpi += amount;
+      const splitCash = Number(sale.cash_amount || 0);
+      const splitCard = Number(sale.card_amount || 0);
+      const splitUpi = Number(sale.upi_amount || 0);
+      const splitOther = Number(sale.other_amount || 0);
+      if (splitCash + splitCard + splitUpi + splitOther > 0) {
+        totalCash += splitCash;
+        totalCard += splitCard;
+        totalUpi += splitUpi;
+      } else {
+        if (sale.payment_method === 'cash') totalCash += amount;
+        else if (sale.payment_method === 'card') totalCard += amount;
+        else if (sale.payment_method === 'upi') totalUpi += amount;
+      }
 
       const source = 'snooker_accessory_sales';
       if (!sourceBreakdown[source]) sourceBreakdown[source] = { source, totalRevenue: 0, bookingCount: 0, transactionCount: 0 };

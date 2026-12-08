@@ -5,6 +5,7 @@ export interface PaymentSplit {
   cardAmount: number;
   upiAmount: number;
   walletAmount: number;
+  otherAmount?: number;
 }
 
 export const EMPTY_PAYMENT_SPLIT: PaymentSplit = {
@@ -33,6 +34,9 @@ export function normalizePaymentSplit(split: PaymentSplit): PaymentSplit {
     cardAmount: Math.max(0, roundToTwo(Number(split.cardAmount) || 0)),
     upiAmount: Math.max(0, roundToTwo(Number(split.upiAmount) || 0)),
     walletAmount: Math.max(0, roundToTwo(Number(split.walletAmount) || 0)),
+    ...(split.otherAmount !== undefined
+      ? { otherAmount: Math.max(0, roundToTwo(Number(split.otherAmount) || 0)) }
+      : {}),
   };
 }
 
@@ -41,7 +45,8 @@ export function getPaymentSplitTotal(split: PaymentSplit): number {
     (Number(split.cashAmount) || 0) +
       (Number(split.cardAmount) || 0) +
       (Number(split.upiAmount) || 0) +
-      (Number(split.walletAmount) || 0)
+      (Number(split.walletAmount) || 0) +
+      (Number(split.otherAmount) || 0)
   );
 }
 
@@ -50,7 +55,13 @@ export function isPaymentSplitValid(
   balanceDue: number,
   walletBalance = Number.POSITIVE_INFINITY
 ): boolean {
-  const fields = [split.cashAmount, split.cardAmount, split.upiAmount, split.walletAmount];
+  const fields = [
+    split.cashAmount,
+    split.cardAmount,
+    split.upiAmount,
+    split.walletAmount,
+    split.otherAmount ?? 0,
+  ];
   if (fields.some((amount) => !Number.isFinite(amount) || amount < 0)) {
     return false;
   }
@@ -73,6 +84,7 @@ export function formatPaymentSplitSummary(split: PaymentSplit): string {
   if (split.cashAmount > 0) methods.push(`Cash: ₹${split.cashAmount}`);
   if (split.cardAmount > 0) methods.push(`Card: ₹${split.cardAmount}`);
   if (split.walletAmount > 0) methods.push(`Wallet: ₹${split.walletAmount}`);
+  if ((split.otherAmount || 0) > 0) methods.push(`Other: ₹${split.otherAmount}`);
   return methods.join(", ");
 }
 
@@ -80,6 +92,7 @@ const OTHER_PRIORITY: Array<keyof PaymentSplit> = [
   "upiAmount",
   "cashAmount",
   "cardAmount",
+  "otherAmount",
   "walletAmount",
 ];
 
