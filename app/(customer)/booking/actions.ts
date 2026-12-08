@@ -9,7 +9,47 @@ import { availableStartMinutes, type DeviceTypeOccupancy } from "@/lib/bookings/
 import { formatMinutesTo12Hour } from "@/lib/utils/timeSlots";
 import { createSlotHold, releaseSlotHoldRow } from "@/lib/bookings/slotHold";
 import { getOccupiedDeviceIds } from "@/lib/devices/occupancy";
+import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
 import { headers } from "next/headers";
+
+const fetchCachedBookingDeviceTypesCatalog = createCachedQuery(
+  async () => {
+    const [
+      { data: deviceTypes, error: typesError },
+      { data: availableDevices, error: devicesError },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("device_types")
+        .select(`
+          id,
+          name,
+          display_name,
+          regular_hourly_rate,
+          single_player_hourly_rate,
+          included_players,
+          max_players,
+          extra_player_charge,
+          description,
+          display_order
+        `)
+        .eq("is_active", true)
+        .order("display_order", { ascending: true }),
+      supabaseAdmin
+        .from("devices")
+        .select("id, device_type_id, image_url")
+        .eq("status", "available"),
+    ]);
+
+    if (typesError) throw typesError;
+    if (devicesError) throw devicesError;
+    return {
+      deviceTypes: deviceTypes || [],
+      availableDevices: availableDevices || [],
+    };
+  },
+  ["booking-device-types-catalog"],
+  { tags: [CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+);
 
 export interface AddonSelection {
   id: string;
@@ -31,67 +71,29 @@ export interface DatabaseBookingRow {
 // NEW: Get device types with availability counts (customer sees types, not individual devices)
 export async function getDeviceTypesWithAvailability() {
   try {
-    // Get all active device types
-    const { data: deviceTypes, error: typesError } = await supabaseAdmin
-      .from("device_types")
-      .select(`
-        id,
-        name,
-        display_name,
-        regular_hourly_rate,
-        single_player_hourly_rate,
-        included_players,
-        max_players,
-        extra_player_charge,
-        description,
-        display_order
-      `)
-      .eq("is_active", true)
-      .order("display_order", { ascending: true });
+    const [{ deviceTypes, availableDevices }, occupied] = await Promise.all([
+      fetchCachedBookingDeviceTypesCatalog(),
+      getOccupiedDeviceIds(),
+    ]);
 
-    if (typesError) throw typesError;
+    const devicesByType = new Map<string, Array<{ id: string; image_url: string | null }>>();
+    for (const device of availableDevices as any[]) {
+      const list = devicesByType.get(device.device_type_id) || [];
+      list.push(device);
+      devicesByType.set(device.device_type_id, list);
+    }
 
-    // `devices.status` is only ever what an admin last typed into the device
-    // form - nothing in the booking flow writes to it, so counting it alone
-    // reported every station free while people were playing on them. A device
-    // is only really available if it is also not currently occupied.
-    const occupied = await getOccupiedDeviceIds();
+    const typesWithCounts = (deviceTypes || []).map((type: any) => {
+      const devices = devicesByType.get(type.id) || [];
+      const freeDevices = devices.filter((device) => !occupied.has(device.id));
 
-    // For each device type, count available devices
-    const typesWithCounts = await Promise.all(
-      (deviceTypes || []).map(async (type: any) => {
-        const { data: devices, error: devError } = await supabaseAdmin
-          .from("devices")
-          .select("id , image_url")
-          .eq("device_type_id", type.id)
-          .eq("status", "available");
-
-        /**
-         * Free *right now*, which is all this number ever meant - a description
-         * of the floor, not a gate on the page. What can be booked for a given
-         * hour on a given date is the slot picker's question, and a walk-in
-         * running this evening says nothing about tomorrow, so the card opens
-         * whatever this comes to.
-         */
-        const freeDevices = (devices || []).filter((device: any) => !occupied.has(device.id));
-
-        return {
-          ...type,
-          available_devices_count: devError ? 0 : freeDevices.length,
-          /**
-           * Stations of this type in service, busy or not.
-           *
-           * The count above answers "can somebody sit down now", which is the
-           * wrong question on any screen that is choosing a window later on -
-           * there it reads as a refusal ("0 AVAILABLE") for a booking the floor
-           * has all evening to honour. Those screens show this instead and let
-           * the slot picker say which hours are free.
-           */
-          total_devices_count: devError ? 0 : (devices || []).length,
-          image_url: (devices && devices.length > 0) ? devices[0].image_url : null
-        };
-      })
-    );
+      return {
+        ...type,
+        available_devices_count: freeDevices.length,
+        total_devices_count: devices.length,
+        image_url: devices.length > 0 ? devices[0].image_url : null,
+      };
+    });
 
     return { success: true, deviceTypes: typesWithCounts };
   } catch (err: any) {

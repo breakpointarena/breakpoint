@@ -6,22 +6,33 @@ import { supabaseAdmin } from '@/lib/supabase/server'
 import { createPaymentOrder } from '@/lib/payments/orders'
 import { verifyAndFulfilPayment, type CheckoutResponse } from '@/lib/payments/verify'
 import { getWalletBalance, getWalletTransactions } from '@/lib/wallet/server'
+import { CACHE_TAGS, createCachedQuery } from '@/lib/cache/tags'
+
+const fetchCachedActiveWalletOffers = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
+      .from('wallet_offers')
+      .select('id, name, price, paid_credits, bonus_credits, bonus_validity_days')
+      .eq('is_active', true)
+      .order('display_order', { ascending: true })
+      .order('price', { ascending: true })
+
+    if (error) throw error
+    return data || []
+  },
+  ['active-wallet-offers'],
+  { tags: [CACHE_TAGS.walletOffers], revalidate: 3600 }
+)
 
 export async function getMyWalletOverview() {
   try {
     const phone = await getVerifiedCustomerPhone()
-    const [{ data: offers, error: offersError }, customerResult] = await Promise.all([
-      supabaseAdmin
-        .from('wallet_offers')
-        .select('id, name, price, paid_credits, bonus_credits, bonus_validity_days')
-        .eq('is_active', true)
-        .order('display_order', { ascending: true })
-        .order('price', { ascending: true }),
+    const [offers, customerResult] = await Promise.all([
+      fetchCachedActiveWalletOffers(),
       phone
         ? supabaseAdmin.from('customers').select('id, name').eq('phone', phone).maybeSingle()
         : Promise.resolve({ data: null, error: null }),
     ])
-    if (offersError) throw offersError
     if (customerResult.error) throw customerResult.error
 
     if (!phone) {

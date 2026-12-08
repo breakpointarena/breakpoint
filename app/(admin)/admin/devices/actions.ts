@@ -4,57 +4,72 @@ import { supabaseAdmin } from '@/lib/supabase/server'
 import { revalidatePath } from 'next/cache'
 import { requireStaff } from "@/lib/auth/require-admin";
 import { effectiveDeviceStatus, getOccupancyByDevice } from "@/lib/devices/occupancy";
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
 
-export async function getDeviceTypes() {
-  await requireStaff();
+const fetchCachedDeviceTypes = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
+      .from('device_types')
+      .select('*')
+      .eq('is_active', true)
+      .order('display_order', { ascending: true })
 
-  const { data, error } = await supabaseAdmin
-    .from('device_types')
-    .select('*')
-    .eq('is_active', true)
-    .order('display_order', { ascending: true })
+    if (error) throw error
+    return data || []
+  },
+  ['admin-device-types'],
+  { tags: [CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
 
-  if (error) {
-    console.error('Error fetching device types:', error.message)
-    return []
-  }
-
-  return data || []
-}
-
-export async function getDevices() {
-  await requireStaff();
-
-  const [{ data, error }, occupied] = await Promise.all([
-    supabaseAdmin
+const fetchCachedAdminDevices = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
       .from('devices')
       .select(`
         *,
         device_type:device_types(*)
       `)
-      .order('station_number', { ascending: true }),
-    getOccupancyByDevice(),
-  ])
+      .order('station_number', { ascending: true })
 
-  if (error) {
-    console.error('Error fetching devices:', error.message)
+    if (error) throw error
+    return data || []
+  },
+  ['admin-devices-list'],
+  { tags: [CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
+
+export async function getDeviceTypes() {
+  await requireStaff();
+
+  try {
+    return await fetchCachedDeviceTypes()
+  } catch (error: any) {
+    console.error('Error fetching device types:', error?.message || error)
     return []
   }
+}
 
-  /**
-   * `status` stays exactly as stored, because the edit form writes it back and
-   * must not be handed a derived value. `effective_status` is what the floor is
-   * actually doing, and carries the live session so the card can name who is on
-   * the station.
-   */
-  return (data || []).map((device: any) => {
-    const session = occupied.get(device.id)
-    return {
-      ...device,
-      effective_status: effectiveDeviceStatus(device.status, Boolean(session)),
-      occupied_by: session ?? null,
-    }
-  })
+export async function getDevices() {
+  await requireStaff();
+
+  try {
+    const [data, occupied] = await Promise.all([
+      fetchCachedAdminDevices(),
+      getOccupancyByDevice(),
+    ])
+
+    return data.map((device: any) => {
+      const session = occupied.get(device.id)
+      return {
+        ...device,
+        effective_status: effectiveDeviceStatus(device.status, Boolean(session)),
+        occupied_by: session ?? null,
+      }
+    })
+  } catch (error: any) {
+    console.error('Error fetching devices:', error?.message || error)
+    return []
+  }
 }
 
 /**
@@ -94,6 +109,7 @@ export async function createDevice(formData: FormData) {
     return { success: false, error: describeDeviceError(error) };
   }
 
+  invalidateCacheTag(CACHE_TAGS.devicesCatalog, CACHE_TAGS.subscriptionPlans);
   revalidatePath('/admin/devices');
   return { success: true };
 }
@@ -171,6 +187,7 @@ export async function updateDevice(formData: FormData) {
     }
   }
 
+  invalidateCacheTag(CACHE_TAGS.devicesCatalog, CACHE_TAGS.subscriptionPlans);
   revalidatePath('/admin/devices');
   return { success: true };
 }
@@ -187,6 +204,7 @@ export async function deleteDevice(id: string) {
     return { success: false, error: error.message };
   }
 
+  invalidateCacheTag(CACHE_TAGS.devicesCatalog, CACHE_TAGS.subscriptionPlans);
   revalidatePath('/admin/devices');
   return { success: true };
 }

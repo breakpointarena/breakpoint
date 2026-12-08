@@ -1,4 +1,5 @@
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 import type {
   DeviceBookingQuote,
   FoodOrderQuote,
@@ -84,6 +85,8 @@ async function fulfilEventRegistration(
       refundRequired: true,
     }
   }
+
+  invalidateCacheTag(CACHE_TAGS.events)
 
   return {
     success: true,
@@ -207,6 +210,9 @@ async function decrementInventory(items: Array<{ id: string; quantity: number }>
           `sold between pricing and fulfilment. Order honoured; stock needs review.`
       )
     }
+  }
+  if (items.length > 0) {
+    invalidateCacheTag(CACHE_TAGS.menuItems)
   }
 }
 

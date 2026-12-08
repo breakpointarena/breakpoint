@@ -2,30 +2,47 @@
 
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { HappyHourRule } from "@/lib/happy-hours";
+import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
+
+const fetchCachedActiveHappyHours = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
+      .from("happy_hour_rules")
+      .select("*")
+      .eq("status", "LIVE")
+      .order("discount", { ascending: false });
+
+    if (error) throw error;
+    return data || [];
+  },
+  ["active-happy-hours"],
+  { tags: [CACHE_TAGS.happyHours], revalidate: 300 }
+);
+
+const fetchCachedHappyHourById = createCachedQuery(
+  async (id: string) => {
+    const { data, error } = await supabaseAdmin
+      .from("happy_hour_rules")
+      .select("*")
+      .eq("id", id)
+      .single();
+
+    if (error) throw error;
+    return data;
+  },
+  ["happy-hour-by-id"],
+  { tags: [CACHE_TAGS.happyHours], revalidate: 300 }
+);
 
 /**
  * Get all LIVE happy hour rules
  */
 export async function getActiveHappyHours(): Promise<{ success: boolean; rules: HappyHourRule[]; error?: string }> {
   try {
-    const { data, error } = await supabaseAdmin
-      .from("happy_hour_rules")
-      .select("*")
-      .eq("status", "LIVE")
-      .order("discount", { ascending: false }); // Highest discount first
-
-    if (error) {
-      // If table doesn't exist or other error, return empty rules instead of failing
-      console.error("Error fetching happy hours:", error);
-      return {
-        success: true, // Still success, just no rules
-        rules: []
-      };
-    }
-
+    const rules = await fetchCachedActiveHappyHours();
     return {
       success: true,
-      rules: data || []
+      rules,
     };
   } catch (err: any) {
     console.error("Error fetching happy hours:", err);
@@ -42,17 +59,10 @@ export async function getActiveHappyHours(): Promise<{ success: boolean; rules: 
  */
 export async function getHappyHourById(id: string): Promise<{ success: boolean; rule: HappyHourRule | null; error?: string }> {
   try {
-    const { data, error } = await supabaseAdmin
-      .from("happy_hour_rules")
-      .select("*")
-      .eq("id", id)
-      .single();
-
-    if (error) throw error;
-
+    const rule = await fetchCachedHappyHourById(id);
     return {
       success: true,
-      rule: data
+      rule
     };
   } catch (err: any) {
     console.error("Error fetching happy hour:", err);

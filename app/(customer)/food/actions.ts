@@ -2,6 +2,27 @@
 
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getVerifiedCustomerPhone } from "@/lib/auth/customer-session";
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
+
+const fetchCachedCustomerMenuItems = createCachedQuery(
+  async (availableOnly: boolean) => {
+    let query = supabaseAdmin
+      .from("menu_items")
+      .select("*")
+      .order("category", { ascending: true })
+      .order("name", { ascending: true });
+
+    if (availableOnly) {
+      query = query.eq("status", "available");
+    }
+
+    const { data, error } = await query;
+    if (error) throw error;
+    return data || [];
+  },
+  ["customer-menu-items"],
+  { tags: [CACHE_TAGS.menuItems], revalidate: 60 }
+);
 
 export interface MenuItemFilters {
   category?: string;
@@ -11,6 +32,15 @@ export interface MenuItemFilters {
 
 export async function getMenuItems(filters?: MenuItemFilters) {
   try {
+    if (!filters?.searchQuery) {
+      const allItems = await fetchCachedCustomerMenuItems(Boolean(filters?.availableOnly));
+      const filtered =
+        filters?.category && filters.category !== "all"
+          ? allItems.filter((item: any) => item.category === filters.category)
+          : allItems;
+      return { success: true, menuItems: filtered };
+    }
+
     let query = supabaseAdmin
       .from("menu_items")
       .select("*")
@@ -25,9 +55,7 @@ export async function getMenuItems(filters?: MenuItemFilters) {
       query = query.eq("category", filters.category);
     }
 
-    if (filters?.searchQuery) {
-      query = query.ilike("name", `%${filters.searchQuery}%`);
-    }
+    query = query.ilike("name", `%${filters.searchQuery}%`);
 
     const { data, error } = await query;
 
@@ -256,6 +284,8 @@ export async function addFoodOrderToBooking(
 
     if (updateError) throw updateError;
 
+    invalidateCacheTag(CACHE_TAGS.menuItems);
+
     return {
       success: true,
       foodItems: createdItems,
@@ -280,15 +310,10 @@ export async function getMenuCategories(): Promise<{
   error?: string;
 }> {
   try {
-    const { data, error } = await supabaseAdmin
-      .from("menu_items")
-      .select("category")
-      .eq("status", "available");
-
-    if (error) throw error;
+    const data = await fetchCachedCustomerMenuItems(true);
 
     const categories = Array.from(
-      new Set(data?.map((item: any) => item.category) || [])
+      new Set(data.map((item: any) => item.category).filter(Boolean))
     ).sort() as string[];
 
     return { success: true, categories };

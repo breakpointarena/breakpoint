@@ -74,6 +74,7 @@ import {
   timeToMinutes
 } from "@/lib/payments/availability";
 import { getOccupancyByDevice } from "@/lib/devices/occupancy";
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
 
 /** Rupee tolerance for float comparisons on money. */
 const MONEY_EPSILON = 0.01
@@ -1067,6 +1068,7 @@ export async function cancelBooking(bookingId: string, reason?: string) {
           restoredItems += quantity;
         }
       }
+      invalidateCacheTag(CACHE_TAGS.menuItems);
     }
 
     return {
@@ -3023,6 +3025,7 @@ export async function addFoodToBooking(
       }
     }
 
+    invalidateCacheTag(CACHE_TAGS.menuItems);
     return { success: true, foodItems, newTotal };
   } catch (err: any) {
     console.error("Add food to booking error:", err);
@@ -3158,6 +3161,7 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
       await syncCheckedOutParticipantCharges(bookingId, [foodItem.participant_id]);
     }
 
+    invalidateCacheTag(CACHE_TAGS.menuItems);
     return { success: true, newTotal: Number(updatedBooking.total_amount || 0), quantity: nextQuantity };
   } catch (err: any) {
     if (updatedFoodItem) {
@@ -3307,6 +3311,7 @@ export async function decreaseFoodItemQuantity(bookingId: string, foodItemId: st
       await syncCheckedOutParticipantCharges(bookingId, [foodItem.participant_id]);
     }
 
+    invalidateCacheTag(CACHE_TAGS.menuItems);
     return { success: true, newTotal: Number(updatedBooking.total_amount || 0), quantity: nextQuantity };
   } catch (err: any) {
     if (updatedFoodItem) {
@@ -3495,6 +3500,7 @@ export async function removeFoodItemFromBooking(bookingId: string, foodItemId: s
       if (inventoryError) {
         console.error("Failed to restore menu item stock:", inventoryError);
       }
+      invalidateCacheTag(CACHE_TAGS.menuItems);
     }
 
     return { success: true, newTotal, newFoodSubtotal, removedItemName: foodItem.item_name };
@@ -3504,10 +3510,8 @@ export async function removeFoodItemFromBooking(bookingId: string, foodItemId: s
   }
 }
 
-export async function getAvailableShopAccessories() {
-  await requireStaff();
-
-  try {
+const fetchCachedAvailableShopAccessories = createCachedQuery(
+  async () => {
     const { data, error } = await supabaseAdmin
       .from("snooker_accessories")
       .select("id, name, category, description, price, stock_quantity, status")
@@ -3516,7 +3520,18 @@ export async function getAvailableShopAccessories() {
       .order("name");
 
     if (error) throw error;
-    return { success: true as const, accessories: data || [] };
+    return data || [];
+  },
+  ["available-shop-accessories"],
+  { tags: [CACHE_TAGS.snookerAccessories], revalidate: 120 }
+);
+
+export async function getAvailableShopAccessories() {
+  await requireStaff();
+
+  try {
+    const accessories = await fetchCachedAvailableShopAccessories();
+    return { success: true as const, accessories };
   } catch (err: any) {
     console.error("Get available shop accessories error:", err);
     return { success: false as const, error: err.message, accessories: [] };
@@ -3723,6 +3738,7 @@ export async function addAccessoryToBooking(
     if (updateError) throw updateError;
 
     await syncCheckedOutParticipantCharges(bookingId, assignedParticipantIds);
+    invalidateCacheTag(CACHE_TAGS.snookerAccessories);
 
     return {
       success: true,
@@ -3843,6 +3859,7 @@ export async function removeAccessoryItemFromBooking(bookingId: string, accessor
         increment_by: Number(accessoryItem.quantity),
       });
       if (stockError) console.error("Failed to restore accessory stock:", stockError);
+      invalidateCacheTag(CACHE_TAGS.snookerAccessories);
     }
 
     return {

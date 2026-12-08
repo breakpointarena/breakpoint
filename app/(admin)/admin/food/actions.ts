@@ -3,21 +3,31 @@
 import { revalidatePath } from "next/cache";
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { requireStaff } from "@/lib/auth/require-admin";
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
 
-export async function getMenuItems() {
-  await requireStaff();
-
-  try {
+const fetchCachedAdminMenuItems = createCachedQuery(
+  async () => {
     const { data, error } = await supabaseAdmin
       .from("menu_items")
       .select("*")
       .order("created_at", { ascending: false });
 
     if (error) throw error;
+    return data || [];
+  },
+  ["admin-menu-items"],
+  { tags: [CACHE_TAGS.menuItems], revalidate: 60 }
+);
+
+export async function getMenuItems() {
+  await requireStaff();
+
+  try {
+    const menuItems = await fetchCachedAdminMenuItems();
 
     return {
       success: true,
-      menuItems: data || []
+      menuItems
     };
   } catch (err: any) {
     return {
@@ -45,6 +55,7 @@ export async function createMenuItem(formData: FormData) {
 
   if (error) return { success: false, error: error.message };
 
+  invalidateCacheTag(CACHE_TAGS.menuItems);
   revalidatePath("/admin/food");
   return { success: true };
 }
@@ -72,6 +83,7 @@ export async function updateMenuItem(formData: FormData) {
 
   if (error) return { success: false, error: error.message };
 
+  invalidateCacheTag(CACHE_TAGS.menuItems);
   revalidatePath("/admin/food");
   return { success: true };
 }
@@ -83,6 +95,7 @@ export async function deleteMenuItem(id: string) {
 
   if (error) return { success: false, error: error.message };
 
+  invalidateCacheTag(CACHE_TAGS.menuItems);
   revalidatePath("/admin/food");
   return { success: true };
 }
