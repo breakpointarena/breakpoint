@@ -16,6 +16,7 @@ import {
   normalizePaymentSplit,
   rebalancePaymentSplit,
 } from "../lib/bookings/paymentSplit";
+import { computeAccessoryDuePayment } from "../lib/payments/accessoryDuePayment";
 
 let failures = 0;
 
@@ -124,6 +125,73 @@ check("entering cash reduces UPI and vice versa while preserving partial edits",
     50
   );
   assert.deepEqual(partial, { upiAmount: 30, cashAmount: 0, cardAmount: 0, walletAmount: 0 });
+
+  // Accessory sale split including otherAmount across multiple methods
+  const accessorySplit = rebalancePaymentSplit(
+    { upiAmount: 3000, cashAmount: 0, cardAmount: 0, walletAmount: 0, otherAmount: 0 },
+    "cashAmount",
+    1000,
+    3000
+  );
+  assert.deepEqual(accessorySplit, {
+    upiAmount: 2000,
+    cashAmount: 1000,
+    cardAmount: 0,
+    walletAmount: 0,
+    otherAmount: 0,
+  });
+  const accessoryWithOther = rebalancePaymentSplit(accessorySplit, "otherAmount", 500, 3000);
+  assert.deepEqual(accessoryWithOther, {
+    upiAmount: 1500,
+    cashAmount: 1000,
+    cardAmount: 0,
+    walletAmount: 0,
+    otherAmount: 500,
+  });
+});
+
+check("computeAccessoryDuePayment settles unpaid and partial accessory sales", () => {
+  const partialFromUnpaid = computeAccessoryDuePayment(
+    { total_amount: 1200, paid_amount: 0, cash_amount: 0, upi_amount: 0, card_amount: 0, other_amount: 0, payment_status: "unpaid" },
+    { cashAmount: 500 }
+  );
+  assert.deepEqual(partialFromUnpaid, {
+    ok: true,
+    cash_amount: 500,
+    upi_amount: 0,
+    card_amount: 0,
+    other_amount: 0,
+    paid_amount: 500,
+    payment_method: "cash",
+    payment_status: "partial",
+  });
+
+  const settledWithSplit = computeAccessoryDuePayment(
+    { total_amount: 1200, paid_amount: 500, cash_amount: 500, upi_amount: 0, card_amount: 0, other_amount: 0, payment_status: "partial" },
+    { upiAmount: 700 }
+  );
+  assert.deepEqual(settledWithSplit, {
+    ok: true,
+    cash_amount: 500,
+    upi_amount: 700,
+    card_amount: 0,
+    other_amount: 0,
+    paid_amount: 1200,
+    payment_method: "split",
+    payment_status: "paid",
+  });
+
+  const overpay = computeAccessoryDuePayment(
+    { total_amount: 1200, paid_amount: 500, payment_status: "partial" },
+    { upiAmount: 800 }
+  );
+  assert.equal(overpay.ok, false);
+
+  const alreadyPaid = computeAccessoryDuePayment(
+    { total_amount: 1200, paid_amount: 1200, payment_status: "paid" },
+    { cashAmount: 100 }
+  );
+  assert.equal(alreadyPaid.ok, false);
 });
 
 console.log();

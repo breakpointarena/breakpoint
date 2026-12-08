@@ -16,7 +16,7 @@ type Sale = {
   id: string; source?: 'shop' | 'booking'; booking_id?: string | null; sale_number: string; customer_name: string; customer_phone: string; product_name: string
   category: string; quantity: number; unit_price: number; discount_amount: number
   total_amount: number; paid_amount: number; payment_method: string | null
-  payment_status: string; sold_by_label: string; sale_date: string; created_at: string
+  payment_status: string; cash_amount?: number; upi_amount?: number; card_amount?: number; other_amount?: number; sold_by_label: string; sale_date: string; created_at: string
 }
 const inputClass = 'mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white'
 const money = (value: number) => `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
@@ -282,7 +282,20 @@ export default function SnookerShopAdminPage() {
             <td className="whitespace-nowrap px-4 py-3 text-emerald-300">−{money(Number(sale.discount_amount))}</td>
             <td className="whitespace-nowrap px-4 py-3 font-bold">{money(Number(sale.total_amount))}</td>
             <td className="whitespace-nowrap px-4 py-3">{money(Number(sale.paid_amount))}</td>
-            <td className="whitespace-nowrap px-4 py-3 capitalize">{sale.payment_status}</td>
+            <td className="whitespace-nowrap px-4 py-3">
+              <span className="capitalize">{sale.payment_status}</span>
+              {Number(sale.paid_amount || 0) > 0 && (() => {
+                const parts = [
+                  Number(sale.upi_amount || 0) > 0 ? `UPI ₹${Number(sale.upi_amount).toLocaleString('en-IN')}` : null,
+                  Number(sale.cash_amount || 0) > 0 ? `Cash ₹${Number(sale.cash_amount).toLocaleString('en-IN')}` : null,
+                  Number(sale.card_amount || 0) > 0 ? `Card ₹${Number(sale.card_amount).toLocaleString('en-IN')}` : null,
+                  Number(sale.other_amount || 0) > 0 ? `Other ₹${Number(sale.other_amount).toLocaleString('en-IN')}` : null,
+                ].filter(Boolean) as string[]
+                const fallback = sale.payment_method ? sale.payment_method.toUpperCase() : null
+                const label = parts.length > 0 ? parts.join(' · ') : fallback
+                return label ? <span className="mt-1 block text-xs text-zinc-500">{label}</span> : null
+              })()}
+            </td>
             <td className="px-4 py-3 text-zinc-400">{sale.sold_by_label}</td>
             {canDeleteSales && (
               <td className="px-4 py-3">

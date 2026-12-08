@@ -18,6 +18,8 @@ import {
 } from '@/components/ui/dialog'
 import { ChevronDown, IndianRupee, Minus, Percent, Plus, Search, ShoppingCart, UserPlus } from 'lucide-react'
 import { createAccessorySale, searchAccessoryCustomers } from '@/app/(admin)/admin/snooker-shop/actions'
+import { SplitPaymentSection } from '@/components/admin/bookings/SplitPaymentSection'
+import { createDefaultPaymentSplit, getPaymentSplitTotal, type PaymentSplit } from '@/lib/bookings/paymentSplit'
 import { arenaDate } from '@/lib/utils/dates'
 
 type Product = { id: string; name: string; category: string; price: number; stock_quantity: number }
@@ -37,8 +39,6 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
   const [quantity, setQuantity] = useState('1')
   const [discountType, setDiscountType] = useState<'value' | 'percentage'>('value')
   const [discountValue, setDiscountValue] = useState('0')
-  const [paidAmount, setPaidAmount] = useState('')
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'upi' | 'card' | 'other'>('upi')
   const [saleDate, setSaleDate] = useState(() => arenaDate(new Date()))
   const [notes, setNotes] = useState('')
   const [requestId, setRequestId] = useState<string | null>(null)
@@ -51,11 +51,25 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
     return Math.round((discountType === 'percentage' ? grossTotal * discountNumber / 100 : discountNumber) * 100) / 100
   }, [discountNumber, discountType, grossTotal])
   const total = Math.max(0, Math.round((grossTotal - discountAmount) * 100) / 100)
+  const [paymentSplit, setPaymentSplit] = useState<PaymentSplit>(() => ({
+    ...createDefaultPaymentSplit(total),
+    otherAmount: 0,
+  }))
+  const [splitDirty, setSplitDirty] = useState(false)
+
+  useEffect(() => {
+    if (!splitDirty) {
+      setPaymentSplit({ ...createDefaultPaymentSplit(total), otherAmount: 0 })
+    }
+  }, [total, splitDirty])
+
   const reset = () => {
     setCustomerQuery(''); setCustomers([]); setSelectedCustomer(null)
     setCustomerPickerOpen(false); setAddCustomerOpen(false)
     setQuantity('1')
-    setDiscountType('value'); setDiscountValue('0'); setPaidAmount(''); setPaymentMethod('upi')
+    setDiscountType('value'); setDiscountValue('0')
+    setSplitDirty(false)
+    setPaymentSplit({ ...createDefaultPaymentSplit(price), otherAmount: 0 })
     setSaleDate(arenaDate(new Date()))
     setNotes(''); setRequestId(null)
   }
@@ -96,7 +110,19 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
       toast.error('Quantity must be between 1 and the available stock.')
       return
     }
-    const amountPaid = Number(paidAmount === '' ? total : paidAmount)
+    const amountPaid = getPaymentSplitTotal(paymentSplit)
+    if (amountPaid > total + 0.01) {
+      toast.error(`Split payment (₹${amountPaid.toFixed(2)}) cannot exceed ₹${total.toFixed(2)}.`)
+      return
+    }
+    const activeMethods = [
+      paymentSplit.cashAmount > 0 ? 'cash' : null,
+      paymentSplit.upiAmount > 0 ? 'upi' : null,
+      paymentSplit.cardAmount > 0 ? 'card' : null,
+      (paymentSplit.otherAmount || 0) > 0 ? 'other' : null,
+    ].filter(Boolean) as Array<'cash' | 'upi' | 'card' | 'other'>
+    const resolvedMethod =
+      activeMethods.length === 0 ? null : activeMethods.length > 1 ? 'split' : activeMethods[0]
     const key = requestId || crypto.randomUUID()
     setRequestId(key)
     startTransition(async () => {
@@ -109,7 +135,11 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
         discountType,
         discountValue: discountNumber,
         paidAmount: amountPaid,
-        paymentMethod: amountPaid > 0 ? paymentMethod : null,
+        paymentMethod: resolvedMethod,
+        cashAmount: paymentSplit.cashAmount,
+        upiAmount: paymentSplit.upiAmount,
+        cardAmount: paymentSplit.cardAmount,
+        otherAmount: paymentSplit.otherAmount || 0,
         notes,
       })
       if (!result.success) {
@@ -133,7 +163,7 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
       <DialogHeader>
         <DialogTitle>Register accessory sale</DialogTitle>
       </DialogHeader>
-      <form onSubmit={submit} className="space-y-4">
+      <form onSubmit={submit} className="space-y-3">
         <div className="rounded-lg border border-zinc-800 bg-zinc-900/70 p-3 text-sm">
           <div className="font-bold">{product.name}</div>
           <div className="mt-1 text-zinc-400">{product.category} · {money(price)} · {product.stock_quantity} in stock</div>
@@ -164,18 +194,18 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
         <div className="space-y-2">
           <Label className="text-sm text-zinc-300">Discount</Label>
           <div className="flex gap-3">
-            <Input aria-label={discountType === 'value' ? 'Discount in rupees' : 'Discount percentage'} type="number" min="0" max={discountType === 'percentage' ? '100' : grossTotal} step="0.01" value={discountValue} onChange={(event) => { setDiscountValue(event.target.value); setPaidAmount('') }} className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white" />
-            <Button type="button" variant="outline" aria-pressed={discountType === 'value'} onClick={() => { setDiscountType('value'); setPaidAmount('') }} className={`h-10 shrink-0 gap-1.5 px-3 ${discountType === 'value' ? 'border-primary bg-primary/15 text-primary' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}><IndianRupee className="h-4 w-4" /><span>Amount</span></Button>
-            <Button type="button" variant="outline" aria-pressed={discountType === 'percentage'} onClick={() => { setDiscountType('percentage'); setPaidAmount('') }} className={`h-10 shrink-0 gap-1.5 px-3 ${discountType === 'percentage' ? 'border-primary bg-primary/15 text-primary' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}><Percent className="h-4 w-4" /><span>Percent</span></Button>
+            <Input aria-label={discountType === 'value' ? 'Discount in rupees' : 'Discount percentage'} type="number" min="0" max={discountType === 'percentage' ? '100' : grossTotal} step="0.01" value={discountValue} onChange={(event) => { setDiscountValue(event.target.value); setSplitDirty(false) }} className="w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white" />
+            <Button type="button" variant="outline" aria-pressed={discountType === 'value'} onClick={() => { setDiscountType('value'); setSplitDirty(false) }} className={`h-10 shrink-0 gap-1.5 px-3 ${discountType === 'value' ? 'border-primary bg-primary/15 text-primary' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}><IndianRupee className="h-4 w-4" /><span>Amount</span></Button>
+            <Button type="button" variant="outline" aria-pressed={discountType === 'percentage'} onClick={() => { setDiscountType('percentage'); setSplitDirty(false) }} className={`h-10 shrink-0 gap-1.5 px-3 ${discountType === 'percentage' ? 'border-primary bg-primary/15 text-primary' : 'border-zinc-700 bg-zinc-900 text-zinc-300'}`}><Percent className="h-4 w-4" /><span>Percent</span></Button>
           </div>
         </div>
 
         <div className="space-y-1 rounded-lg border border-primary/20 bg-primary/5 p-3 text-sm">
           <div className="flex items-center justify-between gap-3 text-zinc-300">
             <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="icon" aria-label="Decrease quantity" title="Decrease quantity" disabled={quantityNumber <= 1} onClick={() => { setQuantity(String(Math.max(1, quantityNumber - 1))); setPaidAmount('') }} className="h-7 w-7 border-zinc-700 bg-zinc-900 text-white disabled:opacity-40"><Minus className="h-3.5 w-3.5" /></Button>
+              <Button type="button" variant="outline" size="icon" aria-label="Decrease quantity" title="Decrease quantity" disabled={quantityNumber <= 1} onClick={() => { setQuantity(String(Math.max(1, quantityNumber - 1))); setSplitDirty(false) }} className="h-7 w-7 border-zinc-700 bg-zinc-900 text-white disabled:opacity-40"><Minus className="h-3.5 w-3.5" /></Button>
               <span aria-live="polite" className="min-w-4 text-center font-semibold">{quantityNumber}</span>
-              <Button type="button" variant="outline" size="icon" aria-label="Increase quantity" title="Increase quantity" disabled={quantityNumber >= product.stock_quantity} onClick={() => { setQuantity(String(Math.min(product.stock_quantity, quantityNumber + 1))); setPaidAmount('') }} className="h-7 w-7 border-zinc-700 bg-zinc-900 text-white disabled:opacity-40"><Plus className="h-3.5 w-3.5" /></Button>
+              <Button type="button" variant="outline" size="icon" aria-label="Increase quantity" title="Increase quantity" disabled={quantityNumber >= product.stock_quantity} onClick={() => { setQuantity(String(Math.min(product.stock_quantity, quantityNumber + 1))); setSplitDirty(false) }} className="h-7 w-7 border-zinc-700 bg-zinc-900 text-white disabled:opacity-40"><Plus className="h-3.5 w-3.5" /></Button>
               <span>× {money(price)}</span>
             </div>
             <span className="shrink-0">{money(grossTotal)}</span>
@@ -184,16 +214,19 @@ export function AccessorySaleDialog({ product, onSaleRecorded }: { product: Prod
           <div className="flex justify-between border-t border-zinc-700 pt-2 font-black"><span>Customer pays</span><span>{money(total)}</span></div>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <label className="text-sm text-zinc-300">Amount received (₹)
-            <Input type="number" min="0" max={total} step="0.01" value={paidAmount || total.toFixed(2)} onChange={(event) => setPaidAmount(event.target.value)} className={inputClass} />
-          </label>
-          <label className="text-sm text-zinc-300">Payment method
-            <select value={paymentMethod} onChange={(event) => setPaymentMethod(event.target.value as typeof paymentMethod)} className={inputClass}>
-              <option value="cash">Cash</option><option value="upi">UPI</option><option value="card">Card</option><option value="other">Other</option>
-            </select>
-          </label>
-        </div>
+        <SplitPaymentSection
+          value={paymentSplit}
+          onChange={(next) => {
+            setSplitDirty(true)
+            setPaymentSplit(next)
+          }}
+          balanceDue={total}
+          walletBalance={0}
+          hideWallet
+          showOther
+          allowZeroPayment
+          disabled={pending}
+        />
         <label className="block text-sm text-zinc-300">Sale note (optional)
           <Input maxLength={500} value={notes} onChange={(event) => setNotes(event.target.value)} className={inputClass} placeholder="Warranty, delivery, or discount note" />
         </label>
