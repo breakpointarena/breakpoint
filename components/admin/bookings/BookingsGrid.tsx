@@ -92,14 +92,22 @@ export function BookingsGrid({
             booking.payment_status !== "paid" &&
             booking.payment_status !== "refunded";
 
+          const stationLabel = deviceSlot?.device_station_number
+            ? /^\d+$/.test(String(deviceSlot.device_station_number).trim())
+              ? `Station #${deviceSlot.device_station_number}`
+              : String(deviceSlot.device_station_number).trim()
+            : null;
+          const showTotalSplit = foodAmount > 0 || accessoriesAmount > 0;
+          const showTopSessionBanner = awaitingCheckIn || isPlaying;
+
           return (
             <Card
               key={booking.id}
-              className="bg-[var(--surface)] border-[#27272a] hover:border-primary/40 transition-all overflow-hidden group hover:shadow-[0_0_20px_rgba(255,193,7,0.1)]"
+              className="flex flex-col h-full bg-[var(--surface)] border-[#27272a] hover:border-primary/40 transition-all overflow-hidden group hover:shadow-[0_0_20px_rgba(255,193,7,0.1)]"
             >
               {/* Header - Booking ID & Status */}
               <div className="p-4 bg-gradient-to-br from-[var(--background)] to-[var(--surface)] border-b border-[#27272a]/50">
-                <div className="flex items-center justify-between mb-3">
+                <div className="flex items-center justify-between mb-2.5">
                   <Link
                     href={`/admin/bookings/${booking.id}`}
                     className="text-xs font-mono text-primary/70 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
@@ -111,7 +119,7 @@ export function BookingsGrid({
                 </div>
 
                 {/* Customer Name - Big */}
-                <h3 className="text-lg font-black text-white mb-1 truncate group-hover:text-primary transition-colors">
+                <h3 className="text-lg font-black text-white mb-0.5 truncate group-hover:text-primary transition-colors">
                   {group.customerName}
                 </h3>
                 <p className="text-xs text-muted-content font-mono">{group.phone}</p>
@@ -120,16 +128,12 @@ export function BookingsGrid({
               </div>
 
               {/* Content */}
-              <div className="p-4 space-y-3">
-                {/* Where this walk-in is in its lifecycle. Shown above everything
-                    else because "booked at 8:55" and "playing since 9:00" are the
-                    two facts staff must never confuse. */}
-                {isSession && (
+              <div className="p-4 space-y-2.5 flex-1 flex flex-col">
+                {/* Active / awaiting walk-in status callout */}
+                {showTopSessionBanner && (
                   <div className={`p-2.5 rounded-lg border text-xs font-bold ${awaitingCheckIn
                     ? "bg-amber-500/10 border-amber-500/30"
-                    : isPlaying
-                      ? "bg-green-500/10 border-green-500/30"
-                      : "bg-zinc-900/60 border-zinc-800"
+                    : "bg-green-500/10 border-green-500/30"
                     }`}>
                     <SessionSummaryLine
                       status={booking.status}
@@ -194,23 +198,23 @@ export function BookingsGrid({
                         <p className="text-xs text-muted-content">Device</p>
                         {/* Before check-in there is no station, only the type the
                             customer is waiting for - "N/A" would read as an error. */}
-                        <p className="text-sm font-bold text-white">
+                        <p className="text-sm font-bold text-white truncate">
                           {deviceSlot?.device_type || booking.walk_in_device_type_name || "N/A"}
                         </p>
-                        {deviceSlot?.device_station_number && (
-                          <p className="text-xs text-muted-content">
-                            Station #{deviceSlot.device_station_number}
+                        {stationLabel && (
+                          <p className="text-xs text-muted-content truncate">
+                            {stationLabel}
                           </p>
                         )}
                       </div>
                     </div>
 
                     {/* Date & Time */}
-                    <div className="flex items-center gap-2 p-2 bg-[var(--background)] rounded-lg border border-[#27272a]/50">
-                      <div className="p-1.5 bg-blue-500/10 rounded">
+                    <div className="flex items-start gap-2 p-2.5 bg-[var(--background)] rounded-lg border border-[#27272a]/50">
+                      <div className="p-1.5 bg-blue-500/10 rounded mt-0.5">
                         <Calendar className="h-4 w-4 text-blue-400" />
                       </div>
-                      <div className="flex-1">
+                      <div className="flex-1 min-w-0">
                         <p className="text-xs text-muted-content">Date & Time</p>
                         <p className="text-sm font-bold text-white">
                           {deviceSlot?.slot_date
@@ -219,11 +223,24 @@ export function BookingsGrid({
                               ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })
                               : new Date(booking.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
                         </p>
-                        {/* The session banner at the top of the card already carries
-                            the play times, so only a fixed booking needs this. */}
-                        {!isSession && (
-                          <div className="text-xs text-muted-content flex items-center gap-1">
-                            <Clock className="h-3 w-3 flex-shrink-0" />
+                        {isSession && !showTopSessionBanner ? (
+                          <div className="mt-1 text-xs">
+                            <SessionSummaryLine
+                              status={booking.status}
+                              createdAt={booking.created_at}
+                              checkedInAt={booking.checked_in_at}
+                              completedAt={booking.completed_at}
+                              plannedEndAt={booking.walk_in_planned_end || null}
+                              sharedPlayEnabled={booking.shared_play_enabled}
+                              sharedPlayParticipants={booking.shared_play_participants || []}
+                              bookingId={booking.id}
+                              billedOnActualTime={booking.billed_on_actual_time}
+                              slotEndTime={deviceSlot?.slot_end_time || null}
+                              onPlannedEndSaved={onPlannedEndSaved}
+                            />
+                          </div>
+                        ) : !isSession && (
+                          <div className="text-xs text-muted-content mt-1">
                             <BookingTimingCell
                               booking={booking}
                               slot={deviceSlot}
@@ -237,7 +254,7 @@ export function BookingsGrid({
                 )}
 
                 {/* Payment Details */}
-                <div className="p-2.5 bg-gradient-to-br from-primary/5 to-primary/10 rounded-lg border border-primary/20 space-y-2">
+                <div className="mt-auto p-2.5 bg-gradient-to-br from-primary/5 to-primary/10 rounded-lg border border-primary/20 space-y-2">
                   <div className="flex items-center gap-2">
                     <div className="p-1.5 bg-primary/20 rounded flex-shrink-0">
                       <IndianRupee className="h-4 w-4 text-primary" />
@@ -258,14 +275,16 @@ export function BookingsGrid({
                         : booking.balance_due}
                     />
                   </div>
-                  <div className="pt-1.5 border-t border-primary/15">
-                    <BookingTotalSplit
-                      deviceAmount={netDeviceAmount}
-                      foodAmount={foodAmount}
-                      accessoriesAmount={accessoriesAmount}
-                      className="flex flex-wrap items-center gap-x-3 gap-y-1"
-                    />
-                  </div>
+                  {showTotalSplit && (
+                    <div className="pt-1.5 border-t border-primary/15">
+                      <BookingTotalSplit
+                        deviceAmount={netDeviceAmount}
+                        foodAmount={foodAmount}
+                        accessoriesAmount={accessoriesAmount}
+                        className="flex flex-wrap items-center gap-x-3 gap-y-1"
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 

@@ -107,13 +107,13 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
 
       {/* RENDER SIDEBAR CONTAINER */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 md:sticky flex-shrink-0 bg-[var(--background)] border-r border-[#27272a] flex flex-col h-screen transition-all duration-300 ease-in-out scrollbar-none ${isOpen ? "w-[288px] translate-x-0" : "w-[80px] -translate-x-full md:translate-x-0"
+        className={`fixed top-0 bottom-0 left-0 z-50 md:sticky flex-shrink-0 bg-[var(--background)] border-r border-[#27272a] flex flex-col h-[100dvh] md:h-screen overflow-hidden transition-all duration-300 ease-in-out ${isOpen ? "w-[288px] translate-x-0" : "w-[80px] -translate-x-full md:translate-x-0"
           }`}
       >
 
         {/* BRAND LOGO AREA + INTEGRATED DESKTOP/MOBILE CONTROLLER */}
         <div
-          className={`flex border-b border-[#27272a]/40 h-20 overflow-hidden ${isOpen
+          className={`flex shrink-0 border-b border-[#27272a]/40 h-20 overflow-hidden ${isOpen
             ? "px-4 flex-row items-center justify-between gap-2"
             : "px-2 py-2 flex-col items-center justify-center gap-1"
             }`}
@@ -160,7 +160,7 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
         </div>
 
         {/* NAVIGATION LINKS CONTAINER */}
-        <nav className="flex-1 px-3 py-4 space-y-1 overflow-hidden">
+        <nav className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-3 py-4 space-y-1">
           {filteredNavItems.map((item, index) => {
             const isActive = pathname === item.href;
             return (
@@ -208,7 +208,7 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
         </nav>
 
         {/* LOGOUT AREA PANEL */}
-        <div className="p-3 border-t border-[#27272a] overflow-hidden">
+        <div className="p-3 border-t border-[#27272a] shrink-0 overflow-hidden">
           <button
             onClick={handleLogout}
             disabled={loggingOut}

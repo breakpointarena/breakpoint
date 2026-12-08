@@ -131,9 +131,15 @@ export function SessionTimesCell({
 
   return (
     <span className="flex flex-col gap-0.5">
-      <span className="text-green-400 font-semibold">In: {times.checkedInAt}</span>
+      <span className="flex items-center gap-1.5 text-green-400 font-semibold" title="Checked in">
+        <LogIn className="h-3 w-3 flex-shrink-0" />
+        <span>{times.checkedInAt}</span>
+      </span>
       {times.completedAt ? (
-        <span className="text-blue-400 font-semibold">Out: {times.completedAt}</span>
+        <span className="flex items-center gap-1.5 text-blue-400 font-semibold" title="Checked out">
+          <LogOut className="h-3 w-3 flex-shrink-0" />
+          <span>{times.completedAt}</span>
+        </span>
       ) : (
         times.plannedEndAt && (
           <span className="text-blue-300/70 font-semibold">Till: {times.plannedEndAt}</span>
@@ -193,7 +199,10 @@ export function SessionSummaryLine({
             <SessionTimer checkedInAt={checkedInAt} />
           )}
         </span>
-        <span className="text-green-400 font-semibold">In: {timeOnly(checkedInAt)}</span>
+        <span className="flex items-center gap-1.5 text-green-400 font-semibold" title="Checked in">
+          <LogIn className="h-3 w-3 flex-shrink-0" />
+          <span>{timeOnly(checkedInAt)}</span>
+        </span>
         {/* Only when the customer named one. "Till" and the paler blue keep it
             apart from the "Out:" below, which is a checkout that happened. */}
         {bookingId && onPlannedEndSaved ? (
@@ -225,8 +234,14 @@ export function SessionSummaryLine({
             formatPlayedDuration(sessionMinutes(checkedInAt, completedAt))
           )}
         </span>
-        <span className="text-green-400 font-semibold">In: {timeOnly(checkedInAt)}</span>
-        <span className="text-blue-400 font-semibold">Out: {timeOnly(completedAt)}</span>
+        <span className="flex items-center gap-1.5 text-green-400 font-semibold" title="Checked in">
+          <LogIn className="h-3 w-3 flex-shrink-0" />
+          <span>{timeOnly(checkedInAt)}</span>
+        </span>
+        <span className="flex items-center gap-1.5 text-blue-400 font-semibold" title="Checked out">
+          <LogOut className="h-3 w-3 flex-shrink-0" />
+          <span>{timeOnly(completedAt)}</span>
+        </span>
       </span>
     );
   }
@@ -236,9 +251,9 @@ export function SessionSummaryLine({
   // is shown labelled rather than dropped.
   if (checkedInAt) {
     return (
-      <span className="flex items-center gap-1.5 text-green-400">
+      <span className="flex items-center gap-1.5 text-green-400" title="Checked in">
         <LogIn className="h-3 w-3" />
-        In: {timeOnly(checkedInAt)}
+        {timeOnly(checkedInAt)}
       </span>
     );
   }
@@ -298,19 +313,25 @@ export function BookingTimingCell({
 
   return (
     <span className="flex flex-col gap-0.5">
-      <span>
-        {slot
-          ? formatDbTimeRange(slot.slot_start_time, slot.slot_end_time)
-          : booking.created_at
-            ? timeOnly(booking.created_at)
-            : "N/A"}
+      <span className="flex items-center gap-1.5">
+        <Clock className="h-3 w-3 flex-shrink-0 text-blue-400" />
+        <span>
+          {slot
+            ? formatDbTimeRange(slot.slot_start_time, slot.slot_end_time)
+            : booking.created_at
+              ? timeOnly(booking.created_at)
+              : "N/A"}
+        </span>
       </span>
       {booking.checked_in_at && (
-        <span className="text-green-400 font-semibold">
-          In: {timeOnly(booking.checked_in_at)}
-          {booking.status === "checked_in" && !booking.completed_at ? (
-            <> · Playing <SessionTimer checkedInAt={booking.checked_in_at} /></>
-          ) : null}
+        <span className="flex items-center gap-1.5 text-green-400 font-semibold" title="Checked in">
+          <LogIn className="h-3 w-3 flex-shrink-0" />
+          <span>
+            {timeOnly(booking.checked_in_at)}
+            {booking.status === "checked_in" && !booking.completed_at ? (
+              <> · Playing <SessionTimer checkedInAt={booking.checked_in_at} /></>
+            ) : null}
+          </span>
         </span>
       )}
       {booking.status === "checked_in" && !booking.completed_at && booking.id && onPlannedEndSaved ? (
@@ -323,13 +344,19 @@ export function BookingTimingCell({
         />
       ) : (
         !booking.completed_at && booking.walk_in_planned_end && (
-          <span className="text-blue-300/70 font-semibold">Till: {timeOnly(booking.walk_in_planned_end)}</span>
+          <span className="flex items-center gap-1.5 text-blue-300/70 font-semibold">
+            <Clock className="h-3 w-3 flex-shrink-0" />
+            <span>Till: {timeOnly(booking.walk_in_planned_end)}</span>
+          </span>
         )
       )}
       {booking.completed_at && (
-        <span className="text-blue-400 font-semibold">
-          Out: {timeOnly(booking.completed_at)}
-          {booking.checked_in_at ? ` · Played ${formatPlayedDuration(sessionMinutes(booking.checked_in_at, booking.completed_at))}` : ""}
+        <span className="flex items-center gap-1.5 text-blue-400 font-semibold" title="Checked out">
+          <LogOut className="h-3 w-3 flex-shrink-0" />
+          <span>
+            {timeOnly(booking.completed_at)}
+            {booking.checked_in_at ? ` · Played ${formatPlayedDuration(sessionMinutes(booking.checked_in_at, booking.completed_at))}` : ""}
+          </span>
         </span>
       )}
     </span>
