@@ -136,6 +136,7 @@ export default function AdminBookingsPage() {
   const [dateTo, setDateTo] = useState(() => getQuickFilterDateRange("today", true).dateTo);
   const [activeQuickFilter, setActiveQuickFilter] = useState<string>("today");
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
+  const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [participantBillingBookingId, setParticipantBillingBookingId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
@@ -853,85 +854,85 @@ export default function AdminBookingsPage() {
     (loading || statsLoading || isPending || busyBookingAction !== null);
 
   return (
-    <div className="p-6 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
       {showFullPageLoader && (
         <BreakpointLoaderFullScreen
           text={isPending || busyBookingAction ? "Processing..." : "Loading Bookings..."}
         />
       )}
       {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 sm:gap-4">
         <div>
-          <h1 className="text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
-          <p className="text-description font-medium mt-1">View and manage all customer bookings</p>
+          <h1 className="text-xl sm:text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
+          <p className="text-xs sm:text-description font-medium mt-0.5 sm:mt-1">View and manage all customer bookings</p>
         </div>
-        <div className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 w-full md:w-auto">
           <Button
             onClick={() => setFreeSlotsOpen(true)}
             variant="outline"
-            className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary font-black uppercase text-xs h-10 px-4"
+            className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
           >
-            <Clock className="h-4 w-4 mr-2" />
+            <Clock className="h-4 w-4 mr-1.5 sm:mr-2" />
             Free Slots
           </Button>
           <Button
             onClick={handleRefresh}
             disabled={loading}
             variant="outline"
-            className="border-[#27272a] text-white hover:bg-[var(--surface)] font-black uppercase text-xs h-10 px-4"
+            className="border-[#27272a] text-white hover:bg-[var(--surface)] font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
           >
-            <RefreshCw className={`h-4 w-4 mr-2 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`h-4 w-4 mr-1.5 sm:mr-2 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
           <Button
             onClick={() => router.push("/admin/bookings/walk-in")}
-            className="bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-10 px-6"
+            className="flex-1 sm:flex-initial bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-9 sm:h-10 px-4 sm:px-6"
           >
-            <PlusCircle className="h-4 w-4 mr-2 stroke-[3]" />
-            Create Walk-In Booking
+            <PlusCircle className="h-4 w-4 mr-1.5 sm:mr-2 stroke-[3]" />
+            Walk-In Booking
           </Button>
         </div>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-        <Card className="bg-[var(--surface)] border-[#27272a] p-4 flex flex-col justify-center">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-blue-500/10 rounded-lg">
-              <ReceiptIndianRupee className="h-5 w-5 text-blue-500" />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-blue-500/10 rounded-lg shrink-0">
+              <ReceiptIndianRupee className="h-4 w-4 sm:h-5 sm:w-5 text-blue-500" />
             </div>
-            <div>
-              <p className="text-label text-muted-content">Total Bookings</p>
-              <p className="text-xl font-black text-white flex items-center gap-2">
-                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.total || 0} duration={1000} />}
-                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
-              </p>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="bg-[var(--surface)] border-[#27272a] p-4 flex flex-col justify-center">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-green-500/10 rounded-lg">
-              <CheckCircle2 className="h-5 w-5 text-green-500" />
-            </div>
-            <div>
-              <p className="text-label text-muted-content">Checked In</p>
-              <p className="text-xl font-black text-white flex items-center gap-2">
-                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.checked_in || 0} duration={900} />}
-                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
-              </p>
-            </div>
-          </div>
-        </Card>
-
-        <Card className="bg-[var(--surface)] border-[#27272a] p-4 flex flex-col justify-center">
-          <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <p className="text-label text-muted-content">Business Revenue</p>
-              <div className="text-xl font-black text-primary leading-tight">
+              <p className="text-[11px] sm:text-label text-muted-content truncate">Total Bookings</p>
+              <p className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.total || 0} duration={1000} />}
+                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-green-500/10 rounded-lg shrink-0">
+              <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-green-500" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-label text-muted-content truncate">Checked In</p>
+              <p className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.checked_in || 0} duration={900} />}
+                {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
+              </p>
+            </div>
+          </div>
+        </Card>
+
+        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-label text-muted-content truncate">Business Revenue</p>
+              <div className="text-lg sm:text-xl font-black text-primary leading-tight">
                 {stats === null && statsLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-primary" />
+                  <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-primary" />
                 ) : (
                   <RevealAmount
                     amount={stats?.businessDayRevenue || 0}
@@ -939,7 +940,7 @@ export default function AdminBookingsPage() {
                   />
                 )}
               </div>
-              <p className="mt-0.5 text-[11px] font-medium text-muted-content truncate">
+              <p className="mt-0.5 text-[10px] sm:text-[11px] font-medium text-muted-content truncate">
                 {stats?.businessWindowLabel || (businessWindow ? "8 AM – 8 AM IST" : "Selected range")}
               </p>
             </div>
@@ -974,9 +975,9 @@ export default function AdminBookingsPage() {
                     }}
                     aria-label="View accessory sales details"
                     title="View accessory sales details"
-                    className="rounded-lg bg-violet-500/10 p-2 hover:bg-violet-500/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="rounded-lg bg-violet-500/10 p-1.5 sm:p-2 hover:bg-violet-500/20 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
-                    <img src="/snooker-accessory-icon.png" alt="" className="h-6 w-6" />
+                    <img src="/snooker-accessory-icon.png" alt="" className="h-5 w-5 sm:h-6 sm:w-6" />
                   </button>
                 </PopoverTrigger>
                 <PopoverContent
@@ -1040,15 +1041,15 @@ export default function AdminBookingsPage() {
           </div>
         </Card>
 
-        <Card className="bg-[var(--surface)] border-[#27272a] p-4 flex flex-col justify-center">
-          <div className="flex items-center gap-3">
-            <div className="p-2 bg-green-600/10 rounded-lg">
-              <CheckCircle2 className="h-5 w-5 text-green-600" />
+        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+          <div className="flex items-center gap-2.5 sm:gap-3">
+            <div className="p-1.5 sm:p-2 bg-green-600/10 rounded-lg shrink-0">
+              <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-green-600" />
             </div>
-            <div>
-              <p className="text-label text-muted-content">Completed</p>
-              <p className="text-xl font-black text-white flex items-center gap-2">
-                {stats === null && statsLoading ? <Loader2 className="h-5 w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.completed || 0} duration={900} />}
+            <div className="min-w-0">
+              <p className="text-[11px] sm:text-label text-muted-content truncate">Completed</p>
+              <p className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+                {stats === null && statsLoading ? <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.completed || 0} duration={900} />}
                 {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
               </p>
             </div>
@@ -1057,22 +1058,37 @@ export default function AdminBookingsPage() {
 
       </div>
 
-      {/* Date Filters */}
-      <Card className="bg-[var(--surface)] border-[#27272a] p-4 space-y-4">
-        {/* Quick Filter Buttons */}
+      {/* Date Filters — compact scrollable strip + expandable drawer on mobile, full bar on desktop */}
+      <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 space-y-3 sm:space-y-4">
+        {/* Quick Filter Strip */}
         <div>
-          <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1">
-            <Label className="text-label text-muted-content">
-              Quick Filters
-            </Label>
-            {businessWindow && (dateFrom || dateTo) && (
-              <span className="text-xs text-secondary-content">
-                8 AM – 8 AM Window: <span className="font-semibold text-primary">{formatBusinessWindowLabel(dateFrom || undefined, dateTo || undefined)}</span>
-              </span>
-            )}
-            {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />}
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 min-w-0">
+              <Label className="text-label text-muted-content shrink-0">
+                Quick Filters
+              </Label>
+              {businessWindow && (dateFrom || dateTo) && (
+                <span className="text-[11px] sm:text-xs text-secondary-content truncate">
+                  {formatBusinessWindowLabel(dateFrom || undefined, dateTo || undefined)}
+                </span>
+              )}
+              {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />}
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setMobileFiltersOpen((prev) => !prev)}
+              aria-expanded={mobileFiltersOpen}
+              className="md:hidden h-7 px-2.5 text-[11px] font-bold uppercase border-[#27272a] bg-[var(--background)] text-zinc-200 hover:text-white shrink-0 gap-1"
+            >
+              <Filter className="h-3 w-3 text-primary" />
+              <span>Date Range</span>
+              <ChevronDown className={`h-3 w-3 transition-transform ${mobileFiltersOpen ? "rotate-180" : ""}`} />
+            </Button>
           </div>
-          <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap md:items-center gap-2">
+
+          <div className="flex gap-1.5 overflow-x-auto pb-1 md:pb-0 md:flex-wrap md:items-center md:gap-2">
             {([
               { id: "today", label: "Today" },
               { id: "yesterday", label: "Yesterday" },
@@ -1088,16 +1104,16 @@ export default function AdminBookingsPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => setQuickDateRange(preset.id)}
-                className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
+                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[11px] sm:text-xs h-8 sm:h-9 px-3 ${
                   activeQuickFilter === preset.id
-                    ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
+                    ? "bg-primary text-white border-primary glow-box-hover hover:bg-primary hover:text-white"
                     : "text-primary"
                 }`}
               >
                 {preset.label}
               </Button>
             ))}
-            <div className="col-span-2 sm:col-span-3 md:w-auto md:ml-auto flex h-9 items-center justify-between md:justify-start gap-2.5 rounded-md border-2 border-zinc-800 bg-gradient-to-br from-zinc-900 to-zinc-950 px-3 shadow-[0_0_8px_rgba(0,0,0,0.5)]">
+            <div className="hidden md:flex md:w-auto md:ml-auto h-9 items-center gap-2.5 rounded-md border-2 border-zinc-800 bg-gradient-to-br from-zinc-900 to-zinc-950 px-3 shadow-[0_0_8px_rgba(0,0,0,0.5)]">
               <div className="flex items-center gap-2">
                 <Clock className="h-3.5 w-3.5 text-primary" />
                 <Label
@@ -1117,21 +1133,39 @@ export default function AdminBookingsPage() {
           </div>
         </div>
 
-        {/* Custom Date Range */}
-        <div className="flex flex-col md:flex-row gap-4 items-end mt-2">
+        {/* Custom Date Range + Mobile Business Window (collapsible on mobile, always visible on md+) */}
+        <div className={`${mobileFiltersOpen || !!dateRangeError ? "flex" : "hidden md:flex"} flex-col md:flex-row gap-3 sm:gap-4 items-end pt-1 md:pt-0 border-t border-[#27272a]/60 md:border-t-0`}>
+          {/* Mobile Business Window Toggle */}
+          <div className="md:hidden w-full flex h-9 items-center justify-between gap-2.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-3">
+            <div className="flex items-center gap-2">
+              <Clock className="h-3.5 w-3.5 text-primary" />
+              <Label
+                htmlFor="business-window-toggle-mobile"
+                className="cursor-pointer whitespace-nowrap text-xs font-bold uppercase text-primary"
+              >
+                Business Window (8 AM – 8 AM)
+              </Label>
+            </div>
+            <Switch
+              id="business-window-toggle-mobile"
+              checked={businessWindow}
+              onCheckedChange={handleToggleBusinessWindow}
+              aria-label="Business Window (8 AM – 8 AM)"
+            />
+          </div>
 
           {/* Date Pickers Container: 2 columns on mobile */}
-          <div className="flex-1 grid grid-cols-2 gap-3 w-full">
+          <div className="flex-1 grid grid-cols-2 gap-2.5 sm:gap-3 w-full">
             {/* FROM DATE POP-OVER */}
-            <div className="space-y-2 w-full">
-              <Label className="text-label text-muted-content ml-2 flex items-center gap-1.5">
+            <div className="space-y-1.5 sm:space-y-2 w-full">
+              <Label className="text-label text-muted-content ml-1 flex items-center gap-1.5">
                 From Date
               </Label>
               <Popover>
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="w-full bg-[var(--background)] border border-zinc-900 h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
+                    className="w-full bg-[var(--background)] border border-zinc-900 h-10 sm:h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
                   >
                     <span className="truncate mr-2">{dateFrom ? format(new Date(dateFrom), "dd-MM-yyyy") : <span className="text-muted-content">dd-mm-yyyy</span>}</span>
                     <CalendarDays className="h-4 w-4 text-primary flex-shrink-0" />
@@ -1152,15 +1186,15 @@ export default function AdminBookingsPage() {
             </div>
 
             {/* TO DATE POP-OVER */}
-            <div className="space-y-2 w-full">
-              <Label className="text-label text-muted-content ml-2 flex items-center gap-1.5">
+            <div className="space-y-1.5 sm:space-y-2 w-full">
+              <Label className="text-label text-muted-content ml-1 flex items-center gap-1.5">
                 To Date
               </Label>
               <Popover>
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="w-full bg-[var(--background)] border border-zinc-900 h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
+                    className="w-full bg-[var(--background)] border border-zinc-900 h-10 sm:h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
                   >
                     <span className="truncate mr-2">{dateTo ? format(new Date(dateTo), "dd-MM-yyyy") : <span className="text-muted-content">dd-mm-yyyy</span>}</span>
                     <CalendarDays className="h-4 w-4 text-primary flex-shrink-0" />
@@ -1182,11 +1216,11 @@ export default function AdminBookingsPage() {
           </div>
 
           {/* Action Buttons Container: 2 columns on mobile, flex on desktop */}
-          <div className="grid grid-cols-2 gap-3 w-full md:w-auto md:flex md:gap-4">
+          <div className="grid grid-cols-2 gap-2.5 sm:gap-3 w-full md:w-auto md:flex md:gap-4">
             <Button
               onClick={handleApplyFilters}
               disabled={!!dateRangeError || loading}
-              className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-11 rounded-xl px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-10 sm:h-11 rounded-xl px-4 sm:px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
               Apply Range
@@ -1194,7 +1228,7 @@ export default function AdminBookingsPage() {
             <Button
               onClick={() => setQuickDateRange("all")}
               variant="outline"
-              className="w-full md:w-auto font-bold uppercase text-xs h-11 rounded-xl px-6"
+              className="w-full md:w-auto font-bold uppercase text-xs h-10 sm:h-11 rounded-xl px-4 sm:px-6"
             >
               Clear Filters
             </Button>
@@ -1231,12 +1265,12 @@ export default function AdminBookingsPage() {
       )}
 
       {/* Search and view, then the categories they apply to */}
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row gap-2 sm:items-center">
-          <div className="relative flex-1">
+      <div className="space-y-3 sm:space-y-4">
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1 min-w-0">
             <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-content" />
             <Input
-              placeholder="Search by name, phone, or booking number... (auto-search)"
+              placeholder="Search name, phone, or #..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               className="pl-10 bg-[var(--surface)] border-[#27272a] text-white h-10 text-sm"
@@ -1247,31 +1281,33 @@ export default function AdminBookingsPage() {
           </div>
 
           {/* View Mode Toggle */}
-          <div className="flex bg-[var(--surface)] border border-[#27272a] rounded-lg overflow-hidden self-start sm:self-auto">
+          <div className="flex shrink-0 bg-[var(--surface)] border border-[#27272a] rounded-lg overflow-hidden">
             <button
               onClick={() => setViewMode("list")}
-              className={`p-2 transition-colors ${viewMode === "list"
+              className={`p-2.5 transition-colors ${viewMode === "list"
                   ? "bg-primary text-black"
                   : "text-secondary-content hover:text-white"
                 }`}
               title="List View"
+              aria-label="List View"
             >
               <List className="h-4 w-4" />
             </button>
             <button
               onClick={() => setViewMode("grid")}
-              className={`p-2 transition-colors ${viewMode === "grid"
+              className={`p-2.5 transition-colors ${viewMode === "grid"
                   ? "bg-primary text-black"
                   : "text-secondary-content hover:text-white"
                 }`}
               title="Grid View"
+              aria-label="Grid View"
             >
               <Grid3x3 className="h-4 w-4" />
             </button>
           </div>
         </div>
 
-        <div className="flex gap-2 overflow-x-auto scrollbar-none w-full">
+        <div className="flex gap-1.5 sm:gap-2 overflow-x-auto pb-1 w-full">
           {filterTabs.map((tab) => {
             const isActive = activeStatusFilter === tab.id;
             /* The attention tab carries amber when it has anything in it, so an
@@ -1283,7 +1319,7 @@ export default function AdminBookingsPage() {
               <button
                 key={tab.id}
                 onClick={() => handleFilterChange(tab.id)}
-                className={`px-4 py-2 text-min font-black uppercase border rounded-lg transition-all whitespace-nowrap flex items-center gap-1.5 ${isActive
+                className={`px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-black uppercase border rounded-lg transition-all whitespace-nowrap flex items-center gap-1.5 shrink-0 ${isActive
                     ? isAlerting
                       ? "bg-amber-500 text-black border-transparent"
                       : "bg-primary text-black border-transparent"
