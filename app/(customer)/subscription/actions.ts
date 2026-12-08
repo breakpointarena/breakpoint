@@ -1,6 +1,7 @@
 'use server'
 
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { CACHE_TAGS, createCachedQuery } from '@/lib/cache/tags'
 
 /**
  * The membership plans a customer is allowed to see.
@@ -37,12 +38,8 @@ export interface PublicSubscriptionPlan {
   is_active: true
 }
 
-export async function getPublicSubscriptionPlans(): Promise<{
-  success: boolean
-  data: PublicSubscriptionPlan[]
-  error?: string
-}> {
-  try {
+const fetchCachedPublicSubscriptionPlans = createCachedQuery(
+  async () => {
     const { data, error } = await supabaseAdmin
       .from('subscription_plans')
       .select('id, name, description, price, duration_months, discount_percentage, plan_type, device_type_id, device_type:device_types(display_name), hours_included, standard_value')
@@ -54,10 +51,23 @@ export async function getPublicSubscriptionPlans(): Promise<{
       .order('price', { ascending: true })
 
     if (error) throw new Error(error.message)
+    return data || []
+  },
+  ['public-subscription-plans'],
+  { tags: [CACHE_TAGS.subscriptionPlans, CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
+
+export async function getPublicSubscriptionPlans(): Promise<{
+  success: boolean
+  data: PublicSubscriptionPlan[]
+  error?: string
+}> {
+  try {
+    const data = await fetchCachedPublicSubscriptionPlans()
 
     return {
       success: true,
-      data: (data || []).filter((plan: any) =>
+      data: data.filter((plan: any) =>
         plan.plan_type !== 'hour_pack' || plan.device_type_id != null
       ).map((plan: any) => ({
         id: plan.id,
@@ -95,14 +105,8 @@ export async function getPublicSubscriptionPlans(): Promise<{
  * told the plan is gone, not walked to a checkout that `quoteSubscription` will
  * refuse at the last moment.
  */
-export async function getPublicSubscriptionPlan(id: string): Promise<{
-  success: boolean
-  data: PublicSubscriptionPlan | null
-  error?: string
-}> {
-  try {
-    if (!id) return { success: false, data: null, error: 'No plan requested.' }
-
+const fetchCachedPublicSubscriptionPlan = createCachedQuery(
+  async (id: string) => {
     const { data, error } = await supabaseAdmin
       .from('subscription_plans')
       .select('id, name, description, price, duration_months, discount_percentage, plan_type, device_type_id, device_type:device_types(display_name), hours_included, standard_value')
@@ -112,6 +116,21 @@ export async function getPublicSubscriptionPlan(id: string): Promise<{
       .maybeSingle()
 
     if (error) throw new Error(error.message)
+    return data
+  },
+  ['public-subscription-plan'],
+  { tags: [CACHE_TAGS.subscriptionPlans, CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
+
+export async function getPublicSubscriptionPlan(id: string): Promise<{
+  success: boolean
+  data: PublicSubscriptionPlan | null
+  error?: string
+}> {
+  try {
+    if (!id) return { success: false, data: null, error: 'No plan requested.' }
+
+    const data = await fetchCachedPublicSubscriptionPlan(id)
     if (!data) return { success: false, data: null, error: 'That plan is no longer available.' }
     if (data.plan_type === 'hour_pack' && !data.device_type_id) {
       return { success: false, data: null, error: 'That uncategorized hour pack is no longer on sale.' }

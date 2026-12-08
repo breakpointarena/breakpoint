@@ -3,11 +3,10 @@
 import { revalidatePath } from 'next/cache'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { requireStaff } from "@/lib/auth/require-admin";
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from '@/lib/cache/tags'
 
-export async function getSubscriptionPlans() {
-  await requireStaff();
-
-  try {
+const fetchCachedAdminPlansCatalog = createCachedQuery(
+  async () => {
     const [
       { data, error },
       { data: deviceTypes, error: deviceTypesError },
@@ -25,6 +24,17 @@ export async function getSubscriptionPlans() {
 
     if (error) throw new Error(error.message)
     if (deviceTypesError) throw new Error(deviceTypesError.message)
+    return { plans: data || [], deviceTypes: deviceTypes || [] }
+  },
+  ['admin-subscription-plans-catalog'],
+  { tags: [CACHE_TAGS.subscriptionPlans, CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
+
+export async function getSubscriptionPlans() {
+  await requireStaff();
+
+  try {
+    const { plans: data, deviceTypes } = await fetchCachedAdminPlansCatalog()
 
     const deviceTypeNameById = new Map(
       (deviceTypes || []).map((deviceType: {
@@ -109,6 +119,7 @@ export async function createSubscriptionPlan(formData: FormData) {
 
   if (error) return { success: false, error: error.message }
 
+  invalidateCacheTag(CACHE_TAGS.subscriptionPlans)
   revalidatePath('/admin/subscription')
   revalidatePath('/subscription')
   return { success: true }
@@ -183,6 +194,7 @@ export async function updateSubscriptionPlan(formData: FormData) {
 
   if (error) return { success: false, error: error.message }
 
+  invalidateCacheTag(CACHE_TAGS.subscriptionPlans)
   revalidatePath('/admin/subscription')
   revalidatePath('/subscription')
   return { success: true }
@@ -209,6 +221,7 @@ export async function deleteSubscriptionPlan(id: string) {
 
     if (error) return { success: false, error: error.message }
 
+    invalidateCacheTag(CACHE_TAGS.subscriptionPlans)
     revalidatePath('/admin/subscription')
     revalidatePath('/subscription')
     return { success: true, deactivated: true }
@@ -218,6 +231,7 @@ export async function deleteSubscriptionPlan(id: string) {
 
   if (error) return { success: false, error: error.message }
 
+  invalidateCacheTag(CACHE_TAGS.subscriptionPlans)
   revalidatePath('/admin/subscription')
   revalidatePath('/subscription')
   return { success: true, deactivated: false }

@@ -2,6 +2,7 @@
 
 import { supabaseAdmin } from "@/lib/supabase/server"
 import { revalidatePath } from "next/cache"
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags"
 
 export interface HappyHourInput {
   name: string
@@ -25,30 +26,47 @@ export interface HappyHourInput {
  * so picking one station silently discounted the whole fleet instead of just
  * that unit.
  */
-export async function getDeviceTypes() {
-  const { data, error } = await supabaseAdmin
-    .from('device_types')
-    .select('id, name, display_name')
-    .eq('is_active', true)
-    .order('display_order', { ascending: true })
+const fetchCachedHappyHourDeviceTypes = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
+      .from('device_types')
+      .select('id, name, display_name')
+      .eq('is_active', true)
+      .order('display_order', { ascending: true })
 
-  if (error) {
-    console.error('Error fetching device types:', error.message)
-    return []
-  }
+    if (error) throw error
+    return data || []
+  },
+  ['happy-hours-device-types'],
+  { tags: [CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
 
-  return data || []
-}
-
-export async function getHappyHours() {
-  try {
+const fetchCachedHappyHours = createCachedQuery(
+  async () => {
     const { data, error } = await supabaseAdmin
       .from('happy_hour_rules')
       .select('*')
       .order('created_at', { ascending: false })
 
     if (error) throw error
+    return data || []
+  },
+  ['admin-happy-hours-list'],
+  { tags: [CACHE_TAGS.happyHours], revalidate: 300 }
+)
 
+export async function getDeviceTypes() {
+  try {
+    return await fetchCachedHappyHourDeviceTypes()
+  } catch (error: any) {
+    console.error('Error fetching device types:', error?.message || error)
+    return []
+  }
+}
+
+export async function getHappyHours() {
+  try {
+    const data = await fetchCachedHappyHours()
     return { success: true, data }
   } catch (error: any) {
     console.error('Error fetching happy hours:', error.message)
@@ -67,6 +85,7 @@ export async function addHappyHour(ruleData: HappyHourInput) {
     if (error) throw error
 
     // Clear the cache for the page where your table lives
+    invalidateCacheTag(CACHE_TAGS.happyHours)
     revalidatePath('/admin/happy-hours') 
     
     return { success: true, data }
@@ -87,6 +106,7 @@ export async function updateHappyHour(id: string, updates: Partial<HappyHourInpu
 
     if (error) throw error
 
+    invalidateCacheTag(CACHE_TAGS.happyHours)
     revalidatePath('/admin/happy-hours')
     
     return { success: true, data }
@@ -105,6 +125,7 @@ export async function deleteHappyHour(id: string) {
 
     if (error) throw error
 
+    invalidateCacheTag(CACHE_TAGS.happyHours)
     revalidatePath('/admin/happy-hours')
     
     return { success: true }

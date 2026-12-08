@@ -1,6 +1,7 @@
 import 'server-only'
 
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { CACHE_TAGS, createCachedQuery } from '@/lib/cache/tags'
 
 export interface PublicEvent {
   id: string
@@ -80,34 +81,42 @@ async function registrationsFor(eventIds: string[]): Promise<RegistrationRow[]> 
   return (data || []) as RegistrationRow[]
 }
 
-export async function getPublishedEvents(): Promise<PublicEvent[]> {
-  const now = new Date().toISOString()
-  const { data, error } = await supabaseAdmin
-    .from('events')
-    .select(PUBLIC_EVENT_FIELDS)
-    .eq('status', 'published')
-    .or(`starts_at.gte.${now},ends_at.gte.${now}`)
-    .order('starts_at', { ascending: true })
+export const getPublishedEvents = createCachedQuery(
+  async (): Promise<PublicEvent[]> => {
+    const now = new Date().toISOString()
+    const { data, error } = await supabaseAdmin
+      .from('events')
+      .select(PUBLIC_EVENT_FIELDS)
+      .eq('status', 'published')
+      .or(`starts_at.gte.${now},ends_at.gte.${now}`)
+      .order('starts_at', { ascending: true })
 
-  if (error) throw error
-  const events = (data || []) as PublicEventRow[]
-  const registrations = await registrationsFor(events.map((event) => event.id))
-  return events.map((event) => withAvailability(
-    event,
-    registrations.filter((row) => row.event_id === event.id)
-  ))
-}
+    if (error) throw error
+    const events = (data || []) as PublicEventRow[]
+    const registrations = await registrationsFor(events.map((event) => event.id))
+    return events.map((event) => withAvailability(
+      event,
+      registrations.filter((row) => row.event_id === event.id)
+    ))
+  },
+  ['published-events'],
+  { tags: [CACHE_TAGS.events], revalidate: 60 }
+)
 
-export async function getPublishedEventBySlug(slug: string): Promise<PublicEvent | null> {
-  const { data, error } = await supabaseAdmin
-    .from('events')
-    .select(PUBLIC_EVENT_FIELDS)
-    .eq('slug', slug)
-    .eq('status', 'published')
-    .maybeSingle()
+export const getPublishedEventBySlug = createCachedQuery(
+  async (slug: string): Promise<PublicEvent | null> => {
+    const { data, error } = await supabaseAdmin
+      .from('events')
+      .select(PUBLIC_EVENT_FIELDS)
+      .eq('slug', slug)
+      .eq('status', 'published')
+      .maybeSingle()
 
-  if (error) throw error
-  if (!data) return null
-  const registrations = await registrationsFor([data.id])
-  return withAvailability(data as PublicEventRow, registrations)
-}
+    if (error) throw error
+    if (!data) return null
+    const registrations = await registrationsFor([data.id])
+    return withAvailability(data as PublicEventRow, registrations)
+  },
+  ['published-event-by-slug'],
+  { tags: [CACHE_TAGS.events], revalidate: 60 }
+)

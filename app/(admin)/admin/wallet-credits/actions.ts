@@ -3,6 +3,7 @@
 import { revalidatePath } from 'next/cache'
 import { requireStaff } from '@/lib/auth/require-admin'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from '@/lib/cache/tags'
 
 export interface WalletOfferInput {
   id?: string
@@ -21,16 +22,29 @@ function validAmount(value: number, allowZero = false) {
     Math.abs(Math.round(value * 100) - value * 100) < 1e-7
 }
 
+const fetchCachedAdminWalletOffers = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
+      .from('wallet_offers')
+      .select('id, name, price, paid_credits, bonus_credits, bonus_validity_days, display_order, is_active, created_at, updated_at')
+      .order('display_order', { ascending: true })
+      .order('price', { ascending: true })
+
+    if (error) throw error
+    return data || []
+  },
+  ['admin-wallet-offers'],
+  { tags: [CACHE_TAGS.walletOffers], revalidate: 3600 }
+)
+
 export async function getWalletOffersAction() {
   await requireStaff()
-  const { data, error } = await supabaseAdmin
-    .from('wallet_offers')
-    .select('id, name, price, paid_credits, bonus_credits, bonus_validity_days, display_order, is_active, created_at, updated_at')
-    .order('display_order', { ascending: true })
-    .order('price', { ascending: true })
-
-  if (error) return { success: false as const, error: error.message, data: [] }
-  return { success: true as const, data: data || [] }
+  try {
+    const data = await fetchCachedAdminWalletOffers()
+    return { success: true as const, data }
+  } catch (err: any) {
+    return { success: false as const, error: err?.message || 'Could not load wallet offers.', data: [] }
+  }
 }
 
 export async function saveWalletOfferAction(input: WalletOfferInput) {
@@ -83,6 +97,7 @@ export async function saveWalletOfferAction(input: WalletOfferInput) {
   }
 
   if (error) return { success: false as const, error: error.message }
+  invalidateCacheTag(CACHE_TAGS.walletOffers)
   revalidatePath('/admin/wallet-credits')
   revalidatePath('/wallet')
   return { success: true as const }
@@ -95,6 +110,7 @@ export async function deleteWalletOfferAction(id: string) {
   }
   const { error } = await supabaseAdmin.from('wallet_offers').delete().eq('id', id)
   if (error) return { success: false as const, error: error.message }
+  invalidateCacheTag(CACHE_TAGS.walletOffers)
   revalidatePath('/admin/wallet-credits')
   revalidatePath('/wallet')
   return { success: true as const }
@@ -112,6 +128,7 @@ export async function setWalletOfferActiveAction(id: string, isActive: boolean) 
     .eq('id', id)
   if (error) return { success: false as const, error: error.message }
 
+  invalidateCacheTag(CACHE_TAGS.walletOffers)
   revalidatePath('/admin/wallet-credits')
   revalidatePath('/wallet')
   return { success: true as const }

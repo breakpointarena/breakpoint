@@ -5,6 +5,32 @@ import { requireAdmin, requireStaff } from "@/lib/auth/require-admin";
 import { addMonthsToDateString, arenaToday } from "@/lib/utils/dates";
 import type { AssignableSubscriptionPlan } from "@/lib/types/customers";
 import { addWalletCredits } from "@/lib/wallet/server";
+import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
+
+const fetchCachedCustomerPlanCatalog = createCachedQuery(
+  async () => {
+    const [
+      { data: plansData, error: plansError },
+      { data: deviceTypesData, error: deviceTypesError },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("subscription_plans")
+        .select("id, name, plan_type, hours_included, device_type_id, price, duration_months, is_active"),
+      supabaseAdmin
+        .from("device_types")
+        .select("id, display_name, is_active"),
+    ]);
+
+    if (plansError) throw plansError;
+    if (deviceTypesError) throw deviceTypesError;
+    return {
+      plansData: plansData || [],
+      deviceTypesData: deviceTypesData || [],
+    };
+  },
+  ["customer-plan-catalog"],
+  { tags: [CACHE_TAGS.subscriptionPlans, CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+);
 
 export async function addCustomerWalletCreditAction(input: {
   customerId: string;
@@ -155,28 +181,39 @@ export async function getLiveCustomerRegistryAction() {
    * JS below. So the page was paying three round trips end to end for three
    * questions that could all have been asked at once.
    */
-  const [
-    { data: customersData, error: customerError },
-    { data: subscriptionsData, error: subscriptionsError },
-    { data: plansData, error: plansError },
-    { data: deviceTypesData, error: deviceTypesError },
-    { data: walletBalancesData, error: walletBalancesError },
-  ] = await Promise.all([
-    supabaseAdmin
-      .from("customers")
-      .select("id, name, phone, email, date_of_birth,created_at")
-      .order("name", { ascending: true }),
+  let catalog: Awaited<ReturnType<typeof fetchCachedCustomerPlanCatalog>>;
+  let customersData: any[] | null = null;
+  let customerError: any = null;
+  let subscriptionsData: any[] | null = null;
+  let subscriptionsError: any = null;
+  let walletBalancesData: any[] | null = null;
+  let walletBalancesError: any = null;
 
-    supabaseAdmin
-      .from("subscriptions")
-      .select("id, customer_id, subscription_plan_id, status, start_date, end_date, hours_remaining_minutes"),
+  try {
+    [
+      { data: customersData, error: customerError },
+      { data: subscriptionsData, error: subscriptionsError },
+      catalog,
+      { data: walletBalancesData, error: walletBalancesError },
+    ] = await Promise.all([
+      supabaseAdmin
+        .from("customers")
+        .select("id, name, phone, email, date_of_birth,created_at")
+        .order("name", { ascending: true }),
 
-    supabaseAdmin
-      .from("subscription_plans")
-      .select("id, name, plan_type, hours_included, device_type_id"),
-    supabaseAdmin.from("device_types").select("id, display_name"),
-    supabaseAdmin.from("customer_wallet_balances").select("customer_id,balance,reserved_balance"),
-  ]);
+      supabaseAdmin
+        .from("subscriptions")
+        .select("id, customer_id, subscription_plan_id, status, start_date, end_date, hours_remaining_minutes"),
+
+      fetchCachedCustomerPlanCatalog(),
+      supabaseAdmin.from("customer_wallet_balances").select("customer_id,balance,reserved_balance"),
+    ]);
+  } catch (err: any) {
+    return { data: [], error: err?.message || "Could not load customer catalog.", canAdjustWallet };
+  }
+
+  const plansData = catalog.plansData;
+  const deviceTypesData = catalog.deviceTypesData;
 
   // Reported in the same order as before, so the message a failure produces is
   // unchanged.
@@ -190,14 +227,6 @@ export async function getLiveCustomerRegistryAction() {
 
   if (subscriptionsError) {
     return { data: [], error: subscriptionsError.message, canAdjustWallet };
-  }
-
-  if (plansError) {
-    return { data: [], error: plansError.message, canAdjustWallet };
-  }
-
-  if (deviceTypesError) {
-    return { data: [], error: deviceTypesError.message, canAdjustWallet };
   }
 
   if (walletBalancesError) {
@@ -423,49 +452,35 @@ export async function updateCustomerAction(input: {
 export async function getAssignableSubscriptionPlansAction() {
   await requireStaff();
 
-  const [
-    { data: plans, error: plansError },
-    { data: deviceTypes, error: deviceTypesError },
-  ] = await Promise.all([
-    supabaseAdmin
-      .from("subscription_plans")
-      .select("id, name, plan_type, price, duration_months, hours_included, device_type_id")
-      .eq("is_active", true)
-      .order("name", { ascending: true }),
-    supabaseAdmin
-      .from("device_types")
-      .select("id, display_name")
-      .eq("is_active", true),
-  ]);
+  try {
+    const { plansData, deviceTypesData } = await fetchCachedCustomerPlanCatalog();
+    const deviceTypeNames = new Map(
+      deviceTypesData
+        .filter((deviceType: any) => deviceType.is_active)
+        .map((deviceType: any) => [deviceType.id, deviceType.display_name])
+    );
 
-  if (plansError) {
-    console.error("Could not load assignable subscription plans:", plansError);
-    return { success: false as const, error: plansError.message, data: [] };
+    const data: AssignableSubscriptionPlan[] = plansData
+      .filter((plan: any) =>
+        plan.is_active &&
+        (plan.plan_type !== "hour_pack" || deviceTypeNames.has(plan.device_type_id || ""))
+      )
+      .sort((a: any, b: any) => String(a.name || "").localeCompare(String(b.name || "")))
+      .map((plan: any) => ({
+        id: plan.id,
+        name: plan.name,
+        plan_type: plan.plan_type === "hour_pack" ? "hour_pack" : "membership",
+        price: Number(plan.price),
+        duration_months: Number(plan.duration_months),
+        hours_included: plan.hours_included === null ? null : Number(plan.hours_included),
+        device_type_name: deviceTypeNames.get(plan.device_type_id || "") || null,
+      }));
+
+    return { success: true as const, data };
+  } catch (err: any) {
+    console.error("Could not load assignable subscription plans:", err);
+    return { success: false as const, error: err?.message || "Could not load plans.", data: [] };
   }
-  if (deviceTypesError) {
-    console.error("Could not load active device categories for subscription plans:", deviceTypesError);
-    return { success: false as const, error: deviceTypesError.message, data: [] };
-  }
-
-  const deviceTypeNames = new Map(
-    (deviceTypes || []).map((deviceType: DBDeviceType) => [deviceType.id, deviceType.display_name])
-  );
-
-  const data: AssignableSubscriptionPlan[] = (plans || [])
-    .filter((plan: DBAssignableSubscriptionPlan) =>
-      plan.plan_type !== "hour_pack" || deviceTypeNames.has(plan.device_type_id || "")
-    )
-    .map((plan: DBAssignableSubscriptionPlan) => ({
-      id: plan.id,
-      name: plan.name,
-      plan_type: plan.plan_type === "hour_pack" ? "hour_pack" : "membership",
-      price: Number(plan.price),
-      duration_months: Number(plan.duration_months),
-      hours_included: plan.hours_included === null ? null : Number(plan.hours_included),
-      device_type_name: deviceTypeNames.get(plan.device_type_id || "") || null,
-    }));
-
-  return { success: true as const, data };
 }
 
 export async function assignSubscriptionToCustomerAction(input: {

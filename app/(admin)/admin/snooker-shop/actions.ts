@@ -6,6 +6,7 @@ import { round2 } from '@/lib/payments/money'
 import { computeAccessoryDuePayment, type AccessoryDuePaymentInput } from '@/lib/payments/accessoryDuePayment'
 import { revenueSplit } from '@/lib/payments/revenueSplit'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from '@/lib/cache/tags'
 
 const categories = [
   'Snooker Cues', 'Pool Cues', 'Cues', 'Cue & Case Sets', 'Cue Cases', 'Chalks',
@@ -19,15 +20,28 @@ const normalisePhone = (value: string) => {
   return digits.length === 12 && digits.startsWith('91') ? digits.slice(-10) : digits
 }
 
+const fetchCachedShopInventory = createCachedQuery(
+  async (isAdmin: boolean) => {
+    const query = isAdmin
+      ? supabaseAdmin.from('snooker_accessories').select('*')
+      : supabaseAdmin.from('snooker_accessories').select('id,name,category,description,price,stock_quantity,image_url,status').eq('status', 'available')
+    const { data, error } = await query.order('category').order('name')
+    if (error) throw error
+    return data || []
+  },
+  ['snooker-shop-inventory'],
+  { tags: [CACHE_TAGS.snookerAccessories], revalidate: 120 }
+)
+
 export async function getShopInventory() {
   const actor = await requireStaff()
   const isAdmin = actor.role === 'admin'
-  const query = isAdmin
-    ? supabaseAdmin.from('snooker_accessories').select('*')
-    : supabaseAdmin.from('snooker_accessories').select('id,name,category,description,price,stock_quantity,image_url,status').eq('status', 'available')
-  const { data, error } = await query.order('category').order('name')
-  if (error) return { success: false as const, error: 'Could not load accessory stock.', products: [], isAdmin }
-  return { success: true as const, products: data || [], isAdmin }
+  try {
+    const products = await fetchCachedShopInventory(isAdmin)
+    return { success: true as const, products, isAdmin }
+  } catch {
+    return { success: false as const, error: 'Could not load accessory stock.', products: [], isAdmin }
+  }
 }
 
 export async function saveShopAccessory(formData: FormData) {
@@ -50,6 +64,7 @@ export async function saveShopAccessory(formData: FormData) {
   const values = { name, category, price, inventory_rate, stock_quantity: stock, description: description.slice(0, 1000), image_url, status: 'available', updated_at: new Date().toISOString() }
   const query = id ? await supabaseAdmin.from('snooker_accessories').update(values).eq('id', id) : await supabaseAdmin.from('snooker_accessories').insert(values)
   if (query.error) return { success: false as const, error: 'Could not save this accessory.' }
+  invalidateCacheTag(CACHE_TAGS.snookerAccessories)
   revalidatePath('/admin/snooker-shop')
   return { success: true as const }
 }
@@ -60,6 +75,7 @@ export async function setShopAccessoryStatus(id: string, status: 'available' | '
   const { data, error } = await supabaseAdmin.from('snooker_accessories').update({ status }).eq('id', id).select('id').maybeSingle()
   if (error) return { success: false as const, error: 'Could not update this accessory.' }
   if (!data) return { success: false as const, error: 'This accessory no longer exists.' }
+  invalidateCacheTag(CACHE_TAGS.snookerAccessories)
   revalidatePath('/admin/snooker-shop')
   return { success: true as const }
 }
@@ -76,6 +92,7 @@ export async function deleteShopAccessory(id: string) {
   const { data, error } = await supabaseAdmin.from('snooker_accessories').delete().eq('id', id).select('id').maybeSingle()
   if (error) return { success: false as const, error: 'Could not delete this accessory.' }
   if (!data) return { success: false as const, error: 'This accessory no longer exists.' }
+  invalidateCacheTag(CACHE_TAGS.snookerAccessories)
   revalidatePath('/admin/snooker-shop')
   return { success: true as const }
 }
@@ -190,7 +207,9 @@ export async function createAccessorySale(input: AccessorySaleInput) {
     })
     if (error) throw error
     const sale = Array.isArray(data) ? data[0] : data
+    invalidateCacheTag(CACHE_TAGS.snookerAccessories)
     revalidatePath('/admin/snooker-shop')
+    revalidatePath('/admin/due-payments')
     return { success: true as const, sale }
   } catch (error: any) {
     console.error('Could not record snooker accessory sale:', error)
@@ -353,6 +372,7 @@ export async function deleteAccessorySale(id: string) {
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false as const, error: 'Invalid sale.' }
   const { error } = await supabaseAdmin.rpc('delete_snooker_accessory_sale', { p_sale_id: id })
   if (error) return { success: false as const, error: error.message || 'Could not delete this sale.' }
+  invalidateCacheTag(CACHE_TAGS.snookerAccessories)
   revalidatePath('/admin/snooker-shop')
   revalidatePath('/admin/due-payments')
   revalidatePath('/admin/reports')

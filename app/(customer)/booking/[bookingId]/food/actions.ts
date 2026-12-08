@@ -2,9 +2,10 @@
 
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getVerifiedCustomerPhone } from "@/lib/auth/customer-session";
+import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
 
-export async function getMenuItems() {
-  try {
+const fetchCachedBookingMenuItems = createCachedQuery(
+  async () => {
     const { data, error } = await supabaseAdmin
       .from("menu_items")
       .select("*")
@@ -13,8 +14,16 @@ export async function getMenuItems() {
       .order("name", { ascending: true });
 
     if (error) throw error;
+    return data || [];
+  },
+  ["customer-booking-menu-items"],
+  { tags: [CACHE_TAGS.menuItems], revalidate: 60 }
+);
 
-    return { success: true, items: data || [] };
+export async function getMenuItems() {
+  try {
+    const items = await fetchCachedBookingMenuItems();
+    return { success: true, items };
   } catch (err: any) {
     console.error("Error fetching menu items:", err);
     return { success: false, error: err.message, items: [] };
@@ -91,6 +100,7 @@ export async function addFoodToBooking(
 
     if (updateError) throw updateError;
 
+    invalidateCacheTag(CACHE_TAGS.menuItems);
     return { success: true, phone: booking.customer_phone };
   } catch (err: any) {
     console.error("Error adding food to booking:", err);

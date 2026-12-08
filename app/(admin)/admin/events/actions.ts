@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
 import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 
 function text(form: FormData, key: string): string {
   return String(form.get(key) || '').trim()
@@ -83,6 +84,7 @@ function eventFields(form: FormData) {
 }
 
 function revalidateEvents() {
+  invalidateCacheTag(CACHE_TAGS.events)
   revalidatePath('/events')
   revalidatePath('/admin/events')
 }
@@ -200,6 +202,7 @@ export async function adminRegisterForEvent(form: FormData) {
   })
   if (error) throw new Error(error.message.includes('full') ? 'This event has no spots left.' : error.message)
 
+  invalidateCacheTag(CACHE_TAGS.events)
   revalidatePath(`/admin/events/${eventId}`)
   revalidatePath(`/events`)
 }
@@ -249,6 +252,7 @@ export async function setRegistrationStatus(form: FormData) {
     updated_at: new Date().toISOString(),
   }).eq('id', registrationId).eq('event_id', eventId)
   if (error) throw error
+  invalidateCacheTag(CACHE_TAGS.events)
   revalidatePath(`/admin/events/${eventId}`)
   revalidatePath('/events')
 }

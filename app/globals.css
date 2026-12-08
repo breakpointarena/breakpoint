@@ -683,3 +683,46 @@ main {
   -moz-osx-font-smoothing: grayscale !important;
   text-rendering: optimizeLegibility !important;
 }
+
+/* Break Point Arena gold conic ring page loader */
+.bp-page-loader {
+  width: 50px;
+  padding: 8px;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, #8b6914 0%, #b8860b 45%, #ffdf73 95%, #b8860b 100%);
+  --_m:
+    conic-gradient(#0000 10%, #000),
+    linear-gradient(#000 0 0) content-box;
+  -webkit-mask: var(--_m);
+  mask: var(--_m);
+  -webkit-mask-composite: source-out;
+  mask-composite: subtract;
+  animation: bp-page-loader-spin 1s infinite linear;
+}
+
+.bp-page-loader-sm {
+  width: 28px;
+  padding: 4px;
+}
+
+.bp-page-loader-md {
+  width: 50px;
+  padding: 8px;
+}
+
+.bp-page-loader-lg {
+  width: 60px;
+  padding: 9px;
+}
+
+.bp-page-loader-xl {
+  width: 72px;
+  padding: 10px;
+}
+
+@keyframes bp-page-loader-spin {
+  to {
+    transform: rotate(1turn);
+  }
+}

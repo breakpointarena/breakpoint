@@ -2,6 +2,24 @@ import 'server-only'
 
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { effectiveDeviceStatus, getOccupiedDeviceIds } from '@/lib/devices/occupancy'
+import { CACHE_TAGS, createCachedQuery } from '@/lib/cache/tags'
+
+const fetchCachedStationsCatalog = createCachedQuery(
+  async () => {
+    const { data, error } = await supabaseAdmin
+      .from('devices')
+      .select(`
+        *,
+        device_type:device_types(*)
+      `)
+      .order('station_number', { ascending: true })
+
+    if (error) throw error
+    return data || []
+  },
+  ['stations-catalog'],
+  { tags: [CACHE_TAGS.devicesCatalog], revalidate: 3600 }
+)
 
 /**
  * Every station, with what the floor actually looks like right now.
@@ -19,32 +37,18 @@ import { effectiveDeviceStatus, getOccupiedDeviceIds } from '@/lib/devices/occup
  * behaviour, reachable from both sides of the boundary.
  */
 export async function fetchStations() {
-  const [{ data, error }, occupied] = await Promise.all([
-    supabaseAdmin
-      .from('devices')
-      .select(`
-        *,
-        device_type:device_types(*)
-      `)
-      .order('station_number', { ascending: true }),
-    getOccupiedDeviceIds(),
-  ])
+  try {
+    const [data, occupied] = await Promise.all([
+      fetchCachedStationsCatalog(),
+      getOccupiedDeviceIds(),
+    ])
 
-  if (error) {
-    console.error('Error fetching devices:', error.message)
+    return data.map((device: any) => ({
+      ...device,
+      effective_status: effectiveDeviceStatus(device.status, occupied.has(device.id)),
+    }))
+  } catch (error: any) {
+    console.error('Error fetching devices:', error?.message || error)
     return []
   }
-
-  /**
-   * `effective_status` is what the floor actually looks like; `status` is only
-   * ever what an admin last typed into the device form. This page counted the
-   * latter, so every station read "Available" while people were playing on them.
-   *
-   * Added alongside rather than overwriting `status`, so the admin device
-   * screens can still show and edit the stored value.
-   */
-  return (data || []).map((device: any) => ({
-    ...device,
-    effective_status: effectiveDeviceStatus(device.status, occupied.has(device.id)),
-  }))
 }

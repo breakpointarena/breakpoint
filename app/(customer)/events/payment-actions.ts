@@ -1,6 +1,7 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
+import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 import { requireVerifiedPhone } from '@/lib/auth/customer-session'
 import { createPaymentOrder } from '@/lib/payments/orders'
 import type { EventRegistrationQuote } from '@/lib/payments/quote'
@@ -140,6 +141,7 @@ export async function createEventRegistrationOrder(input: RegistrationInput): Pr
     }
 
     if (isFree) {
+      invalidateCacheTag(CACHE_TAGS.events)
       revalidatePath('/events')
       revalidatePath(`/events/${event.slug}`)
       return {
@@ -202,6 +204,7 @@ export async function createEventRegistrationOrder(input: RegistrationInput): Pr
 export async function confirmEventRegistrationPayment(response: CheckoutResponse) {
   const result = await verifyAndFulfilPayment(response, 'event_registration')
   if (!result.success) return { success: false, error: result.error }
+  invalidateCacheTag(CACHE_TAGS.events)
   revalidatePath('/events')
   return {
     success: true,
