@@ -306,7 +306,12 @@ export function BookingTimingCell({
             : "N/A"}
       </span>
       {booking.checked_in_at && (
-        <span className="text-green-400 font-semibold">In: {timeOnly(booking.checked_in_at)}</span>
+        <span className="text-green-400 font-semibold">
+          In: {timeOnly(booking.checked_in_at)}
+          {booking.status === "checked_in" && !booking.completed_at ? (
+            <> · Playing <SessionTimer checkedInAt={booking.checked_in_at} /></>
+          ) : null}
+        </span>
       )}
       {booking.status === "checked_in" && !booking.completed_at && booking.id && onPlannedEndSaved ? (
         <EditPlannedEndPopover
@@ -322,7 +327,10 @@ export function BookingTimingCell({
         )
       )}
       {booking.completed_at && (
-        <span className="text-blue-400 font-semibold">Out: {timeOnly(booking.completed_at)}</span>
+        <span className="text-blue-400 font-semibold">
+          Out: {timeOnly(booking.completed_at)}
+          {booking.checked_in_at ? ` · Played ${formatPlayedDuration(sessionMinutes(booking.checked_in_at, booking.completed_at))}` : ""}
+        </span>
       )}
     </span>
   );

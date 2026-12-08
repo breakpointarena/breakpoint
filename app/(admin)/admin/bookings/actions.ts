@@ -39,6 +39,7 @@ import {
   priceSession,
   resolveBackdatedStart,
   resolveBackdatedStartOnDate,
+  resolveCheckInTime,
   resolvePlannedSession,
   resolvePlannedSessionOnDate,
   sessionClaimWindow,
@@ -683,11 +684,24 @@ export async function updateBookingStatus(bookingId: string, newStatus: string) 
   }
 }
 
-export async function checkInBooking(bookingId: string) {
+export async function checkInBooking(
+  bookingId: string,
+  startedAtInput?: { date: string; clock: string } | null
+) {
   await requireStaff();
 
   try {
     const now = new Date().toISOString();
+    let checkedInAt = now;
+    if (startedAtInput?.clock) {
+      const resolved = resolveCheckInTime({
+        date: startedAtInput.date,
+        clock: startedAtInput.clock,
+        allowFuture: true,
+      });
+      if (!resolved.ok) return { success: false, error: resolved.error };
+      checkedInAt = resolved.checkedInAt;
+    }
 
     // A walk-in session has no station until check-in claims one, so it must go
     // through checkInWalkInSession. Flipping the status here would start a clock
@@ -720,7 +734,7 @@ export async function checkInBooking(bookingId: string) {
       .from("bookings")
       .update({
         status: "checked_in",
-        checked_in_at: now,
+        checked_in_at: checkedInAt,
         updated_at: now
       })
       .eq("id", bookingId)
@@ -733,7 +747,7 @@ export async function checkInBooking(bookingId: string) {
       return { success: false, error: "This booking changed while you were working on it. Refresh and try again." };
     }
 
-    return { success: true, booking: data };
+    return { success: true, booking: data, checkedInAt };
   } catch (err: any) {
     console.error("Check-in booking error:", err);
     return { success: false, error: err.message };
@@ -812,19 +826,39 @@ export async function getBookingStationOptions(bookingId: string) {
 }
 
 /** Check in a fixed Medium Snooker or PS5 booking after atomically assigning its physical station. */
-export async function checkInBookingOnStation(bookingId: string, deviceId: string) {
+export async function checkInBookingOnStation(
+  bookingId: string,
+  deviceId: string,
+  startedAtInput?: { date: string; clock: string } | null
+) {
   await requireStaff();
 
   try {
     if (!deviceId) return { success: false as const, error: "Choose a station." };
+    let checkedInAt: string | null = null;
+    if (startedAtInput?.clock) {
+      const resolved = resolveCheckInTime({
+        date: startedAtInput.date,
+        clock: startedAtInput.clock,
+        allowFuture: true,
+      });
+      if (!resolved.ok) return { success: false as const, error: resolved.error };
+      checkedInAt = resolved.checkedInAt;
+    }
+
     const { data, error } = await supabaseAdmin.rpc("checkin_booking_on_medium_station_v1", {
       p_booking_id: bookingId,
       p_device_id: deviceId,
+      p_checked_in_at: checkedInAt,
     });
     if (error) throw error;
     const result = Array.isArray(data) ? data[0] : data;
     if (!result) return { success: false as const, error: "This booking changed before check-in. Refresh and try again." };
-    return { success: true as const, stationNumber: result.station_number as string };
+    return {
+      success: true as const,
+      stationNumber: result.station_number as string,
+      checkedInAt: checkedInAt || new Date().toISOString(),
+    };
   } catch (err: any) {
     console.error("Check in station booking error:", err);
     const message = String(err?.message || "Could not check in this booking.");

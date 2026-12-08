@@ -20,6 +20,7 @@ interface LiveSessionSlot {
 }
 
 export interface LiveSessionBooking {
+  booking_source?: string | null;
   billed_on_actual_time?: boolean | null;
   shared_play_enabled?: boolean | null;
   status?: string | null;
@@ -29,6 +30,7 @@ export interface LiveSessionBooking {
   device_subtotal?: number | string | null;
   food_subtotal?: number | string | null;
   accessories_subtotal?: number | string | null;
+  amount_paid?: number | string | null;
   subscription_discount?: number | string | null;
   promo_discount?: number | string | null;
   happy_hour_discount?: number | string | null;
@@ -74,20 +76,37 @@ export function fixedBookingCheckoutEstimate(
     baseEnd.setUTCDate(baseEnd.getUTCDate() + 1);
   }
 
+  const startedAt = booking.checked_in_at ? new Date(booking.checked_in_at) : baseStart;
+  const effectiveStart = Number.isFinite(startedAt.getTime()) ? startedAt : baseStart;
   const baseHours = Number(slot.booked_duration_hours ?? slot.duration_hours ?? ((baseEnd.getTime() - baseStart.getTime()) / 3_600_000));
-  const finalHours = Math.max(baseHours, (checkoutAt.getTime() - baseStart.getTime()) / 3_600_000);
-  const extensionHours = Math.max(0, finalHours - baseHours);
+  const actualHours = Math.max(1 / 60, (checkoutAt.getTime() - effectiveStart.getTime()) / 3_600_000);
   const hourlyRate = Number(slot.hourly_rate || 0);
   const extraPlayers = Math.max(0, Number(slot.player_count || 1) - Number(slot.included_players || 1));
   const extraPlayerRate = Number(slot.extra_player_charge || 0);
 
-  const extDevice = Math.round(hourlyRate * extensionHours);
-  const extPlayers = extraPlayers * Math.round(extraPlayerRate * extensionHours);
-  const extensionAmount = extDevice + extPlayers;
-
   const baseDevice = Number(slot.booked_slot_total ?? slot.slot_total ?? 0);
   const baseExtraPlayers = Number(slot.booked_extra_players_total ?? slot.extra_players_total ?? 0);
-  const deviceSubtotal = Math.max(0, round2(baseDevice + baseExtraPlayers + extensionAmount));
+  const baseDeviceTotal = round2(baseDevice + baseExtraPlayers);
+
+  // Paid-online / advance-paid bookings never reduce below what was booked & paid.
+  const preserveBookedFloor =
+    Number(booking.amount_paid || 0) > 0 || booking.booking_source === "online";
+
+  let deviceSubtotal: number;
+  let extensionAmount: number;
+
+  if (preserveBookedFloor) {
+    const extensionHours = Math.max(0, actualHours - baseHours);
+    const extDevice = Math.round(hourlyRate * extensionHours);
+    const extPlayers = extraPlayers * Math.round(extraPlayerRate * extensionHours);
+    extensionAmount = extDevice + extPlayers;
+    deviceSubtotal = Math.max(0, round2(baseDeviceTotal + extensionAmount));
+  } else {
+    const actualDevice = Math.round(hourlyRate * actualHours);
+    const actualExtra = extraPlayers * Math.round(extraPlayerRate * actualHours);
+    deviceSubtotal = Math.max(0, round2(actualDevice + actualExtra));
+    extensionAmount = Math.max(0, round2(deviceSubtotal - baseDeviceTotal));
+  }
 
   const foodSubtotal = Number(booking.food_subtotal || 0);
   const accessoriesSubtotal = Number(booking.accessories_subtotal || 0);
@@ -95,10 +114,9 @@ export function fixedBookingCheckoutEstimate(
     Number(booking.subscription_discount || 0) +
     Number(booking.promo_discount || 0) +
     Number(booking.happy_hour_discount || 0);
-  const startedAt = booking.checked_in_at ? new Date(booking.checked_in_at) : baseStart;
 
   return {
-    playedMinutes: playedMinutes({ startedAt, endedAt: checkoutAt }),
+    playedMinutes: playedMinutes({ startedAt: effectiveStart, endedAt: checkoutAt }),
     deviceSubtotal,
     extensionAmount,
     totalAmount: Math.max(0, round2(deviceSubtotal + foodSubtotal + accessoriesSubtotal - discounts)),

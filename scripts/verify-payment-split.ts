@@ -14,6 +14,7 @@ import {
   isPartialPaymentSplit,
   isPaymentSplitValid,
   normalizePaymentSplit,
+  rebalancePaymentSplit,
 } from "../lib/bookings/paymentSplit";
 
 let failures = 0;
@@ -85,6 +86,44 @@ check("normalizePaymentSplit rounds floating point values to 2 decimals", () => 
     upiAmount: 500,
     walletAmount: 0,
   });
+});
+
+check("entering cash reduces UPI and vice versa while preserving partial edits", () => {
+  // Default ₹50 in UPI -> typing 10 in Cash drops UPI to 40
+  const afterCash = rebalancePaymentSplit(
+    { upiAmount: 50, cashAmount: 0, cardAmount: 0, walletAmount: 0 },
+    "cashAmount",
+    10,
+    50
+  );
+  assert.deepEqual(afterCash, { upiAmount: 40, cashAmount: 10, cardAmount: 0, walletAmount: 0 });
+
+  // All ₹50 in Cash -> typing 10 in UPI drops Cash to 40
+  const afterUpi = rebalancePaymentSplit(
+    { upiAmount: 0, cashAmount: 50, cardAmount: 0, walletAmount: 0 },
+    "upiAmount",
+    10,
+    50
+  );
+  assert.deepEqual(afterUpi, { upiAmount: 10, cashAmount: 40, cardAmount: 0, walletAmount: 0 });
+
+  // Adjusting Cash from 15 down to 10 returns 5 to companion UPI
+  const afterBackspace = rebalancePaymentSplit(
+    { upiAmount: 35, cashAmount: 15, cardAmount: 0, walletAmount: 0 },
+    "cashAmount",
+    10,
+    50
+  );
+  assert.deepEqual(afterBackspace, { upiAmount: 40, cashAmount: 10, cardAmount: 0, walletAmount: 0 });
+
+  // Partial payment (all other methods 0): lowering UPI stays partial without adding Cash
+  const partial = rebalancePaymentSplit(
+    { upiAmount: 50, cashAmount: 0, cardAmount: 0, walletAmount: 0 },
+    "upiAmount",
+    30,
+    50
+  );
+  assert.deepEqual(partial, { upiAmount: 30, cashAmount: 0, cardAmount: 0, walletAmount: 0 });
 });
 
 console.log();
