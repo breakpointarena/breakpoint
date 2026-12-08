@@ -25,8 +25,6 @@
 //   const [rules, setRules] = useState<any[]>([])
 //   const [ruleToDelete, setRuleToDelete] = useState<string | null>(null)
 //   const [isLoading, setIsLoading] = useState(true)
-  const [happyHoursEnabled, setHappyHoursEnabled] = useState(true)
-  const [canEditSettings, setCanEditSettings] = useState(false)
 //   const [isPending, startTransition] = useTransition()
 
 //   const loadRules = async () => {
