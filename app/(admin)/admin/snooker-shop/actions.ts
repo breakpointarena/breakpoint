@@ -160,7 +160,7 @@ export async function getRecentAccessorySales() {
   const [directResult, bookingItemsResult] = await Promise.all([
     supabaseAdmin.from('accessory_sales')
       .select('id,sale_number,customer_name,customer_phone,product_name,category,quantity,unit_price,discount_amount,total_amount,paid_amount,payment_method,payment_status,sold_by_email,sold_by_user_id,sale_date,created_at')
-      .order('created_at', { ascending: false }).limit(100),
+      .order('created_at', { ascending: false }).limit(500),
     supabaseAdmin.from('booking_accessory_items')
       .select(`
         id,
@@ -195,7 +195,7 @@ export async function getRecentAccessorySales() {
       `)
       .neq('bookings.status', 'cancelled')
       .order('created_at', { ascending: false })
-      .limit(100),
+      .limit(500),
   ])
   if (directResult.error) {
     console.error('Could not load direct accessory sales:', directResult.error)
@@ -296,7 +296,7 @@ export async function getRecentAccessorySales() {
 
   const merged = [...directRows, ...bookingRows]
     .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
-    .slice(0, 100)
+    .slice(0, 500)
 
   return {
     success: true as const,

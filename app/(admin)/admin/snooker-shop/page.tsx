@@ -1,13 +1,15 @@
 'use client'
 
-import { useEffect, useState, useTransition } from 'react'
+import { useEffect, useMemo, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { deleteAccessorySale, deleteShopAccessory, getRecentAccessorySales, getShopInventory, saveShopAccessory, setShopAccessoryStatus } from './actions'
 import { AccessorySaleDialog } from '@/components/admin/shop/AccessorySaleDialog'
 import { Button } from '@/components/ui/button'
+import { Input } from '@/components/ui/input'
+import { PaginationBar } from '@/components/ui/pagination-bar'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
-import { AlertTriangle, Eye, EyeOff, Pencil, Plus, Trash2 } from 'lucide-react'
+import { AlertTriangle, Eye, EyeOff, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 
 type Product = { id: string; name: string; category: string; price: number; inventory_rate?: number; stock_quantity: number; description: string; image_url: string | null; status: 'available' | 'hidden' }
 type Sale = {
@@ -19,9 +21,14 @@ type Sale = {
 const inputClass = 'mt-1 w-full rounded-lg border border-zinc-700 bg-zinc-900 px-3 py-2 text-white'
 const money = (value: number) => `₹${Number(value).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 
+const SALES_PER_PAGE = 10
+
 export default function SnookerShopAdminPage() {
   const [products, setProducts] = useState<Product[]>([])
+  const [inventorySearch, setInventorySearch] = useState('')
   const [sales, setSales] = useState<Sale[]>([])
+  const [salesSearch, setSalesSearch] = useState('')
+  const [salesPage, setSalesPage] = useState(1)
   const [isAdmin, setIsAdmin] = useState(false)
   const [canDeleteSales, setCanDeleteSales] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
@@ -29,6 +36,43 @@ export default function SnookerShopAdminPage() {
   const [deleteTarget, setDeleteTarget] = useState<Product | null>(null)
   const [saleDeleteTarget, setSaleDeleteTarget] = useState<Sale | null>(null)
   const [pending, startTransition] = useTransition()
+
+  const filteredProducts = useMemo(() => {
+    const query = inventorySearch.trim().toLowerCase()
+    if (!query) return products
+    return products.filter(
+      (item) =>
+        item.name.toLowerCase().includes(query) ||
+        item.category.toLowerCase().includes(query) ||
+        (item.description || '').toLowerCase().includes(query)
+    )
+  }, [products, inventorySearch])
+
+  const filteredSales = useMemo(() => {
+    const query = salesSearch.trim().toLowerCase()
+    if (!query) return sales
+    return sales.filter((sale) =>
+      [
+        sale.sale_number,
+        sale.customer_name,
+        sale.customer_phone,
+        sale.product_name,
+        sale.category,
+        sale.payment_status,
+        sale.sold_by_label,
+        sale.sale_date,
+      ]
+        .filter(Boolean)
+        .some((field) => String(field).toLowerCase().includes(query))
+    )
+  }, [sales, salesSearch])
+
+  const totalSalesPages = Math.max(1, Math.ceil(filteredSales.length / SALES_PER_PAGE))
+  const currentSalesPage = Math.min(salesPage, totalSalesPages)
+  const paginatedSales = useMemo(() => {
+    const startIndex = (currentSalesPage - 1) * SALES_PER_PAGE
+    return filteredSales.slice(startIndex, startIndex + SALES_PER_PAGE)
+  }, [filteredSales, currentSalesPage])
 
   const refresh = async () => {
     const [inventory, recentSales] = await Promise.all([getShopInventory(), getRecentAccessorySales()])
@@ -114,9 +158,32 @@ export default function SnookerShopAdminPage() {
     </Dialog>}
 
     <section className="space-y-3">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <h2 className="text-lg font-black">Inventory</h2>
-        {isAdmin && <Button onClick={() => { setEditing(null); setAccessoryDialogOpen(true) }} className="bg-primary font-bold text-black"><Plus className="mr-2 h-4 w-4" />Add accessory</Button>}
+        <div className="flex flex-wrap items-center gap-2 sm:justify-end">
+          <div className="relative w-full sm:w-64">
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+            <Input
+              type="text"
+              value={inventorySearch}
+              onChange={(event) => setInventorySearch(event.target.value)}
+              placeholder="Search inventory..."
+              aria-label="Search accessories inventory"
+              className="h-9 border-zinc-700 bg-zinc-900 pl-9 pr-8 text-sm text-white placeholder:text-zinc-500"
+            />
+            {inventorySearch && (
+              <button
+                type="button"
+                onClick={() => setInventorySearch('')}
+                aria-label="Clear inventory search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
+          </div>
+          {isAdmin && <Button onClick={() => { setEditing(null); setAccessoryDialogOpen(true) }} className="bg-primary font-bold text-black"><Plus className="mr-2 h-4 w-4" />Add accessory</Button>}
+        </div>
       </div>
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
@@ -131,7 +198,7 @@ export default function SnookerShopAdminPage() {
             </tr>
           </thead>
           <tbody>
-            {products.map(item => (
+            {filteredProducts.map(item => (
               <tr key={item.id} className="border-t border-zinc-800">
                 <td className="px-4 py-3 font-semibold">{item.name}</td>
                 <td className="px-4 py-3">{item.category}</td>
@@ -150,18 +217,53 @@ export default function SnookerShopAdminPage() {
                 </td>
               </tr>
             ))}
-            {products.length === 0 && <tr><td colSpan={isAdmin ? 6 : 5} className="px-4 py-8 text-center text-zinc-500">No accessories in inventory yet.</td></tr>}
+            {filteredProducts.length === 0 && (
+              <tr>
+                <td colSpan={isAdmin ? 6 : 5} className="px-4 py-8 text-center text-zinc-500">
+                  {products.length === 0 ? 'No accessories in inventory yet.' : 'No matching accessories found.'}
+                </td>
+              </tr>
+            )}
           </tbody>
         </table>
       </div>
     </section>
 
     <section className="space-y-3">
-      <h2 className="text-lg font-black">Recent sales</h2>
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <h2 className="text-lg font-black">Recent sales</h2>
+        <div className="relative w-full sm:w-64">
+          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-500" />
+          <Input
+            type="text"
+            value={salesSearch}
+            onChange={(event) => {
+              setSalesSearch(event.target.value)
+              setSalesPage(1)
+            }}
+            placeholder="Search recent sales..."
+            aria-label="Search recent accessory sales"
+            className="h-9 border-zinc-700 bg-zinc-900 pl-9 pr-8 text-sm text-white placeholder:text-zinc-500"
+          />
+          {salesSearch && (
+            <button
+              type="button"
+              onClick={() => {
+                setSalesSearch('')
+                setSalesPage(1)
+              }}
+              aria-label="Clear recent sales search"
+              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
       <div className="overflow-x-auto rounded-xl border border-zinc-800">
         <table className="w-full text-left text-sm">
           <thead className="bg-zinc-900 text-zinc-400"><tr>{['Sale / date','Customer','Product','Qty','Unit price','Discount','Sale total','Paid','Status','Sold by', ...(canDeleteSales ? ['Actions'] : [])].map(x => <th key={x} className="whitespace-nowrap px-4 py-3">{x}</th>)}</tr></thead>
-          <tbody>{sales.map(sale => <tr key={`${sale.source || 'shop'}-${sale.id}`} className="border-t border-zinc-800">
+          <tbody>{paginatedSales.map(sale => <tr key={`${sale.source || 'shop'}-${sale.id}`} className="border-t border-zinc-800">
             <td className="whitespace-nowrap px-4 py-3">
               <div className="flex items-center gap-2">
                 <span className="font-semibold">{sale.sale_number}</span>
@@ -191,9 +293,22 @@ export default function SnookerShopAdminPage() {
                 )}
               </td>
             )}
-          </tr>)}{sales.length === 0 && <tr><td colSpan={canDeleteSales ? 11 : 10} className="px-4 py-8 text-center text-zinc-500">No accessory sales recorded yet.</td></tr>}</tbody>
+          </tr>)}{filteredSales.length === 0 && (
+            <tr>
+              <td colSpan={canDeleteSales ? 11 : 10} className="px-4 py-8 text-center text-zinc-500">
+                {sales.length === 0 ? 'No accessory sales recorded yet.' : 'No matching accessory sales found.'}
+              </td>
+            </tr>
+          )}</tbody>
         </table>
       </div>
+      <PaginationBar
+        currentPage={currentSalesPage}
+        totalPages={totalSalesPages}
+        totalItems={filteredSales.length}
+        itemLabel="sale"
+        onPageChange={setSalesPage}
+      />
     </section>
 
     {isAdmin && <AlertDialog open={Boolean(deleteTarget)} onOpenChange={(open) => { if (!open && !pending) setDeleteTarget(null) }}>

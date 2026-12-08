@@ -1230,18 +1230,17 @@ export async function getExpenses(filters?: ExpenseFilters) {
   }
 }
 
-/** A staff member may see only the expense records they personally submitted. */
+/** Recent expenses visible on the Add Expense page. */
 export async function getMyExpenses() {
-  const actor = await requireStaff();
+  await requireStaff();
 
   try {
     const { data, error } = await supabaseAdmin
       .from("expenses")
       .select("*")
-      .eq("created_by", actor.userId)
       .order("date", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(50);
+      .limit(500);
     if (error) throw error;
 
     const expenses = data || [];

@@ -7,6 +7,7 @@ import { roundToTwo } from "@/lib/currency";
 import {
   getPaymentSplitTotal,
   isPaymentSplitValid,
+  rebalancePaymentSplit,
   type PaymentSplit,
 } from "@/lib/bookings/paymentSplit";
 
@@ -46,8 +47,9 @@ export function SplitPaymentSection({
 
   const handleFieldChange = (field: keyof PaymentSplit, rawValue: string) => {
     const parsed = Math.max(0, roundToTwo(parseFloat(rawValue) || 0));
-    const nextValue = field === "walletAmount" ? Math.min(parsed, maxWalletAllowed) : parsed;
-    onChange({ ...value, [field]: nextValue });
+    onChange(
+      rebalancePaymentSplit(value, field, parsed, normalizedBalance, normalizedWalletBalance)
+    );
   };
 
   return (

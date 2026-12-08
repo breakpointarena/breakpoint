@@ -18,8 +18,9 @@ import { AttentionPanel } from "./AttentionBadges";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { SessionTimeline } from "./SessionTimeline";
 import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl";
+import { CheckInSessionDialog } from "@/components/admin/bookings/CheckInSessionDialog";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkInBooking, checkOutBooking, checkOutOnlineBookingAtTime, checkInWalkInSession, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -92,6 +93,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [checkInOpen, setCheckInOpen] = useState(false);
   const [checkOutOpen, setCheckOutOpen] = useState(false);
   const [checkOutMode, setCheckOutMode] = useState<"checkout" | "edit">("checkout");
   const [addFoodModalOpen, setAddFoodModalOpen] = useState(false);
@@ -853,20 +855,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     (booking.payment_status !== "paid" || (booking.shared_play_enabled && booking.status === "checked_in")) &&
     booking.payment_status !== "refunded";
 
-  const handleSessionCheckIn = async () => {
+  const handleSessionCheckIn = () => {
     if (!bookingId) return;
-    setActionLoading(true);
-    const result = await checkInWalkInSession(bookingId);
-    if (result.success) {
-      toast.success("Checked in — playing now", {
-        description: `Station ${result.stationNumber}. Billing starts from this moment.`
-      });
-      loadBookingDetails();
-      onUpdate?.();
-    } else {
-      toast.error("Check-in failed", { description: result.error });
-    }
-    setActionLoading(false);
+    setCheckInOpen(true);
   };
 
   /**
@@ -925,18 +916,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     setActionLoading(false);
   };
 
-  const handleCheckIn = async () => {
+  const handleCheckIn = () => {
     if (!bookingId) return;
-    setActionLoading(true);
-    const result = await checkInBooking(bookingId);
-    if (result.success) {
-      toast.success("Customer checked in successfully!");
-      loadBookingDetails();
-      onUpdate?.();
-    } else {
-      toast.error("Check-in failed", { description: result.error });
-    }
-    setActionLoading(false);
+    setCheckInOpen(true);
   };
 
   const handleCheckOut = async () => {
@@ -4228,6 +4210,16 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
           )}
         </DialogContent>
       </Dialog>
+
+      <CheckInSessionDialog
+        target={booking}
+        open={checkInOpen}
+        onOpenChange={setCheckInOpen}
+        onCheckedIn={async () => {
+          await loadBookingDetails();
+          onUpdate?.();
+        }}
+      />
     </>
   );
 }

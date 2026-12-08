@@ -739,3 +739,66 @@ export function liveSessionEndMinutes(
 
   return dayOffset * MINUTES_PER_DAY + hours * 60 + minutes
 }
+
+export type ResolveCheckInTimeResult =
+  | { ok: true; date: string; clock: string; checkedInAt: string }
+  | { ok: false; error: string }
+
+/**
+ * Validates a staff-entered check-in date and clock time from the check-in
+ * popup, returning the resolved IST timestamp.
+ */
+export function resolveCheckInTime(
+  input: { date?: string | null; clock?: string | null; allowFuture?: boolean },
+  now: Date = new Date()
+): ResolveCheckInTimeResult {
+  const date = (input.date ?? arenaDate(now)).trim()
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) {
+    return { ok: false, error: 'Choose a valid check-in date.' }
+  }
+
+  const entered = minuteOfDay(input.clock ?? '')
+  if (entered === null) {
+    return { ok: false, error: 'Enter the check-in time.' }
+  }
+
+  const today = arenaDate(now)
+  const yesterday = arenaDateOffset(-1, now)
+  const tomorrow = arenaDateOffset(1, now)
+  const allowedDates = input.allowFuture ? [yesterday, today, tomorrow] : [yesterday, today]
+  if (!allowedDates.includes(date)) {
+    return {
+      ok: false,
+      error: input.allowFuture
+        ? 'Check-in date must be today, yesterday, or tomorrow.'
+        : 'Choose today or yesterday for the check-in date.',
+    }
+  }
+
+  const normalizedClock = clockOf(entered)
+  const checkedInAt = new Date(`${date}T${normalizedClock}:00+05:30`)
+  if (!Number.isFinite(checkedInAt.getTime())) {
+    return { ok: false, error: 'Choose a valid check-in date and time.' }
+  }
+
+  const minutesAgo = Math.ceil((now.getTime() - checkedInAt.getTime()) / 60_000)
+  if (!input.allowFuture && minutesAgo < 0) {
+    return { ok: false, error: 'Check-in time cannot be in the future.' }
+  }
+  if (input.allowFuture && minutesAgo < -24 * 60) {
+    return { ok: false, error: 'Check-in time is too far in the future.' }
+  }
+  if (minutesAgo > MAX_BACKDATED_START_HOURS * 60) {
+    return {
+      ok: false,
+      error: `Check-in time must be within the last ${MAX_BACKDATED_START_HOURS} hours.`,
+    }
+  }
+
+  return {
+    ok: true,
+    date,
+    clock: normalizedClock,
+    checkedInAt: checkedInAt.toISOString(),
+  }
+}
