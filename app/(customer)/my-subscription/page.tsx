@@ -21,6 +21,7 @@ import { Label } from '@/components/ui/label'
 import { Button } from '@/components/ui/button'
 import { toast } from 'sonner'
 import { WalletSection } from '@/components/customer/account/WalletSection'
+import { getPublicArenaSettings } from '@/app/(customer)/settings-actions'
 
 /**
  * Rendered only once CustomerAuthGate has a verified session, so `phone` is the
@@ -35,10 +36,11 @@ function MySubscriptionPageContent({ phone }: { phone: string }) {
   const [summary, setSummary] = useState<MembershipBookingSummary | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isRenewing, setIsRenewing] = useState(false)
-  const [isBooking, setIsBooking] = useState(false)
   const [isBrowsingPlans, setIsBrowsingPlans] = useState(false)
   const [isBrowsingFood, setIsBrowsingFood] = useState(false)
   const [isViewingBookings, setIsViewingBookings] = useState(false)
+  const [subscriptionEnabled, setSubscriptionEnabled] = useState(true)
+  const [walletEnabled, setWalletEnabled] = useState(true)
 
   useEffect(() => {
     let cancelled = false
@@ -49,12 +51,17 @@ function MySubscriptionPageContent({ phone }: { phone: string }) {
         // Neither takes an argument: the server resolves the customer from the
         // session. Requested together so the card and its summary arrive in one
         // render rather than the page reflowing under the reader.
-        const [response, bookingSummary, hourPassResponse] = await Promise.all([
+        const [settings, response, bookingSummary, hourPassResponse] = await Promise.all([
+          getPublicArenaSettings().catch(() => null),
           getMySubscription(),
           getMembershipBookingSummary(),
           getMyHourPacks(),
         ])
         if (cancelled) return
+        if (settings) {
+          setSubscriptionEnabled(settings.subscriptionEnabled)
+          setWalletEnabled(settings.walletEnabled)
+        }
         setSubscription(response.success && response.data ? response.data : null)
         setHourPacks(hourPassResponse.success ? hourPassResponse.data : [])
         setSummary(bookingSummary)
@@ -153,10 +160,12 @@ function MySubscriptionPageContent({ phone }: { phone: string }) {
           <Breadcrumb items={[{ label: 'Home', href: '/' }, { label: 'My Account' }]} />
         </div>
 
-        <nav aria-label="Account sections" className="mb-8 flex w-fit gap-2 rounded-xl border border-zinc-800 bg-zinc-950/80 p-1">
-          <a href="#membership" className="rounded-lg bg-primary px-4 py-2 text-xs font-black uppercase tracking-wider text-black">Membership</a>
-          <a href="#wallet" className="rounded-lg px-4 py-2 text-xs font-black uppercase tracking-wider text-zinc-300 transition hover:bg-zinc-800">Wallet</a>
-        </nav>
+        {subscriptionEnabled && walletEnabled && (
+          <nav aria-label="Account sections" className="mb-8 flex w-fit gap-2 rounded-xl border border-zinc-800 bg-zinc-950/80 p-1">
+            <a href="#membership" className="rounded-lg bg-primary px-4 py-2 text-xs font-black uppercase tracking-wider text-black">Membership</a>
+            <a href="#wallet" className="rounded-lg px-4 py-2 text-xs font-black uppercase tracking-wider text-zinc-300 transition hover:bg-zinc-800">Wallet</a>
+          </nav>
+        )}
 
         {/* Header Section */}
         <div id="membership" className="flex flex-col md:flex-row md:items-end justify-between gap-6 mb-10 animate-in fade-in slide-in-from-bottom-4 duration-700 delay-100">
@@ -165,33 +174,29 @@ function MySubscriptionPageContent({ phone }: { phone: string }) {
               Your Arena Account
             </h1>
             <p className="text-zinc-400 text-sm md:text-base leading-relaxed">
-              Manage your membership, wallet balance, credit offers, and recent activity in one place.
+              {subscriptionEnabled && walletEnabled
+                ? "Manage your membership, wallet balance, credit offers, and recent activity in one place."
+                : subscriptionEnabled
+                  ? "Manage your membership benefits and booking savings."
+                  : walletEnabled
+                    ? "Manage your wallet balance, credit offers, and recent activity."
+                    : "View your arena account and booking details."}
             </p>
           </div>
-          <div className="flex flex-row gap-3 md:gap-4 shrink-0">
-            {subscription && (
+          {subscription && (
+            <div className="flex flex-row gap-3 md:gap-4 shrink-0">
               <button
                 onClick={() => {
                   setIsRenewing(true)
                   router.push(`/subscription/${subscription.plan_id || subscription.plan?.id}`)
                 }}
-                disabled={isRenewing || isBooking}
+                disabled={isRenewing}
                 className="flex-1 md:flex-none bg-transparent border-2 border-primary hover:bg-primary/10 text-primary font-black py-3 px-6 rounded-xl transition-all text-sm uppercase tracking-wider hover:shadow-[0_0_20px_rgba(255,193,7,0.3)] flex items-center justify-center gap-2"
               >
                 {isRenewing ? <Loader2 className="w-4 h-4 animate-spin" /> : "Renew Now"}
               </button>
-            )}
-            <button
-              onClick={() => {
-                setIsBooking(true)
-                router.push('/booking')
-              }}
-              disabled={isRenewing || isBooking}
-              className="flex-1 md:flex-none bg-gradient-to-r from-primary via-amber-400 to-primary text-black font-black py-3 px-6 rounded-xl transition-all text-sm shadow-[0_0_20px_rgba(255,193,7,0.3)] hover:shadow-[0_0_40px_rgba(255,193,7,0.5)] hover:scale-[1.02] uppercase tracking-wider flex items-center justify-center gap-2"
-            >
-              {isBooking ? <Loader2 className="w-4 h-4 animate-spin text-black" /> : "Book Slot"}
-            </button>
-          </div>
+            </div>
+          )}
         </div>
 
         {hourPacks.length > 0 && (
@@ -230,7 +235,7 @@ function MySubscriptionPageContent({ phone }: { phone: string }) {
 
         {/* The gate above has already verified the caller, so there is no phone
             search here any more - this is simply "you have no plan yet". */}
-        {!subscription ? (
+        {subscriptionEnabled && (!subscription ? (
           <div className="space-y-6 max-w-xl mx-auto">
             <div className="bg-[#111111] border border-neutral-800 rounded-md p-10 text-center flex flex-col items-center glow-box-hover animate-in fade-in duration-300">
               <div className="w-16 h-16 bg-neutral-900 rounded-full flex items-center justify-center mb-4">
@@ -477,14 +482,16 @@ function MySubscriptionPageContent({ phone }: { phone: string }) {
               </div>
             )}
           </div>
-        )}
+        ))}
 
-        <section id="wallet" className="mt-16 scroll-mt-28 border-t border-zinc-800 pt-10">
-          <div className="mx-auto mb-6 max-w-5xl">
-            <h2 className="text-2xl font-black text-white">Wallet</h2>
-          </div>
-          <WalletSection showBreadcrumb={false} showHeader={false} />
-        </section>
+        {walletEnabled && (
+          <section id="wallet" className="mt-16 scroll-mt-28 border-t border-zinc-800 pt-10">
+            <div className="mx-auto mb-6 max-w-5xl">
+              <h2 className="text-2xl font-black text-white">Wallet</h2>
+            </div>
+            <WalletSection showBreadcrumb={false} showHeader={false} />
+          </section>
+        )}
       </div>
     </main>
   )

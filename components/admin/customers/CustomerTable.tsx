@@ -33,12 +33,20 @@ interface CustomerTableProps {
   customers: CustomerRow[];
   onSubscriptionAssigned: () => Promise<void>;
   canAdjustWallet: boolean;
+  walletEnabled?: boolean;
+  subscriptionEnabled?: boolean;
 }
 
 type SortField = "name" | "phone" | "email" | "created_at" | "date_of_birth";
 type SortOrder = "asc" | "desc" | null;
 
-export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWallet }: CustomerTableProps) {
+export function CustomerTable({
+  customers,
+  onSubscriptionAssigned,
+  canAdjustWallet,
+  walletEnabled = true,
+  subscriptionEnabled = true,
+}: CustomerTableProps) {
   const [searchQuery, setSearchQuery] = useState("");
   const [sortField, setSortField] = useState<SortField | null>(null);
   const [sortOrder, setSortOrder] = useState<SortOrder>(null);
@@ -151,11 +159,15 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
 
   return (
     <div className="space-y-5">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className={`grid grid-cols-1 gap-3 ${subscriptionEnabled ? "sm:grid-cols-3" : "sm:grid-cols-1 max-w-xs"}`}>
         {[
           { label: "Total customers", value: customers.length, icon: User, tone: "text-primary" },
-          { label: "Active memberships", value: activeMembershipCount, icon: ShieldCheck, tone: "text-emerald-400" },
-          { label: "No active membership", value: noMembershipCount, icon: ShieldAlert, tone: "text-zinc-400" },
+          ...(subscriptionEnabled
+            ? [
+                { label: "Active memberships", value: activeMembershipCount, icon: ShieldCheck, tone: "text-emerald-400" },
+                { label: "No active membership", value: noMembershipCount, icon: ShieldAlert, tone: "text-zinc-400" },
+              ]
+            : []),
         ].map(stat => (
           <Card key={stat.label} className="flex items-center gap-4 rounded-xl border-zinc-800/80 bg-zinc-950/70 p-4 shadow-none">
             <div className={`flex h-10 w-10 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 ${stat.tone}`}>
@@ -192,31 +204,35 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
           </div>
 
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between xl:justify-end">
-            <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-500">
-              <Filter className="h-4 w-4" /> Membership
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {[
-                { value: "all", label: "All" },
-                { value: "active", label: "Active" },
-                { value: "inactive", label: "Expired" },
-                { value: "none", label: "None" }
-              ].map((filter) => (
-                <Button
-                  key={filter.value}
-                  onClick={() => setMembershipFilter(filter.value as any)}
-                  size="sm"
-                  aria-pressed={membershipFilter === filter.value}
-                  className={`h-9 rounded-lg px-3 text-xs font-bold transition ${
-                    membershipFilter === filter.value
-                      ? "border border-primary/50 bg-primary/15 text-primary shadow-[inset_0_0_0_1px_rgba(var(--primary-rgb),0.08)]"
-                      : "border border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-white"
-                  }`}
-                >
-                  {filter.label}
-                </Button>
-              ))}
-            </div>
+            {subscriptionEnabled && (
+              <>
+                <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-zinc-500">
+                  <Filter className="h-4 w-4" /> Membership
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { value: "all", label: "All" },
+                    { value: "active", label: "Active" },
+                    { value: "inactive", label: "Expired" },
+                    { value: "none", label: "None" }
+                  ].map((filter) => (
+                    <Button
+                      key={filter.value}
+                      onClick={() => setMembershipFilter(filter.value as any)}
+                      size="sm"
+                      aria-pressed={membershipFilter === filter.value}
+                      className={`h-9 rounded-lg px-3 text-xs font-bold transition ${
+                        membershipFilter === filter.value
+                          ? "border border-primary/50 bg-primary/15 text-primary shadow-[inset_0_0_0_1px_rgba(var(--primary-rgb),0.08)]"
+                          : "border border-zinc-800 bg-zinc-900/70 text-zinc-400 hover:border-zinc-700 hover:text-white"
+                      }`}
+                    >
+                      {filter.label}
+                    </Button>
+                  ))}
+                </div>
+              </>
+            )}
             <p className="text-xs font-semibold text-zinc-500 sm:ml-2">
               {filteredAndSortedCustomers.length} of {customers.length} customers
             </p>
@@ -261,13 +277,15 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
                         </p>
                       </div>
                     </div>
-                    <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[9px] font-black uppercase tracking-wider ${
-                      isActive
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
-                        : "border-zinc-700 bg-zinc-900 text-zinc-400"
-                    }`}>
-                      {isActive ? "Active" : hasSub ? "Expired" : "No plan"}
-                    </span>
+                    {subscriptionEnabled && (
+                      <span className={`shrink-0 rounded-full border px-2.5 py-1 text-[9px] font-black uppercase tracking-wider ${
+                        isActive
+                          ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400"
+                          : "border-zinc-700 bg-zinc-900 text-zinc-400"
+                      }`}>
+                        {isActive ? "Active" : hasSub ? "Expired" : "No plan"}
+                      </span>
+                    )}
                   </div>
 
                   <div className="mt-4 space-y-2 border-t border-zinc-800/80 pt-3">
@@ -286,24 +304,30 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
                       <Mail className="h-3.5 w-3.5 shrink-0 text-primary/80" />
                       <span className="min-w-0 break-all">{row.email || "No email"}</span>
                     </div>
-                    {hasSub && (
+                    {subscriptionEnabled && hasSub && (
                       <p className="pl-5 text-xs font-semibold text-zinc-400">
                         {row.subscription_name}{row.expiry_date ? ` · until ${format(new Date(`${row.expiry_date}T00:00:00`), "dd MMM yyyy")}` : ""}
                       </p>
                     )}
-                    <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
-                      <span>Wallet</span>
-                      <span className="font-mono text-sm font-bold text-white">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(row.wallet_balance || 0))}</span>
-                    </div>
+                    {walletEnabled && (
+                      <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
+                        <span>Wallet</span>
+                        <span className="font-mono text-sm font-bold text-white">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(row.wallet_balance || 0))}</span>
+                      </div>
+                    )}
                   </div>
 
                   <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-zinc-800/80 pt-3">
                     <EditCustomerButton customer={row} onUpdated={onSubscriptionAssigned} />
-                    <AddCustomerSubscriptionModal
-                      customer={{ id: row.id, name: row.name }}
-                      onAssigned={onSubscriptionAssigned}
-                    />
-                    {canAdjustWallet && <AddWalletCreditButton customer={{ id: row.id, name: row.name }} onCredited={onSubscriptionAssigned} />}
+                    {subscriptionEnabled && (
+                      <AddCustomerSubscriptionModal
+                        customer={{ id: row.id, name: row.name }}
+                        onAssigned={onSubscriptionAssigned}
+                      />
+                    )}
+                    {walletEnabled && canAdjustWallet && (
+                      <AddWalletCreditButton customer={{ id: row.id, name: row.name }} onCredited={onSubscriptionAssigned} />
+                    )}
                   </div>
                   <p className="mt-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-600">
                     Customer since {row.created_at ? format(new Date(row.created_at), "dd MMM yyyy") : "—"}
@@ -336,8 +360,8 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
                     <SortIcon field="phone" />
                   </button>
                 </th>
-                <th className="p-4 w-[17%]">Membership</th>
-                <th className="p-4 w-[13%]">Wallet</th>
+                {subscriptionEnabled && <th className="p-4 w-[17%]">Membership</th>}
+                {walletEnabled && <th className="p-4 w-[13%]">Wallet</th>}
                 <th className="p-4 w-[12%] text-right">
                   <button
                     onClick={() => handleSort("created_at")}
@@ -426,24 +450,28 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
                 </td>
  
                 {/* Membership Track */}
-                <td className="p-4 overflow-hidden">
-                  {hasSub ? (
-                    /* Keep plan names inside their column while allowing them to wrap. */
-                    <span
-                      title={row.subscription_name ?? undefined}
-                      className={`inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 border text-[11px] font-black uppercase rounded-lg tracking-wide leading-tight ${isActive ? "bg-green-500/10 text-green-400 border-green-500/30" : "bg-zinc-900 text-secondary-content border-zinc-800"}`}
-                    >
-                      {isActive ? <ShieldCheck className="h-3 w-3 flex-shrink-0" /> : <ShieldAlert className="h-3 w-3 flex-shrink-0" />}
-                      {/* wraps rather than truncates, so a long plan name stays fully readable */}
-                      <span className="min-w-0 break-words">{row.subscription_name?.toLowerCase().includes("membership") ? row.subscription_name : `${row.subscription_name} Membership`}</span>
-                    </span>
-                  ) : (
-                    <span className="bg-[var(--background)]/80 text-red-400 border border-zinc-900 text-[11px] font-black px-2.5 py-1 rounded-lg uppercase whitespace-nowrap">No Plan Active</span>
-                  )}
-                </td>
-                <td className="p-4">
-                  <span className="font-mono text-sm font-bold text-white">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(row.wallet_balance || 0))}</span>
-                </td>
+                {subscriptionEnabled && (
+                  <td className="p-4 overflow-hidden">
+                    {hasSub ? (
+                      /* Keep plan names inside their column while allowing them to wrap. */
+                      <span
+                        title={row.subscription_name ?? undefined}
+                        className={`inline-flex items-center gap-1.5 max-w-full px-2.5 py-1 border text-[11px] font-black uppercase rounded-lg tracking-wide leading-tight ${isActive ? "bg-green-500/10 text-green-400 border-green-500/30" : "bg-zinc-900 text-secondary-content border-zinc-800"}`}
+                      >
+                        {isActive ? <ShieldCheck className="h-3 w-3 flex-shrink-0" /> : <ShieldAlert className="h-3 w-3 flex-shrink-0" />}
+                        {/* wraps rather than truncates, so a long plan name stays fully readable */}
+                        <span className="min-w-0 break-words">{row.subscription_name?.toLowerCase().includes("membership") ? row.subscription_name : `${row.subscription_name} Membership`}</span>
+                      </span>
+                    ) : (
+                      <span className="bg-[var(--background)]/80 text-red-400 border border-zinc-900 text-[11px] font-black px-2.5 py-1 rounded-lg uppercase whitespace-nowrap">No Plan Active</span>
+                    )}
+                  </td>
+                )}
+                {walletEnabled && (
+                  <td className="p-4">
+                    <span className="font-mono text-sm font-bold text-white">{new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR" }).format(Number(row.wallet_balance || 0))}</span>
+                  </td>
+                )}
                 {/* Our Customer From */}
                 <td className="p-4 text-right font-mono">
                   <div className="flex flex-col items-end">
@@ -458,11 +486,15 @@ export function CustomerTable({ customers, onSubscriptionAssigned, canAdjustWall
                 <td className="p-4">
                   <div className="flex flex-wrap items-center justify-end gap-2">
                     <EditCustomerButton customer={row} onUpdated={onSubscriptionAssigned} />
-                    <AddCustomerSubscriptionModal
-                      customer={{ id: row.id, name: row.name }}
-                      onAssigned={onSubscriptionAssigned}
-                    />
-                    {canAdjustWallet && <AddWalletCreditButton customer={{ id: row.id, name: row.name }} onCredited={onSubscriptionAssigned} />}
+                    {subscriptionEnabled && (
+                      <AddCustomerSubscriptionModal
+                        customer={{ id: row.id, name: row.name }}
+                        onAssigned={onSubscriptionAssigned}
+                      />
+                    )}
+                    {walletEnabled && canAdjustWallet && (
+                      <AddWalletCreditButton customer={{ id: row.id, name: row.name }} onCredited={onSubscriptionAssigned} />
+                    )}
                   </div>
                 </td>
               </tr>

@@ -9,6 +9,7 @@ import { usePathname } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { CustomerSessionMenu } from '@/components/customer/layout/CustomerSessionMenu';
 import { InstallAppButton } from '@/components/customer/layout/InstallAppButton';
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from '@/lib/settings/arenaSettings';
 
 const navLinks = [
   { label: "Home", path: "/" },
@@ -48,6 +49,33 @@ export default function Navbar() {
   const [scrolled, setScrolled] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
   const [hasActiveHold, setHasActiveHold] = useState(false);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+
+  useEffect(() => {
+    let active = true;
+    const loadSettings = () => {
+      import('@/app/(customer)/settings-actions')
+        .then(({ getPublicArenaSettings }) => getPublicArenaSettings())
+        .then((res) => {
+          if (active && res) setArenaSettings(res);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener('breakpoint:arena-settings-changed', loadSettings);
+    return () => {
+      active = false;
+      window.removeEventListener('breakpoint:arena-settings-changed', loadSettings);
+    };
+  }, []);
+
+  const visibleNavLinks = navLinks.filter((link) => {
+    if (link.path === '/food') return arenaSettings.foodEnabled;
+    if (link.path === '/events') return arenaSettings.eventsEnabled;
+    if (link.path === '/subscription') return arenaSettings.subscriptionEnabled || arenaSettings.walletEnabled;
+    if (link.path === '/my-subscription') return arenaSettings.subscriptionEnabled || arenaSettings.walletEnabled;
+    return true;
+  });
 
   const slotLockExpiry = useAppSelector((state) => state.booking.slotLockExpiry);
 
@@ -196,7 +224,7 @@ export default function Navbar() {
 
         {/* Desktop Links */}
         <div className="hidden min-w-0 items-center gap-2 lg:flex xl:gap-4 2xl:gap-6">
-          {navLinks.map((link) => {
+          {visibleNavLinks.map((link) => {
             const isActive = pathname === link.path; // Check if active
 
             return (
@@ -250,7 +278,7 @@ export default function Navbar() {
             className="fixed top-0 left-0 w-full h-screen bg-black/95 backdrop-blur-2xl flex flex-col items-center justify-center p-8 gap-8 lg:hidden z-40"
           >
             <div className="flex flex-col items-center gap-6 w-full max-w-sm mt-10">
-              {navLinks.map((link) => {
+              {visibleNavLinks.map((link) => {
                 const isActive = pathname === link.path; // Check if active
 
                 return (

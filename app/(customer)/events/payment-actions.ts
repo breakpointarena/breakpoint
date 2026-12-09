@@ -8,6 +8,7 @@ import type { EventRegistrationQuote } from '@/lib/payments/quote'
 import { verifyAndFulfilPayment, type CheckoutResponse } from '@/lib/payments/verify'
 import { getRazorpayKeyId, isRazorpayConfigured, describeRazorpayConfig } from '@/lib/razorpay/client'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { getArenaSettings } from '@/lib/settings/server'
 
 export interface EventRegistrationOrderResult {
   success: boolean
@@ -33,6 +34,11 @@ type RegistrationInput = {
 
 export async function createEventRegistrationOrder(input: RegistrationInput): Promise<EventRegistrationOrderResult> {
   try {
+    const arenaSettings = await getArenaSettings()
+    if (!arenaSettings.eventsEnabled) {
+      return { success: false, error: 'Events are currently unavailable.' }
+    }
+
     const auth = await requireVerifiedPhone(input.phone)
     if (!auth.ok) return { success: false, error: auth.error, verificationRequired: true }
 

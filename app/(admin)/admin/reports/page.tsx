@@ -9,12 +9,14 @@ import { Label } from "@/components/ui/label";
 import { Calendar } from "@/components/ui/calendar";
 import {
   IndianRupee, TrendingUp, ShoppingBag, Gamepad2,
-  UtensilsCrossed, BarChart3, CalendarDays, CalendarRange, ReceiptIndianRupee, ShieldAlert, WalletCards, BadgePercent, Trophy
-, Ban } from "lucide-react";
+  UtensilsCrossed, BarChart3, CalendarDays, CalendarRange, ReceiptIndianRupee, ShieldAlert, WalletCards, BadgePercent, Trophy, Percent,
+  Ban
+} from "lucide-react";
 import { toast } from "sonner";
 import {
   getDashboardSummary,
   getFoodReports,
+  getAccessoriesReports,
   getDeviceReports,
   getRevenueReports,
   getMonthlyRevenueReports,
@@ -28,6 +30,8 @@ import { MonthlyAnalyticsTab } from "@/components/admin/reports/MonthlyAnalytics
 import { CountUp, CurrencyCountUp } from "@/components/shared/CountUp";
 import { roundToTwo, formatCurrency } from "@/lib/currency";
 import { checkReportsAccess } from "@/lib/auth/roles";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 import {
   formatLocalDate,
   parseLocalDate,
@@ -38,7 +42,8 @@ import {
 export default function AdminReportsPage() {
   const router = useRouter();
   const [hasAccess, setHasAccess] = useState<boolean | null>(null);
-  const [activeTab, setActiveTab] = useState<"overview" | "food" | "device" | "revenue" | "monthly" | "expenses" | "profit">("overview");
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+  const [activeTab, setActiveTab] = useState<"overview" | "accessories" | "food" | "device" | "revenue" | "monthly" | "expenses" | "profit">("overview");
   const [loading, setLoading] = useState(true);
 
   // Initialize with current month dates
@@ -105,6 +110,9 @@ export default function AdminReportsPage() {
   // Food data
   const [foodData, setFoodData] = useState<any>(null);
 
+  // Accessories data
+  const [accessoriesData, setAccessoriesData] = useState<any>(null);
+
   // Device data
   const [deviceData, setDeviceData] = useState<any>(null);
 
@@ -112,7 +120,7 @@ export default function AdminReportsPage() {
   const [revenueData, setRevenueData] = useState<any>(null);
   const [monthlyData, setMonthlyData] = useState<any>(null);
 
-  // Check access on mount
+  // Check access and module flags on mount
   useEffect(() => {
     checkReportsAccess().then((access) => {
       setHasAccess(access);
@@ -126,7 +134,27 @@ export default function AdminReportsPage() {
         }, 2000);
       }
     });
+    const loadSettings = () => {
+      getArenaSettingsAction()
+        .then((res) => {
+          if (res.success) setArenaSettings(res.settings);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
   }, [router]);
+
+  useEffect(() => {
+    if (activeTab === "food" && !arenaSettings.foodEnabled) {
+      setActiveTab("overview");
+    } else if (activeTab === "accessories" && !arenaSettings.accessoriesEnabled) {
+      setActiveTab("overview");
+    } else if (activeTab === "expenses" && !arenaSettings.expensesEnabled) {
+      setActiveTab("overview");
+    }
+  }, [activeTab, arenaSettings.foodEnabled, arenaSettings.accessoriesEnabled, arenaSettings.expensesEnabled]);
 
   /**
    * One effect for every input the report query actually depends on.
@@ -165,6 +193,11 @@ export default function AdminReportsPage() {
         const result = await getFoodReports(filters);
         if (result.success) {
           setFoodData(result);
+        }
+      } else if (activeTab === "accessories") {
+        const result = await getAccessoriesReports(filters);
+        if (result.success) {
+          setAccessoriesData(result);
         }
       } else if (activeTab === "device") {
         const result = await getDeviceReports(filters);
@@ -274,13 +307,12 @@ export default function AdminReportsPage() {
   const tabs = [
     { id: "overview", label: "Overview", icon: BarChart3 },
     { id: "profit", label: "Profit & Loss", icon: TrendingUp },
-    { id: "food", label: "Food Reports", icon: UtensilsCrossed },
-    { id: "device", label: "Device Reports", icon: Gamepad2 },
-    { id: "revenue", label: "Revenue Reports", icon: IndianRupee },
-    { id: "monthly", label: "Monthly Analytics", icon: CalendarRange },
-    // Receipt draws a dollar sign inside the receipt outline; the rupee variant
-    // is the same outline with ₹ in it.
-    { id: "expenses", label: "Expenses", icon: ReceiptIndianRupee }
+    ...(arenaSettings.foodEnabled ? [{ id: "food", label: "Food", icon: UtensilsCrossed }] : []),
+    ...(arenaSettings.accessoriesEnabled ? [{ id: "accessories", label: "Accessories", icon: ShoppingBag }] : []),
+    { id: "device", label: "Devices", icon: Gamepad2 },
+    { id: "revenue", label: "Revenue", icon: IndianRupee },
+    ...(arenaSettings.expensesEnabled ? [{ id: "expenses", label: "Expenses", icon: ReceiptIndianRupee }] : []),
+    { id: "monthly", label: "Monthly", icon: CalendarRange },
   ];
 
   // Show loading while checking access
@@ -525,24 +557,35 @@ export default function AdminReportsPage() {
         )}
       </Card>}
 
-      {/* Tabs */}
-      <div className="flex gap-2 border-b border-[#27272a] overflow-x-auto">
-        {tabs.map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-4 py-3 text-xs font-black uppercase tracking-wider transition-all whitespace-nowrap ${activeTab === tab.id
-                ? "text-primary border-b-2 border-primary"
-                : "text-secondary-content hover:text-zinc-300"
+      {/* Report Section Switcher */}
+      <div
+        role="tablist"
+        aria-label="Report sections"
+        className="bg-[var(--surface)] border border-[#27272a] rounded-xl p-1.5"
+      >
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:flex lg:flex-wrap gap-1.5">
+          {tabs.map((tab) => {
+            const Icon = tab.icon;
+            const isActive = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={isActive}
+                onClick={() => setActiveTab(tab.id as any)}
+                className={`lg:flex-1 lg:min-w-[104px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-lg text-xs font-black uppercase tracking-wider transition-all whitespace-nowrap ${
+                  isActive
+                    ? "bg-gradient-primary text-[var(--button-text)] shadow-[0_0_15px_rgba(255,193,7,0.18)]"
+                    : "text-secondary-content hover:text-white hover:bg-white/[0.04]"
                 }`}
-            >
-              <Icon className="h-4 w-4" />
-              {tab.label}
-            </button>
-          );
-        })}
+              >
+                <Icon className="h-4 w-4 flex-shrink-0" />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
       </div>
 
       {/* Content */}
@@ -589,54 +632,62 @@ export default function AdminReportsPage() {
                   </div>
                 </Card>
 
-                <Card className="bg-gradient-to-br from-amber-500/10 to-amber-600/5 border-amber-500/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs font-black uppercase text-amber-500/70 mb-1 leading-tight">
-                        <span className="block">Food</span>
-                        <span className="block">Revenue</span>
-                      </p>
-                      <h3 className="text-2xl font-black text-white">
-                        <CurrencyCountUp amount={overviewData.foodRevenue} duration={1300} />
-                      </h3>
+                {arenaSettings.foodEnabled && (
+                  <Card className="bg-gradient-to-br from-amber-500/10 to-amber-600/5 border-amber-500/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="text-xs font-black uppercase text-amber-500/70 mb-1 leading-tight">
+                          <span className="block">Food</span>
+                          <span className="block">Revenue</span>
+                        </p>
+                        <h3 className="text-2xl font-black text-white">
+                          <CurrencyCountUp amount={overviewData.foodRevenue} duration={1300} />
+                        </h3>
+                      </div>
+                      <div className="p-2 bg-amber-500/10 rounded-lg">
+                        <UtensilsCrossed className="h-5 w-5 text-amber-500" />
+                      </div>
                     </div>
-                    <div className="p-2 bg-amber-500/10 rounded-lg">
-                      <UtensilsCrossed className="h-5 w-5 text-amber-500" />
-                    </div>
-                  </div>
-                </Card>
+                  </Card>
+                )}
 
-                <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="text-xs font-black uppercase text-primary/70 mb-1 leading-tight">
-                        <span className="block">Wallet</span>
-                        <span className="block">Sales</span>
-                      </p>
-                      <h3 className="text-2xl font-black text-white">
-                        <CurrencyCountUp amount={overviewData.walletRevenue || 0} duration={1300} />
-                      </h3>
+                {arenaSettings.walletEnabled && (
+                  <Card className="bg-gradient-to-br from-primary/10 to-primary/5 border-primary/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="text-xs font-black uppercase text-primary/70 mb-1 leading-tight">
+                          <span className="block">Wallet</span>
+                          <span className="block">Sales</span>
+                        </p>
+                        <h3 className="text-2xl font-black text-white">
+                          <CurrencyCountUp amount={overviewData.walletRevenue || 0} duration={1300} />
+                        </h3>
+                      </div>
+                      <div className="rounded-lg bg-primary/10 p-2"><WalletCards className="h-5 w-5 text-primary" /></div>
                     </div>
-                    <div className="rounded-lg bg-primary/10 p-2"><WalletCards className="h-5 w-5 text-primary" /></div>
-                  </div>
-                </Card>
+                  </Card>
+                )}
 
-                <Card className="bg-gradient-to-br from-violet-500/10 to-violet-600/5 border-violet-500/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div><p className="mb-1 text-xs font-black uppercase text-violet-300/80">Snooker Accessories</p><h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.accessoryRevenue || 0} duration={1300} /></h3></div>
-                    <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300"><ShoppingBag className="h-5 w-5" /></div>
-                  </div>
-                </Card>
-
-                <Card className="bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border-emerald-500/20 p-5">
-                  <div className="flex items-start justify-between">
-                    <div>
-                      <p className="mb-1 text-xs font-black uppercase text-emerald-400/80">Event Revenue</p>
-                      <h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.eventRevenue || 0} duration={1300} /></h3>
+                {arenaSettings.accessoriesEnabled && (
+                  <Card className="bg-gradient-to-br from-violet-500/10 to-violet-600/5 border-violet-500/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div><p className="mb-1 text-xs font-black uppercase text-violet-300/80">Snooker Accessories</p><h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.accessoryRevenue || 0} duration={1300} /></h3></div>
+                      <div className="rounded-lg bg-violet-500/10 p-2 text-violet-300"><ShoppingBag className="h-5 w-5" /></div>
                     </div>
-                    <div className="rounded-lg bg-emerald-500/10 p-2"><Trophy className="h-5 w-5 text-emerald-400" /></div>
-                  </div>
-                </Card>
+                  </Card>
+                )}
+
+                {arenaSettings.eventsEnabled && (
+                  <Card className="bg-gradient-to-br from-emerald-500/10 to-emerald-600/5 border-emerald-500/20 p-5">
+                    <div className="flex items-start justify-between">
+                      <div>
+                        <p className="mb-1 text-xs font-black uppercase text-emerald-400/80">Event Revenue</p>
+                        <h3 className="text-2xl font-black text-white"><CurrencyCountUp amount={overviewData.eventRevenue || 0} duration={1300} /></h3>
+                      </div>
+                      <div className="rounded-lg bg-emerald-500/10 p-2"><Trophy className="h-5 w-5 text-emerald-400" /></div>
+                    </div>
+                  </Card>
+                )}
 
                 <Card className="bg-gradient-to-br from-amber-500/10 to-orange-600/5 border-amber-500/20 p-5">
                   <div className="flex items-start justify-between">
@@ -672,20 +723,39 @@ export default function AdminReportsPage() {
 
               {/* Additional Stats */}
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-                <Card className="bg-[var(--surface)] hover:border-primary border-1 p-5 hover:-translate-y-1">
-                  <div className="flex items-center justify-between mb-2">
-                    <p className="text-label text-muted-content">
-                      Food Orders
+                {arenaSettings.foodEnabled && (
+                  <Card className="bg-[var(--surface)] hover:border-primary border-1 p-5 hover:-translate-y-1">
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-label text-muted-content">
+                        Food Orders
+                      </p>
+                      <ShoppingBag className="h-4 w-4 text-muted-content" />
+                    </div>
+                    <h4 className="text-xl font-black text-primary">
+                      <CountUp end={overviewData.totalFoodOrders} duration={900} />
+                    </h4>
+                    <p className="text-xs text-data-placeholder mt-1">
+                      <CountUp end={overviewData.totalItemsSold} duration={1000} /> items sold
                     </p>
-                    <ShoppingBag className="h-4 w-4 text-muted-content" />
-                  </div>
-                  <h4 className="text-xl font-black text-primary">
-                    <CountUp end={overviewData.totalFoodOrders} duration={900} />
-                  </h4>
-                  <p className="text-xs text-data-placeholder mt-1">
-                    <CountUp end={overviewData.totalItemsSold} duration={1000} /> items sold
-                  </p>
-                </Card>
+                  </Card>
+                )}
+
+                {arenaSettings.accessoriesEnabled && (
+                  <Card className="bg-[var(--surface)] hover:border-primary border-1 p-5 hover:-translate-y-1">
+                    <div className="flex items-center justify-between mb-2">
+                      <p className="text-label text-muted-content">
+                        Accessory Sales
+                      </p>
+                      <ShoppingBag className="h-4 w-4 text-violet-300" />
+                    </div>
+                    <h4 className="text-xl font-black text-violet-300">
+                      <CountUp end={overviewData.totalAccessorySales || 0} duration={900} />
+                    </h4>
+                    <p className="text-xs text-data-placeholder mt-1">
+                      <CountUp end={overviewData.totalAccessoryItemsSold || 0} duration={1000} /> items sold
+                    </p>
+                  </Card>
+                )}
 
                 <Card className="bg-[var(--surface)] p-5 hover:border-primary border-1 hover:-translate-y-1">
                   <div className="flex items-center justify-between mb-2">
@@ -935,6 +1005,467 @@ export default function AdminReportsPage() {
             </div>
           )}
 
+          {/* Accessories Reports Tab */}
+          {activeTab === "accessories" && arenaSettings.accessoriesEnabled && accessoriesData && (
+            <div className="space-y-6">
+              {/* Accessories Summary */}
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+                <Card className="bg-gradient-to-br from-violet-500/10 to-purple-600/5 border-violet-500/20 p-6 hover:-translate-y-1 transition-all">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs font-black uppercase text-violet-300/80 mb-2">
+                        Total Revenue
+                      </p>
+                      <h3 className="text-2xl font-black text-white">
+                        <CurrencyCountUp amount={accessoriesData.summary.totalRevenue} duration={1300} />
+                      </h3>
+                    </div>
+                    <div className="p-2 bg-violet-500/10 rounded-lg">
+                      <IndianRupee className="h-5 w-5 text-violet-300" />
+                    </div>
+                  </div>
+                </Card>
+
+                <Card className="bg-gradient-to-br from-green-500/10 to-green-600/5 border-green-500/20 p-6 hover:-translate-y-1 transition-all">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs font-black uppercase text-green-500/70 mb-2">
+                        Items Sold
+                      </p>
+                      <h3 className="text-2xl font-black text-white">
+                        <CountUp end={accessoriesData.summary.totalItemsSold} duration={1000} />
+                      </h3>
+                    </div>
+                    <div className="p-2 bg-green-500/10 rounded-lg">
+                      <ShoppingBag className="h-5 w-5 text-green-500" />
+                    </div>
+                  </div>
+                </Card>
+
+                <Card className="bg-gradient-to-br from-blue-500/10 to-blue-600/5 border-blue-500/20 p-6 hover:-translate-y-1 transition-all">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs font-black uppercase text-blue-500/70 mb-2">
+                        Total Sales
+                      </p>
+                      <h3 className="text-2xl font-black text-white">
+                        <CountUp end={accessoriesData.summary.totalSales} duration={1000} />
+                      </h3>
+                    </div>
+                    <div className="p-2 bg-blue-500/10 rounded-lg">
+                      <ReceiptIndianRupee className="h-5 w-5 text-blue-500" />
+                    </div>
+                  </div>
+                </Card>
+
+                <Card className="bg-gradient-to-br from-amber-500/10 to-orange-600/5 border-amber-500/20 p-6 hover:-translate-y-1 transition-all">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs font-black uppercase text-amber-500/70 mb-2">
+                        Avg Sale Value
+                      </p>
+                      <h3 className="text-2xl font-black text-white">
+                        <CurrencyCountUp amount={accessoriesData.summary.averageOrderValue} duration={1100} />
+                      </h3>
+                    </div>
+                    <div className="p-2 bg-amber-500/10 rounded-lg">
+                      <TrendingUp className="h-5 w-5 text-amber-500" />
+                    </div>
+                  </div>
+                </Card>
+              </div>
+
+              {/* Profitability Summary (Inventory Rate) */}
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <Card className="bg-[var(--surface)] border-[#27272a] p-6 hover:-translate-y-1 transition-all">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs font-black uppercase text-secondary-content mb-2">
+                        Inventory Cost
+                      </p>
+                      <h3 className="text-2xl font-black text-white">
+                        <CurrencyCountUp amount={accessoriesData.summary.totalCost || 0} duration={1100} />
+                      </h3>
+                      <p className="text-xs text-data-placeholder mt-1">
+                        {accessoriesData.summary.missingInventoryRateCount > 0
+                          ? `${accessoriesData.summary.missingInventoryRateCount} line(s) with ₹0 inv. rate`
+                          : "Based on product inventory rates"}
+                      </p>
+                    </div>
+                    <div className="p-2 bg-zinc-800/70 rounded-lg">
+                      <ShoppingBag className="h-5 w-5 text-zinc-300" />
+                    </div>
+                  </div>
+                </Card>
+
+                <Card
+                  className={`bg-gradient-to-br ${
+                    (accessoriesData.summary.totalProfit || 0) >= 0
+                      ? "from-emerald-500/10 to-emerald-600/5 border-emerald-500/20"
+                      : "from-red-500/10 to-red-600/5 border-red-500/20"
+                  } p-6 hover:-translate-y-1 transition-all`}
+                >
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p
+                        className={`text-xs font-black uppercase mb-2 ${
+                          (accessoriesData.summary.totalProfit || 0) >= 0
+                            ? "text-emerald-400/80"
+                            : "text-red-400/80"
+                        }`}
+                      >
+                        Gross Profit
+                      </p>
+                      <h3
+                        className={`text-2xl font-black ${
+                          (accessoriesData.summary.totalProfit || 0) >= 0
+                            ? "text-emerald-400"
+                            : "text-red-400"
+                        }`}
+                      >
+                        {(accessoriesData.summary.totalProfit || 0) < 0 ? "-" : ""}
+                        <CurrencyCountUp
+                          amount={Math.abs(accessoriesData.summary.totalProfit || 0)}
+                          duration={1200}
+                        />
+                      </h3>
+                      <p className="text-xs text-data-placeholder mt-1">
+                        {accessoriesData.summary.outstandingAmount > 0
+                          ? `Expected after dues: ₹${formatCurrency(accessoriesData.summary.projectedProfit || 0)}`
+                          : "Collected revenue − inventory cost"}
+                      </p>
+                    </div>
+                    <div
+                      className={`p-2 rounded-lg ${
+                        (accessoriesData.summary.totalProfit || 0) >= 0
+                          ? "bg-emerald-500/10"
+                          : "bg-red-500/10"
+                      }`}
+                    >
+                      <TrendingUp
+                        className={`h-5 w-5 ${
+                          (accessoriesData.summary.totalProfit || 0) >= 0
+                            ? "text-emerald-400"
+                            : "text-red-400"
+                        }`}
+                      />
+                    </div>
+                  </div>
+                </Card>
+
+                <Card className="bg-gradient-to-br from-purple-500/10 to-fuchsia-600/5 border-purple-500/20 p-6 hover:-translate-y-1 transition-all">
+                  <div className="flex items-start justify-between">
+                    <div>
+                      <p className="text-xs font-black uppercase text-purple-300/80 mb-2">
+                        Profit Percentage
+                      </p>
+                      <h3 className="text-2xl font-black text-white">
+                        <CountUp
+                          end={accessoriesData.summary.profitMarginPercent || 0}
+                          duration={1100}
+                          decimals={1}
+                          suffix="%"
+                        />
+                      </h3>
+                      <p className="text-xs text-data-placeholder mt-1">
+                        {(accessoriesData.summary.totalCost || 0) > 0
+                          ? `Margin on revenue • Markup: ${(accessoriesData.summary.markupPercent || 0).toFixed(1)}%`
+                          : "Profit margin on collected revenue"}
+                      </p>
+                    </div>
+                    <div className="p-2 bg-purple-500/10 rounded-lg">
+                      <Percent className="h-5 w-5 text-purple-300" />
+                    </div>
+                  </div>
+                </Card>
+              </div>
+
+              {/* Channel Split & Settlements */}
+              <Card className="bg-[var(--surface)] border-[#27272a] p-6">
+                <div className="flex items-center justify-between gap-4 mb-5">
+                  <div>
+                    <h3 className="text-sm font-black uppercase text-white">Revenue by Sales Channel</h3>
+                    <p className="mt-1 text-xs text-secondary-content">
+                      Direct snooker shop sales and accessories billed inside bookings
+                    </p>
+                  </div>
+                  <ShoppingBag className="h-5 w-5 text-violet-300" />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+                  <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-4">
+                    <p className="text-xs font-bold uppercase tracking-wide text-violet-300">Direct Shop Sales</p>
+                    <p className="mt-2 text-2xl font-black text-white">
+                      <CurrencyCountUp amount={accessoriesData.summary.directRevenue || 0} duration={1000} />
+                    </p>
+                    <p className="mt-1 text-xs text-secondary-content">
+                      <CountUp end={accessoriesData.summary.directSalesCount || 0} duration={800} /> sales •{" "}
+                      <CountUp end={accessoriesData.summary.directItemsSold || 0} duration={800} /> items
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-blue-500/20 bg-blue-500/5 p-4">
+                    <p className="text-xs font-bold uppercase tracking-wide text-blue-400">Booking Add-Ons</p>
+                    <p className="mt-2 text-2xl font-black text-white">
+                      <CurrencyCountUp amount={accessoriesData.summary.bookingRevenue || 0} duration={1000} />
+                    </p>
+                    <p className="mt-1 text-xs text-secondary-content">
+                      <CountUp end={accessoriesData.summary.bookingSalesCount || 0} duration={800} /> bookings •{" "}
+                      <CountUp end={accessoriesData.summary.bookingItemsSold || 0} duration={800} /> items
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-amber-500/20 bg-amber-500/5 p-4">
+                    <p className="text-xs font-bold uppercase tracking-wide text-amber-400">Discounts Given</p>
+                    <p className="mt-2 text-2xl font-black text-white">
+                      <CurrencyCountUp amount={accessoriesData.summary.totalDiscountsGiven || 0} duration={1000} />
+                    </p>
+                    <p className="mt-1 text-xs text-secondary-content">
+                      Shop & booking discounts
+                    </p>
+                  </div>
+                  <div className="rounded-xl border border-red-500/20 bg-red-500/5 p-4">
+                    <p className="text-xs font-bold uppercase tracking-wide text-red-400">Amount Due</p>
+                    <p className="mt-2 text-2xl font-black text-white">
+                      <CurrencyCountUp amount={accessoriesData.summary.outstandingAmount || 0} duration={1000} />
+                    </p>
+                    <p className="mt-1 text-xs text-secondary-content">
+                      Paid {accessoriesData.summary.paidCount || 0} • Partial {accessoriesData.summary.partialCount || 0} • Unpaid {accessoriesData.summary.unpaidCount || 0}
+                    </p>
+                  </div>
+                </div>
+              </Card>
+
+              {/* Category Breakdown */}
+              <Card className="bg-[var(--surface)] border-[#27272a] p-6">
+                <div className="flex items-center gap-2 mb-6">
+                  <div className="p-2 bg-violet-500/10 rounded-lg">
+                    <ShoppingBag className="h-5 w-5 text-violet-300" />
+                  </div>
+                  <h3 className="text-sm font-black uppercase text-white">
+                    Category Breakdown
+                  </h3>
+                </div>
+                {accessoriesData.categoryBreakdown.length === 0 ? (
+                  <p className="text-sm text-secondary-content py-6 text-center">
+                    No accessory sales recorded in this date range.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {accessoriesData.categoryBreakdown.map((category: any, index: number) => {
+                      const colors = [
+                        { bg: 'from-violet-500/10 to-purple-500/5', border: 'border-violet-500/20', text: 'text-violet-300' },
+                        { bg: 'from-green-500/10 to-emerald-500/5', border: 'border-green-500/20', text: 'text-green-400' },
+                        { bg: 'from-blue-500/10 to-cyan-500/5', border: 'border-blue-500/20', text: 'text-blue-400' },
+                        { bg: 'from-amber-500/10 to-orange-500/5', border: 'border-amber-500/20', text: 'text-amber-400' },
+                      ];
+                      const color = colors[index % colors.length];
+                      const totalRev = Number(accessoriesData.summary.totalRevenue || 0);
+                      const pct = totalRev > 0 ? (category.totalRevenue / totalRev) * 100 : 0;
+                      return (
+                        <div
+                          key={category.category}
+                          className={`flex items-center justify-between p-4 bg-gradient-to-r ${color.bg} border ${color.border} rounded-xl hover:scale-[1.01] transition-all`}
+                        >
+                          <div>
+                            <p className={`text-sm font-black ${color.text}`}>
+                              {category.category}
+                            </p>
+                            <p className="text-xs text-secondary-content mt-1">
+                              <CountUp end={category.totalQuantity} duration={800} /> items • <CountUp end={category.itemCount} duration={800} /> unique • Inv. Cost: ₹{formatCurrency(category.totalCost || 0)} • Profit: ₹{formatCurrency(category.totalProfit || 0)}
+                            </p>
+                          </div>
+                          <div className="text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-black ${
+                                  (category.profitMarginPercent || 0) >= 0
+                                    ? "bg-emerald-500/15 text-emerald-400"
+                                    : "bg-red-500/15 text-red-400"
+                                }`}
+                              >
+                                {(category.profitMarginPercent || 0).toFixed(1)}% profit
+                              </span>
+                              <p className="text-lg font-black text-white">
+                                <CurrencyCountUp amount={category.totalRevenue} duration={1100} />
+                              </p>
+                            </div>
+                            <p className="text-xs text-secondary-content uppercase mt-1">
+                              <CountUp end={pct} duration={900} decimals={1} suffix="% of total" />
+                              {(category.totalCost || 0) > 0 ? ` • Markup ${(category.markupPercent || 0).toFixed(1)}%` : ""}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+
+              {/* Top Selling Accessories */}
+              <Card className="bg-[var(--surface)] border-[#27272a] p-6">
+                <div className="flex items-center gap-2 mb-6">
+                  <div className="p-2 bg-primary/10 rounded-lg">
+                    <TrendingUp className="h-5 w-5 text-primary" />
+                  </div>
+                  <h3 className="text-sm font-black uppercase text-white">
+                    Top Selling Accessories
+                  </h3>
+                </div>
+                {accessoriesData.topItems.length === 0 ? (
+                  <p className="text-sm text-secondary-content py-6 text-center">
+                    No accessory items sold in this date range.
+                  </p>
+                ) : (
+                  <div className="space-y-3">
+                    {accessoriesData.topItems.map((item: any, idx: number) => {
+                      const rankColors = [
+                        'bg-gradient-to-br from-yellow-500 to-yellow-600 text-yellow-900',
+                        'bg-gradient-to-br from-zinc-300 to-zinc-400 text-zinc-900',
+                        'bg-gradient-to-br from-amber-600 to-amber-700 text-amber-950',
+                        'bg-gradient-to-br from-primary to-primary/80 text-white'
+                      ];
+                      const rankColor = idx < 3 ? rankColors[idx] : rankColors[3];
+
+                      return (
+                        <div
+                          key={item.itemName}
+                          className="flex items-center justify-between p-4 bg-gradient-to-r from-[var(--background)] to-[var(--background)]/50 border border-zinc-800 rounded-xl hover:border-primary/30 hover:scale-[1.01] transition-all"
+                        >
+                          <div className="flex items-center gap-4">
+                            <div className={`w-10 h-10 rounded-xl ${rankColor} flex items-center justify-center text-sm font-black shadow-lg`}>
+                              {idx + 1}
+                            </div>
+                            <div>
+                              <p className="text-sm font-black text-white">{item.itemName}</p>
+                              <p className="text-xs text-secondary-content mt-1">
+                                {item.category} • <CountUp end={item.totalQuantity} duration={800} /> sold
+                                {item.directQuantity > 0 ? ` (Shop: ${item.directQuantity})` : ""}
+                                {item.bookingQuantity > 0 ? ` (Booking: ${item.bookingQuantity})` : ""}
+                                {" "}• Inv. Cost: ₹{formatCurrency(item.totalCost || 0)} • Profit: ₹{formatCurrency(item.totalProfit || 0)}
+                              </p>
+                            </div>
+                          </div>
+                          <div className="text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-black ${
+                                  (item.profitMarginPercent || 0) >= 0
+                                    ? "bg-emerald-500/15 text-emerald-400"
+                                    : "bg-red-500/15 text-red-400"
+                                }`}
+                              >
+                                {(item.profitMarginPercent || 0).toFixed(1)}% profit
+                              </span>
+                              <p className="text-base font-black text-primary">
+                                <CurrencyCountUp amount={item.totalRevenue} duration={1000} />
+                              </p>
+                            </div>
+                            <p className="text-xs text-secondary-content uppercase mt-1">
+                              <CountUp end={item.orderCount} duration={800} /> sales
+                              {(item.totalCost || 0) > 0 ? ` • Markup ${(item.markupPercent || 0).toFixed(1)}%` : ""}
+                            </p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </Card>
+
+              {/* Recent Accessory Sales */}
+              <Card className="bg-[var(--surface)] border-[#27272a] p-6">
+                <div className="flex items-center justify-between gap-4 mb-5">
+                  <h3 className="text-sm font-black uppercase text-white">
+                    Recent Accessory Sales
+                  </h3>
+                  <span className="text-xs text-secondary-content">
+                    Showing latest {accessoriesData.recentSales.length}
+                  </span>
+                </div>
+                {accessoriesData.recentSales.length === 0 ? (
+                  <p className="text-sm text-secondary-content py-6 text-center">
+                    No accessory transactions in this date range.
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left text-xs">
+                      <thead>
+                        <tr className="border-b border-zinc-800 text-secondary-content uppercase tracking-wider">
+                          <th className="py-3 pr-4 font-bold">Ref / Source</th>
+                          <th className="py-3 pr-4 font-bold">Item</th>
+                          <th className="py-3 pr-4 font-bold">Customer</th>
+                          <th className="py-3 pr-4 font-bold">Qty</th>
+                          <th className="py-3 pr-4 font-bold">Inv. Cost</th>
+                          <th className="py-3 pr-4 font-bold">Collected / Total</th>
+                          <th className="py-3 pr-4 font-bold">Profit %</th>
+                          <th className="py-3 pr-4 font-bold">Status</th>
+                          <th className="py-3 font-bold text-right">Date</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-zinc-800/70">
+                        {accessoriesData.recentSales.map((sale: any) => (
+                          <tr key={`${sale.source}-${sale.id}`} className="hover:bg-white/[0.02]">
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <div className="font-mono font-bold text-white">{sale.saleNumber}</div>
+                              <span
+                                className={`inline-block mt-0.5 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded ${
+                                  sale.source === "shop"
+                                    ? "bg-violet-500/15 text-violet-300"
+                                    : "bg-blue-500/15 text-blue-300"
+                                }`}
+                              >
+                                {sale.source === "shop" ? "Shop" : "Booking"}
+                              </span>
+                            </td>
+                            <td className="py-3 pr-4">
+                              <div className="font-bold text-white">{sale.itemName}</div>
+                              <div className="text-secondary-content">{sale.category}</div>
+                            </td>
+                            <td className="py-3 pr-4 text-zinc-300">{sale.customerName}</td>
+                            <td className="py-3 pr-4 font-bold text-white">{sale.quantity}</td>
+                            <td className="py-3 pr-4 whitespace-nowrap text-zinc-300">
+                              ₹{formatCurrency(sale.inventoryCost || 0)}
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <span className="font-black text-white">₹{formatCurrency(sale.paidAmount)}</span>
+                              <span className="text-secondary-content"> / ₹{formatCurrency(sale.totalAmount)}</span>
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <div
+                                className={`font-black ${
+                                  (sale.profitMarginPercent || 0) >= 0 ? "text-emerald-400" : "text-red-400"
+                                }`}
+                              >
+                                {(sale.profitMarginPercent || 0).toFixed(1)}%
+                              </div>
+                              <div className="text-[11px] text-secondary-content">
+                                ₹{formatCurrency(sale.profitAmount || 0)}
+                              </div>
+                            </td>
+                            <td className="py-3 pr-4 whitespace-nowrap">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[10px] font-black uppercase ${
+                                  sale.paymentStatus === "paid"
+                                    ? "bg-green-500/15 text-green-400"
+                                    : sale.paymentStatus === "partial"
+                                      ? "bg-blue-500/15 text-blue-400"
+                                      : "bg-red-500/15 text-red-400"
+                                }`}
+                              >
+                                {sale.paymentStatus}
+                              </span>
+                            </td>
+                            <td className="py-3 text-right font-mono text-secondary-content whitespace-nowrap">
+                              {sale.saleDate || "-"}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </Card>
+            </div>
+          )}
+
           {/* Device Reports Tab */}
           {activeTab === "device" && deviceData && (
             <div className="space-y-6">
@@ -1100,19 +1631,25 @@ export default function AdminReportsPage() {
                         <CurrencyCountUp amount={revenueData.summary.deviceRevenue} duration={1200} />
                       </span>
                     </div>
-                    <div className="flex justify-between">
-                      <span className="text-data-placeholder">Food Revenue:</span>
-                      <span className="font-bold text-white">
-                        <CurrencyCountUp amount={revenueData.summary.foodRevenue} duration={1200} />
-                      </span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-data-placeholder">Wallet Credit Sales:</span>
-                      <span className="font-bold text-white">
-                        <CurrencyCountUp amount={revenueData.summary.walletRevenue || 0} duration={1200} />
-                      </span>
-                    </div>
-                    <div className="flex justify-between"><span className="text-data-placeholder">Snooker Accessories:</span><span className="font-bold text-white"><CurrencyCountUp amount={revenueData.summary.accessoryRevenue || 0} duration={1200} /></span></div>
+                    {arenaSettings.foodEnabled && (
+                      <div className="flex justify-between">
+                        <span className="text-data-placeholder">Food Revenue:</span>
+                        <span className="font-bold text-white">
+                          <CurrencyCountUp amount={revenueData.summary.foodRevenue} duration={1200} />
+                        </span>
+                      </div>
+                    )}
+                    {arenaSettings.walletEnabled && (
+                      <div className="flex justify-between">
+                        <span className="text-data-placeholder">Wallet Credit Sales:</span>
+                        <span className="font-bold text-white">
+                          <CurrencyCountUp amount={revenueData.summary.walletRevenue || 0} duration={1200} />
+                        </span>
+                      </div>
+                    )}
+                    {arenaSettings.accessoriesEnabled && (
+                      <div className="flex justify-between"><span className="text-data-placeholder">Snooker Accessories:</span><span className="font-bold text-white"><CurrencyCountUp amount={revenueData.summary.accessoryRevenue || 0} duration={1200} /></span></div>
+                    )}
                   </div>
                 </Card>
 
@@ -1213,45 +1750,53 @@ export default function AdminReportsPage() {
                         />
                       </div>
                     </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Wallet Credits</span>
-                        <span className="text-sm font-black text-primary">
-                          <CountUp end={revenueData.summary.walletRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" />
-                        </span>
+                    {arenaSettings.walletEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Wallet Credits</span>
+                          <span className="text-sm font-black text-primary">
+                            <CountUp end={revenueData.summary.walletRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" />
+                          </span>
+                        </div>
+                        <div className="w-full bg-zinc-900 rounded-full h-2">
+                          <div className="bg-primary h-2 rounded-full transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.walletRevenuePercentage || 0}%` }} />
+                        </div>
                       </div>
-                      <div className="w-full bg-zinc-900 rounded-full h-2">
-                        <div className="bg-primary h-2 rounded-full transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.walletRevenuePercentage || 0}%` }} />
+                    )}
+                    {arenaSettings.foodEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Food</span>
+                          <span className="text-sm font-black text-amber-500">
+                            <CountUp end={revenueData.summary.foodRevenuePercentage} duration={1000} decimals={1} suffix="%" />
+                          </span>
+                        </div>
+                        <div className="w-full bg-zinc-900 rounded-full h-2">
+                          <div
+                            className="bg-amber-500 h-2 rounded-full transition-all duration-[1500ms] ease-out"
+                            style={{ width: `${revenueData.summary.foodRevenuePercentage}%` }}
+                          />
+                        </div>
                       </div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Food</span>
-                        <span className="text-sm font-black text-amber-500">
-                          <CountUp end={revenueData.summary.foodRevenuePercentage} duration={1000} decimals={1} suffix="%" />
-                        </span>
+                    )}
+                    {arenaSettings.eventsEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Events</span>
+                          <span className="text-sm font-black text-emerald-400"><CountUp end={revenueData.summary.eventRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
+                        </div>
+                        <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${revenueData.summary.eventRevenuePercentage || 0}%` }} /></div>
                       </div>
-                      <div className="w-full bg-zinc-900 rounded-full h-2">
-                        <div
-                          className="bg-amber-500 h-2 rounded-full transition-all duration-[1500ms] ease-out"
-                          style={{ width: `${revenueData.summary.foodRevenuePercentage}%` }}
-                        />
+                    )}
+                    {arenaSettings.accessoriesEnabled && (
+                      <div>
+                        <div className="flex justify-between items-center mb-1">
+                          <span className="text-xs text-data-placeholder">Snooker Accessories</span>
+                          <span className="text-sm font-black text-violet-300"><CountUp end={revenueData.summary.accessoryRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
+                        </div>
+                        <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.accessoryRevenuePercentage || 0}%` }} /></div>
                       </div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Events</span>
-                        <span className="text-sm font-black text-emerald-400"><CountUp end={revenueData.summary.eventRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
-                      </div>
-                      <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-emerald-500" style={{ width: `${revenueData.summary.eventRevenuePercentage || 0}%` }} /></div>
-                    </div>
-                    <div>
-                      <div className="flex justify-between items-center mb-1">
-                        <span className="text-xs text-data-placeholder">Snooker Accessories</span>
-                        <span className="text-sm font-black text-violet-300"><CountUp end={revenueData.summary.accessoryRevenuePercentage || 0} duration={1000} decimals={1} suffix="%" /></span>
-                      </div>
-                      <div className="w-full rounded-full bg-zinc-900 h-2"><div className="h-2 rounded-full bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${revenueData.summary.accessoryRevenuePercentage || 0}%` }} /></div>
-                    </div>
+                    )}
                   </div>
                 </Card>
               </div>
@@ -1262,7 +1807,14 @@ export default function AdminReportsPage() {
                   Revenue by Source
                 </h3>
                 <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
-                  {revenueData.sourceBreakdown.map((source: any) => (
+                  {revenueData.sourceBreakdown
+                    .filter((source: any) => {
+                      if (source.source === "snooker_accessory_sales") return arenaSettings.accessoriesEnabled;
+                      if (source.source === "wallet_online" || source.source === "wallet_admin") return arenaSettings.walletEnabled;
+                      if (source.source === "event_registration") return arenaSettings.eventsEnabled;
+                      return true;
+                    })
+                    .map((source: any) => (
                     <div
                       key={source.source}
                       className="p-4 bg-[var(--background)] border border-[#27272a] rounded-lg"
@@ -1376,32 +1928,48 @@ export default function AdminReportsPage() {
                                 width: `${(day.deviceRevenue / day.totalRevenue) * percentage}%`
                               }}
                             />
-                            <div
-                              className="bg-amber-500 transition-all duration-[1500ms] ease-out"
-                              style={{
-                                width: `${(day.foodRevenue / day.totalRevenue) * percentage}%`
-                              }}
-                            />
-                            <div
-                              className="bg-violet-500 transition-all duration-[1500ms] ease-out"
-                              style={{ width: `${(day.walletRevenue / day.totalRevenue) * percentage}%` }}
-                            />
-                            <div className="bg-emerald-500 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.eventRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
-                            <div className="bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.accessoryRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            {arenaSettings.foodEnabled && (
+                              <div
+                                className="bg-amber-500 transition-all duration-[1500ms] ease-out"
+                                style={{
+                                  width: `${(day.foodRevenue / day.totalRevenue) * percentage}%`
+                                }}
+                              />
+                            )}
+                            {arenaSettings.walletEnabled && (
+                              <div
+                                className="bg-violet-500 transition-all duration-[1500ms] ease-out"
+                                style={{ width: `${(day.walletRevenue / day.totalRevenue) * percentage}%` }}
+                              />
+                            )}
+                            {arenaSettings.eventsEnabled && (
+                              <div className="bg-emerald-500 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.eventRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            )}
+                            {arenaSettings.accessoriesEnabled && (
+                              <div className="bg-violet-300 transition-all duration-[1500ms] ease-out" style={{ width: `${day.totalRevenue > 0 ? Math.max(0, day.accessoryRevenue || 0) / day.totalRevenue * percentage : 0}%` }} />
+                            )}
                           </div>
                         </div>
-                        <div className="flex justify-between text-xs mt-1">
+                        <div className="flex flex-wrap justify-between gap-2 text-xs mt-1">
                           <span className="text-blue-400">
                             Device: <CurrencyCountUp amount={day.deviceRevenue} duration={800} />
                           </span>
-                          <span className="text-amber-400">
-                            Food: <CurrencyCountUp amount={day.foodRevenue} duration={800} />
-                          </span>
-                          <span className="text-violet-400">
-                            Wallet: <CurrencyCountUp amount={day.walletRevenue || 0} duration={800} />
-                          </span>
-                          <span className="text-emerald-400">Events: <CurrencyCountUp amount={day.eventRevenue || 0} duration={800} /></span>
-                          <span className="text-violet-300">Accessories: <CurrencyCountUp amount={day.accessoryRevenue || 0} duration={800} /></span>
+                          {arenaSettings.foodEnabled && (
+                            <span className="text-amber-400">
+                              Food: <CurrencyCountUp amount={day.foodRevenue} duration={800} />
+                            </span>
+                          )}
+                          {arenaSettings.walletEnabled && (
+                            <span className="text-violet-400">
+                              Wallet: <CurrencyCountUp amount={day.walletRevenue || 0} duration={800} />
+                            </span>
+                          )}
+                          {arenaSettings.eventsEnabled && (
+                            <span className="text-emerald-400">Events: <CurrencyCountUp amount={day.eventRevenue || 0} duration={800} /></span>
+                          )}
+                          {arenaSettings.accessoriesEnabled && (
+                            <span className="text-violet-300">Accessories: <CurrencyCountUp amount={day.accessoryRevenue || 0} duration={800} /></span>
+                          )}
                         </div>
                       </div>
                     );
@@ -1412,32 +1980,54 @@ export default function AdminReportsPage() {
                     <div className="w-3 h-3 bg-blue-500 rounded"></div>
                     <span className="text-xs text-data-placeholder">Device</span>
                   </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-amber-500 rounded"></div>
-                    <span className="text-xs text-data-placeholder">Food</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <div className="w-3 h-3 bg-violet-500 rounded"></div>
-                    <span className="text-xs text-data-placeholder">Wallet Top-ups</span>
-                  </div>
-                  <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-emerald-500"></div><span className="text-xs text-data-placeholder">Events</span></div>
+                  {arenaSettings.foodEnabled && (
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 bg-amber-500 rounded"></div>
+                      <span className="text-xs text-data-placeholder">Food</span>
+                    </div>
+                  )}
+                  {arenaSettings.walletEnabled && (
+                    <div className="flex items-center gap-2">
+                      <div className="w-3 h-3 bg-violet-500 rounded"></div>
+                      <span className="text-xs text-data-placeholder">Wallet Top-ups</span>
+                    </div>
+                  )}
+                  {arenaSettings.eventsEnabled && (
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-emerald-500"></div><span className="text-xs text-data-placeholder">Events</span></div>
+                  )}
+                  {arenaSettings.accessoriesEnabled && (
+                    <div className="flex items-center gap-2"><div className="w-3 h-3 rounded bg-violet-300"></div><span className="text-xs text-data-placeholder">Accessories</span></div>
+                  )}
                 </div>
               </Card>
             </div>
           )}
 
-          {/* Profit & Loss Tab */}
+          {/* Monthly Analytics Tab */}
           {activeTab === "monthly" && monthlyData && (
-            <MonthlyAnalyticsTab report={monthlyData} />
+            <MonthlyAnalyticsTab
+              report={monthlyData}
+              foodEnabled={arenaSettings.foodEnabled}
+              accessoriesEnabled={arenaSettings.accessoriesEnabled}
+              walletEnabled={arenaSettings.walletEnabled}
+              eventsEnabled={arenaSettings.eventsEnabled}
+            />
           )}
 
           {/* Profit & Loss Tab */}
           {activeTab === "profit" && (
-            <ProfitTab dateFrom={dateFrom} dateTo={dateTo} />
+            <ProfitTab
+              dateFrom={dateFrom}
+              dateTo={dateTo}
+              foodEnabled={arenaSettings.foodEnabled}
+              accessoriesEnabled={arenaSettings.accessoriesEnabled}
+              expensesEnabled={arenaSettings.expensesEnabled}
+              eventsEnabled={arenaSettings.eventsEnabled}
+            />
           )}
 
           {/* Expenses Tab */}
-          {activeTab === "expenses" && (
+          {activeTab === "expenses" && arenaSettings.expensesEnabled && (
             <ExpensesTab dateFrom={dateFrom} dateTo={dateTo} />
           )}
         </>

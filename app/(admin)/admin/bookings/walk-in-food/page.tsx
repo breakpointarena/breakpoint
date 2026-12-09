@@ -38,6 +38,7 @@ import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { bookingNotificationId } from "@/lib/hooks/useAdminNotificationPolling";
 import { FOOD_CATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 
 export default function WalkInFoodOnlyPage() {
   const router = useRouter();
@@ -67,8 +68,16 @@ export default function WalkInFoodOnlyPage() {
 
   // Submission
   const [submitting, setSubmitting] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
 
   useEffect(() => {
+    getArenaSettingsAction()
+      .then((res) => {
+        if (res.success) setFoodEnabled(res.settings.foodEnabled);
+      })
+      .catch(() => {})
+      .finally(() => setSettingsLoaded(true));
     loadMenuItems();
   }, []);
 
@@ -358,6 +367,22 @@ export default function WalkInFoodOnlyPage() {
       .includes(menuSearchQuery.trim().toLowerCase());
     return matchesCategory && matchesSearch && item.quantity > 0;
   });
+
+  if (settingsLoaded && !foodEnabled) {
+    return (
+      <div className="min-h-screen bg-[#0a0a0a] p-4 md:p-8 flex items-center justify-center">
+        <Card className="bg-[#111] border-zinc-900 p-8 max-w-md w-full text-center space-y-4">
+          <h1 className="text-xl font-black text-white uppercase">Food Ordering Disabled</h1>
+          <p className="text-sm text-zinc-400">
+            Food &amp; beverage ordering is currently turned off in Arena Settings.
+          </p>
+          <Button variant="ghost" onClick={() => router.back()} className="text-zinc-300 hover:text-white">
+            Go Back
+          </Button>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#0a0a0a] p-4 md:p-8">

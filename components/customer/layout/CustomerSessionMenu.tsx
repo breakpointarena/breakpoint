@@ -11,6 +11,8 @@ import {
   subscribeToCustomerSession,
 } from "@/lib/auth/customer-session-client";
 import type { ActivePlanSummary } from "@/app/(customer)/my-subscription/action";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 
 /**
  * Who is signed in, what they are a member of, and the way out.
@@ -48,7 +50,19 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
   const [plan, setPlan] = useState<ActivePlanSummary | null>(null);
   const [signingOut, setSigningOut] = useState(false);
   const [open, setOpen] = useState(false);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
   const menuRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const loadSettings = () => {
+      getPublicArenaSettings()
+        .then((res) => setArenaSettings(res))
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
+  }, []);
 
   /**
    * Newest lookup wins.
@@ -166,7 +180,24 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
   };
 
   /** The plan block, shared by the dropdown and the mobile sheet. */
-  const planDetails = plan ? (
+  const planDetails = !arenaSettings.subscriptionEnabled ? (
+    arenaSettings.walletEnabled ? (
+      <div className="space-y-3">
+        <p className="text-[10px] font-black uppercase tracking-[0.18em] text-zinc-500">
+          Wallet
+        </p>
+        <p className="text-xs leading-relaxed text-zinc-400">
+          View your wallet balance and credit offers.
+        </p>
+        <button
+          onClick={() => go("/wallet")}
+          className="w-full rounded-xl border border-primary/60 py-2.5 text-xs font-black uppercase tracking-wider text-primary transition-colors hover:bg-primary/10"
+        >
+          My Wallet
+        </button>
+      </div>
+    ) : null
+  ) : plan ? (
     <div className="space-y-3">
       <p className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">
         Active Plan
@@ -251,14 +282,14 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
   if (compact) {
     return (
       <div className="space-y-4 rounded-2xl border border-zinc-800 bg-[#111111] p-4">
-        <span className="flex items-center gap-2 text-sm font-bold text-white">
+        <div className="flex items-center gap-2 text-sm font-bold text-white">
           <UserCheck className="h-4 w-4 text-primary" />
           <span className="min-w-0">
             <span className="block truncate">{customerName || masked}</span>
             {customerName && <span className="block text-xs font-medium text-zinc-400">{masked}</span>}
           </span>
-        </span>
-        <div className="border-t border-zinc-900 pt-4">{planDetails}</div>
+        </div>
+        {planDetails && <div className="border-t border-zinc-900 pt-4">{planDetails}</div>}
         <div className="border-t border-zinc-900 pt-4">{signOutRow}</div>
       </div>
     );
@@ -297,7 +328,7 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
             </span>
           </span>
 
-          <div className="border-t border-zinc-900 pt-4">{planDetails}</div>
+          {planDetails && <div className="border-t border-zinc-900 pt-4">{planDetails}</div>}
 
           <div className="border-t border-zinc-900 pt-4">{signOutRow}</div>
         </div>

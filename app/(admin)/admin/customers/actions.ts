@@ -6,6 +6,7 @@ import { addMonthsToDateString, arenaToday } from "@/lib/utils/dates";
 import type { AssignableSubscriptionPlan } from "@/lib/types/customers";
 import { addWalletCredits } from "@/lib/wallet/server";
 import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
 
 const fetchCachedCustomerPlanCatalog = createCachedQuery(
   async () => {
@@ -43,6 +44,10 @@ export async function addCustomerWalletCreditAction(input: {
   idempotencyKey: string;
 }) {
   const actor = await requireAdmin();
+  const arenaSettings = await getArenaSettings();
+  if (!arenaSettings.walletEnabled) {
+    return { success: false as const, error: "Wallet & Credits are disabled in Arena Settings." };
+  }
 
   const customerId = String(input.customerId || "").trim();
   const amount = Number(input.amount);

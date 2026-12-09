@@ -16,6 +16,9 @@ import { countAvailableDevicesForRange, toRequestedRange } from './availability'
 import { holdMatchesSlot, loadLiveHold } from '@/lib/bookings/slotHold'
 import { resolveHappyHour } from './happyHour'
 import { round2, deviceCharge, extraPlayersCharge, hourlyRateForPlayerCount } from './money'
+import { getArenaSettings } from '@/lib/settings/server'
+import { formatShopHoursLabel, isRangeWithinShopHours } from '@/lib/settings/arenaSettings'
+import { timeToMinutes } from './availability'
 
 const MIN_DURATION_MINUTES = 30
 const MAX_DURATION_MINUTES = 5 * 60
@@ -396,6 +399,20 @@ export async function quoteDeviceBooking(
     const slotEndTime12 = calculateEndTime(slotStartTime12, durationMinutes)
     const slotEndTime24 = formatTo24Hour(slotEndTime12)
 
+    const arenaSettings = await getArenaSettings()
+    if (!isRangeWithinShopHours(timeToMinutes(slotStartTime24), durationMinutes, arenaSettings, input.selectedDate)) {
+      return {
+        success: false,
+        error: `Online bookings are only available between ${formatShopHoursLabel(arenaSettings, input.selectedDate)}.`,
+      }
+    }
+    if ((input.addons || []).length > 0 && !arenaSettings.foodEnabled) {
+      return {
+        success: false,
+        error: 'Food ordering is currently unavailable.',
+      }
+    }
+
     // --- Device type: rates come from the database, never the client ---
     const { data: deviceType, error: deviceTypeError } = await supabaseAdmin
       .from('device_types')
@@ -478,22 +495,28 @@ export async function quoteDeviceBooking(
     // --- Discounts: all three stack on device + extra players, never on food ---
     const discountableBase = deviceSubtotal
 
-    const membership = await resolveActiveMembership(customer.phone)
+    const membership = arenaSettings.subscriptionEnabled
+      ? await resolveActiveMembership(customer.phone)
+      : { subscriptionId: null, planName: null, discountPercentage: 0 }
     const subscriptionDiscount = calculateMembershipDiscount(
       discountableBase,
       membership.discountPercentage
     )
 
-    const happyHour = await resolveHappyHour(
-      deviceType.display_name,
-      deviceType.name,
-      bookingDate,
-      slotStartTime12,
-      slotEndTime12,
-      discountableBase
-    )
+    const happyHour = arenaSettings.happyHoursEnabled
+      ? await resolveHappyHour(
+          deviceType.display_name,
+          deviceType.name,
+          bookingDate,
+          slotStartTime12,
+          slotEndTime12,
+          discountableBase
+        )
+      : { ruleId: null, ruleName: null, discount: 0 }
 
-    const promo = await resolvePromoDiscount(input.promoCode, discountableBase)
+    const promo = arenaSettings.promoCodesEnabled
+      ? await resolvePromoDiscount(input.promoCode, discountableBase)
+      : { promoCode: null, promoCodeId: null, promoDiscount: 0 }
 
     // Discounts can never exceed the charges they apply to.
     const totalDiscount = Math.min(
@@ -575,6 +598,11 @@ export async function quoteFoodOrder(
   input: FoodOrderInput
 ): Promise<QuoteResult<FoodOrderQuote>> {
   try {
+    const arenaSettings = await getArenaSettings()
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: 'Food ordering is currently unavailable.' }
+    }
+
     const customer = normaliseCustomer(input)
     if (!customer) {
       return { success: false, error: 'Please provide a valid 10-digit phone number and name.' }
@@ -639,6 +667,11 @@ export async function quoteSubscription(
   input: SubscriptionInput
 ): Promise<QuoteResult<SubscriptionQuote>> {
   try {
+    const arenaSettings = await getArenaSettings()
+    if (!arenaSettings.subscriptionEnabled) {
+      return { success: false, error: 'Subscriptions are currently unavailable.' }
+    }
+
     const customer = normaliseCustomer(input)
     if (!customer) {
       return { success: false, error: 'Please provide a valid 10-digit phone number and name.' }

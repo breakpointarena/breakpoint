@@ -7,6 +7,7 @@ import { createPaymentOrder } from '@/lib/payments/orders'
 import { verifyAndFulfilPayment, type CheckoutResponse } from '@/lib/payments/verify'
 import { getWalletBalance, getWalletTransactions } from '@/lib/wallet/server'
 import { CACHE_TAGS, createCachedQuery } from '@/lib/cache/tags'
+import { getArenaSettings } from '@/lib/settings/server'
 
 const fetchCachedActiveWalletOffers = createCachedQuery(
   async () => {
@@ -26,6 +27,20 @@ const fetchCachedActiveWalletOffers = createCachedQuery(
 
 export async function getMyWalletOverview() {
   try {
+    const arenaSettings = await getArenaSettings()
+    if (!arenaSettings.walletEnabled) {
+      return {
+        success: true as const,
+        disabled: true,
+        verified: false,
+        customerId: null,
+        customerName: '',
+        balance: { balance: 0, paidBalance: 0, bonusBalance: 0, reservedBalance: 0 },
+        offers: [],
+        transactions: [],
+        bonusExpiries: [],
+      }
+    }
     const phone = await getVerifiedCustomerPhone()
     const [offers, customerResult] = await Promise.all([
       fetchCachedActiveWalletOffers(),
@@ -104,6 +119,11 @@ export async function createWalletTopUpPaymentOrder(input: {
   customerName: string
 }) {
   try {
+    const arenaSettings = await getArenaSettings()
+    if (!arenaSettings.walletEnabled) {
+      return { success: false as const, error: 'Wallet top-ups are currently unavailable.' }
+    }
+
     const phone = await getVerifiedCustomerPhone()
     if (!phone) {
       return { success: false as const, verificationRequired: true, error: 'Verify your mobile number to continue.' }

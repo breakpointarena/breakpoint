@@ -13,6 +13,7 @@ import { getMyBookings } from "./actions";
 import { CustomerAuthGate } from "@/components/auth/CustomerAuthGate";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { QRCodeSVG } from "qrcode.react";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
 /**
  * Rendered only behind CustomerAuthGate, so the customer is already known.
@@ -26,6 +27,13 @@ function RetrieveBookingContent({ phone }: { phone: string }) {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
   const [sessionLapsed, setSessionLapsed] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+
+  useEffect(() => {
+    getPublicArenaSettings()
+      .then((res) => setFoodEnabled(res.foodEnabled))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -692,7 +700,7 @@ function RetrieveBookingContent({ phone }: { phone: string }) {
 
             {/* Action Buttons */}
             <div className="space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-500">
-              {(selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
+              {foodEnabled && (selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
                 <Button
                   onClick={() => router.push(`/food?bookingId=${selectedBooking.id}&bookingNumber=${selectedBooking.booking_number}&phone=${selectedBooking.customer_phone}&name=${selectedBooking.customer_name}&date_of_birth=${selectedBooking.customer_dob || ''}`)}
                   variant="gradient"

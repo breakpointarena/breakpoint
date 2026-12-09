@@ -10,6 +10,8 @@ import { PaginationBar } from '@/components/ui/pagination-bar'
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { AlertTriangle, Eye, EyeOff, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
+import Link from 'next/link'
+import { getArenaSettingsAction } from '@/app/(admin)/admin/settings/actions'
 
 type Product = { id: string; name: string; category: string; price: number; inventory_rate?: number; stock_quantity: number; description: string; image_url: string | null; status: 'available' | 'hidden' }
 type Sale = {
@@ -30,6 +32,8 @@ export default function SnookerShopAdminPage() {
   const [salesSearch, setSalesSearch] = useState('')
   const [salesPage, setSalesPage] = useState(1)
   const [isAdmin, setIsAdmin] = useState(false)
+  const [accessoriesEnabled, setAccessoriesEnabled] = useState(true)
+  const [settingsLoaded, setSettingsLoaded] = useState(false)
   const [canDeleteSales, setCanDeleteSales] = useState(false)
   const [editing, setEditing] = useState<Product | null>(null)
   const [accessoryDialogOpen, setAccessoryDialogOpen] = useState(false)
@@ -75,7 +79,13 @@ export default function SnookerShopAdminPage() {
   }, [filteredSales, currentSalesPage])
 
   const refresh = async () => {
-    const [inventory, recentSales] = await Promise.all([getShopInventory(), getRecentAccessorySales()])
+    const [settingsRes, inventory, recentSales] = await Promise.all([
+      getArenaSettingsAction(),
+      getShopInventory(),
+      getRecentAccessorySales(),
+    ])
+    setAccessoriesEnabled(settingsRes.success ? settingsRes.settings.accessoriesEnabled : true)
+    setSettingsLoaded(true)
     setIsAdmin(inventory.isAdmin)
     if (inventory.success) setProducts(inventory.products as Product[])
     if (recentSales.success) {
@@ -130,6 +140,24 @@ export default function SnookerShopAdminPage() {
       setSaleDeleteTarget(null)
       await refresh()
     })
+  }
+
+  if (settingsLoaded && !accessoriesEnabled) {
+    return (
+      <section className="min-h-full p-6 text-white md:p-8">
+        <div className="max-w-lg rounded-xl border border-zinc-800 bg-[var(--surface)] p-6 space-y-4">
+          <h1 className="text-xl font-black">Accessories Module Disabled</h1>
+          <p className="text-sm text-zinc-400">
+            The Snooker Accessories shop and add-to-booking controls are currently turned off in Arena Settings.
+          </p>
+          {isAdmin && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </div>
+      </section>
+    )
   }
 
   return <section className="min-h-full space-y-7 bg-[var(--background)] p-6 text-white md:p-8">

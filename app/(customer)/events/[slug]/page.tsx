@@ -5,6 +5,7 @@ import { ArrowLeft, CalendarDays, Clock3, Gamepad2, MapPin, Trophy, Users } from
 import { Card } from '@/components/ui/card'
 import { EventRegistrationForm } from '@/components/customer/events/EventRegistrationForm'
 import { getPublishedEventBySlug } from '@/lib/events/data'
+import { getArenaSettings } from '@/lib/settings/server'
 
 export const dynamic = 'force-dynamic'
 
@@ -17,6 +18,26 @@ function arenaDate(value: string | null) {
 }
 
 export default async function EventDetailPage({ params }: { params: Promise<{ slug: string }> }) {
+  const arenaSettings = await getArenaSettings()
+  if (!arenaSettings.eventsEnabled) {
+    return (
+      <div className="mx-auto max-w-md py-16 px-4">
+        <Card className="border-zinc-900 bg-[#111] p-8 text-center space-y-4 rounded-2xl">
+          <h1 className="text-xl font-black uppercase text-white">Events Unavailable</h1>
+          <p className="text-sm text-zinc-400">
+            Tournaments and arena events are currently disabled.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 text-xs font-black uppercase text-black hover:bg-amber-300"
+          >
+            Back to Home
+          </Link>
+        </Card>
+      </div>
+    )
+  }
+
   const { slug } = await params
   const event = await getPublishedEventBySlug(slug)
   if (!event) notFound()

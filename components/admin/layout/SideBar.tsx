@@ -7,13 +7,15 @@ import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Calendar, Monitor, Utensils, Tag, ShoppingBag,
   PartyPopper, BarChart2, LogOut, ChevronLeft,
-  User2Icon, Crown, Clock, Loader2, WalletCards, ReceiptIndianRupee
+  User2Icon, Crown, Clock, Loader2, WalletCards, ReceiptIndianRupee, Settings
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { signOutAdmin } from "@/lib/auth/admin-signout";
 import { supabase } from "@/lib/supabase/client";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 
 const navItems = [
   { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
@@ -31,6 +33,7 @@ const navItems = [
   { name: "Events", href: "/admin/events", icon: Calendar },
   { name: "Add Expense", href: "/admin/expenses/add", icon: ReceiptIndianRupee },
   { name: "Reports", href: "/admin/reports", icon: BarChart2 },
+  { name: "Settings", href: "/admin/settings", icon: Settings },
 ];
 
 interface SidebarProps {
@@ -43,17 +46,38 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [userRole, setUserRole] = useState<UserRole>(null);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
   const [loggingOut, setLoggingOut] = useState(false);
 
   useEffect(() => {
     // Get user role on mount
     getUserRole().then(setUserRole);
+    const loadSettings = () => {
+      getArenaSettingsAction()
+        .then((res) => {
+          if (res.success) setArenaSettings(res.settings);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
   }, []);
 
-  // Filter nav items based on role
+  // Filter nav items based on role and feature flags
   const filteredNavItems = navItems.filter(item => {
-    if (item.href === "/admin/reports") return userRole === "admin";
-    if (item.href === "/admin/expenses/add") return userRole === "staff" || userRole === "admin";
+    if (item.href === "/admin/reports" || item.href === "/admin/settings") return userRole === "admin";
+    if (item.href === "/admin/expenses/add") {
+      return (userRole === "staff" || userRole === "admin") && arenaSettings.expensesEnabled;
+    }
+    if (item.href === "/admin/food") return arenaSettings.foodEnabled;
+    if (item.href === "/admin/snooker-shop") return arenaSettings.accessoriesEnabled;
+    if (item.href === "/admin/wallet-credits") return arenaSettings.walletEnabled;
+    if (item.href === "/admin/due-payments") return arenaSettings.duePaymentsEnabled;
+    if (item.href === "/admin/promo-code") return arenaSettings.promoCodesEnabled;
+    if (item.href === "/admin/happy-hours") return arenaSettings.happyHoursEnabled;
+    if (item.href === "/admin/subscription") return arenaSettings.subscriptionEnabled;
+    if (item.href === "/admin/events") return arenaSettings.eventsEnabled;
     return true;
   });
 

@@ -10,6 +10,8 @@ import { formatMinutesTo12Hour } from "@/lib/utils/timeSlots";
 import { createSlotHold, releaseSlotHoldRow } from "@/lib/bookings/slotHold";
 import { getOccupiedDeviceIds } from "@/lib/devices/occupancy";
 import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
+import { formatShopHoursLabel, isRangeWithinShopHours } from "@/lib/settings/arenaSettings";
 import { headers } from "next/headers";
 
 const fetchCachedBookingDeviceTypesCatalog = createCachedQuery(
@@ -385,6 +387,15 @@ export async function initializeSoftLockReservation(payload: {
         ? payload.durationMinutes
         : Math.max(30, timeToMinutes(endTime) - timeToMinutes(startTime));
 
+    const arenaSettings = await getArenaSettings();
+    const startMinutes = timeToMinutes(startTime);
+    if (!isRangeWithinShopHours(startMinutes, durationMinutes, arenaSettings, payload.date)) {
+      return {
+        success: false,
+        error: `Online bookings are only allowed during shop hours (${formatShopHoursLabel(arenaSettings, payload.date)}).`,
+      };
+    }
+
     // Behind Vercel the client address arrives in x-forwarded-for; the first
     // entry is the original caller. Absent it the cap simply does not apply -
     // it is a brake on repetition, not an authentication check.
@@ -476,8 +487,9 @@ export async function checkCustomerExists(phone: string) {
     }
 
     // Check if customer has active subscription
+    const arenaSettings = await getArenaSettings();
     let activeSubscription = null;
-    if (data.active_subscription_id) {
+    if (arenaSettings.subscriptionEnabled && data.active_subscription_id) {
       const { data: subData, error: subError } = await supabaseAdmin
         .from("subscriptions")
         .select(`

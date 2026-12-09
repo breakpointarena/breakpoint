@@ -6,6 +6,7 @@ import { round2 } from '@/lib/payments/money'
 import { computeAccessoryDuePayment, type AccessoryDuePaymentInput } from '@/lib/payments/accessoryDuePayment'
 import { revenueSplit } from '@/lib/payments/revenueSplit'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { getArenaSettings } from '@/lib/settings/server'
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from '@/lib/cache/tags'
 
 const categories = [
@@ -131,6 +132,10 @@ export type AccessorySaleInput = {
 
 export async function createAccessorySale(input: AccessorySaleInput) {
   const actor = await requireStaff()
+  const arenaSettings = await getArenaSettings()
+  if (!arenaSettings.accessoriesEnabled) {
+    return { success: false as const, error: 'Accessories are currently disabled in Arena Settings.' }
+  }
   if (!/^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(input.requestId) || !/^[0-9a-f-]{36}$/i.test(input.accessoryId)) {
     return { success: false as const, error: 'This sale form expired. Close it and try again.' }
   }

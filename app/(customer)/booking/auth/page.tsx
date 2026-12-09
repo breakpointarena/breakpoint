@@ -13,6 +13,7 @@ import { ShieldCheck, Phone, ChevronRight, User, Mail, CheckCircle2, QrCode, Cak
 import { toast } from "sonner";
 import { checkCustomerExists, releaseSlotHold as releaseSlotHoldOnServer } from "../actions";
 import { createDeviceBookingPaymentOrder, confirmDeviceBookingPayment } from "../payment-actions";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 import {
   openRazorpayCheckout,
   loadRazorpayCheckout,
@@ -43,6 +44,19 @@ export default function CustomerDetailsPage() {
   const [customerEmail, setCustomerEmail] = useState("");
   const [customerDob, setCustomerDob] = useState("");
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+  const [promoCodesEnabled, setPromoCodesEnabled] = useState(true);
+  const [subscriptionEnabled, setSubscriptionEnabled] = useState(true);
+
+  useEffect(() => {
+    getPublicArenaSettings()
+      .then((res) => {
+        setFoodEnabled(res.foodEnabled);
+        setPromoCodesEnabled(res.promoCodesEnabled);
+        setSubscriptionEnabled(res.subscriptionEnabled);
+      })
+      .catch(() => {});
+  }, []);
   const [customerExists, setCustomerExists] = useState(false);
   const [existingCustomerData, setExistingCustomerData] = useState<any>(null);
   const [mounted, setMounted] = useState(false);
@@ -885,7 +899,7 @@ export default function CustomerDetailsPage() {
           </div>
 
           {/* Active Subscription (if any) */}
-          {bookingState.activeSubscriptionId && (
+          {subscriptionEnabled && bookingState.activeSubscriptionId && (
             <div className="bg-gradient-to-r from-primary/10 via-amber-500/10 to-primary/10 p-4 rounded-xl border border-primary/30 space-y-2">
               <div className="flex items-center gap-2">
                 <div className="w-8 h-8 rounded-full bg-primary/20 border border-primary/40 flex items-center justify-center">
@@ -900,6 +914,7 @@ export default function CustomerDetailsPage() {
           )}
 
           {/* Promo Code Section */}
+          {promoCodesEnabled && (
           <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-900 space-y-3">
             <div className="flex items-center gap-2">
               <Tag className="h-4 w-4 text-zinc-500" />
@@ -942,6 +957,7 @@ export default function CustomerDetailsPage() {
               </div>
             )}
           </div>
+          )}
 
           {/* Pricing Details */}
           <div className="bg-zinc-950 p-4 rounded-xl border border-zinc-900 space-y-3 glow-box-strong">
@@ -1116,10 +1132,12 @@ export default function CustomerDetailsPage() {
 
           {/* Action Buttons */}
           <div className="space-y-2 pt-2">
-            <Button variant="gradient" onClick={() => router.push(`/booking/${bookingId}/food`)} className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-2">
-              <UtensilsCrossed className="h-4 w-4" />
-              ORDER FOOD & DRINKS
-            </Button>
+            {foodEnabled && (
+              <Button variant="gradient" onClick={() => router.push(`/booking/${bookingId}/food`)} className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-2">
+                <UtensilsCrossed className="h-4 w-4" />
+                ORDER FOOD & DRINKS
+              </Button>
+            )}
             <Button onClick={() => {
               dispatch(resetBooking());
               router.push(`/retrieve?phone=${mobileNumber}`);

@@ -9,6 +9,7 @@ import { Plus, Minus, ShoppingCart, UtensilsCrossed, Coffee, Pizza, ShoppingBag 
 import { toast } from "sonner";
 import { getMenuItems, addFoodToBooking } from "./actions";
 import { FOOD_CATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
 export default function FoodOrderPage() {
   const router = useRouter();
@@ -23,12 +24,20 @@ export default function FoodOrderPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [activeCategory, setActiveCategory] = useState<string>("All");
   const [isCartListOpen, setIsCartListOpen] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
 
   useEffect(() => {
     loadMenu();
   }, []);
 
   const loadMenu = async () => {
+    const settings = await getPublicArenaSettings().catch(() => ({ foodEnabled: true }));
+    if (!settings.foodEnabled) {
+      setFoodEnabled(false);
+      setIsLoading(false);
+      return;
+    }
+    setFoodEnabled(true);
     const result = await getMenuItems();
     if (result.success) {
       setMenuItems(result.items || []);
@@ -178,6 +187,22 @@ export default function FoodOrderPage() {
     return (
       <div className="min-h-screen bg-[#0d0a14] flex items-center justify-center">
         <BreakpointLoader size="lg" />
+      </div>
+    );
+  }
+
+  if (!foodEnabled && !orderConfirmed) {
+    return (
+      <div className="w-full max-w-xl mx-auto py-16 px-4">
+        <Card className="bg-[#111] border border-zinc-900 p-8 text-center space-y-4 rounded-2xl">
+          <h2 className="text-xl font-black uppercase text-white">Food Ordering Unavailable</h2>
+          <p className="text-sm text-zinc-400">
+            Online food ordering is currently disabled. Please contact the front desk if you need assistance.
+          </p>
+          <Button variant="gradient" onClick={() => router.back()} className="text-black font-black uppercase text-xs">
+            Go Back
+          </Button>
+        </Card>
       </div>
     );
   }

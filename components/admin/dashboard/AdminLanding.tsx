@@ -13,6 +13,8 @@ import { formatDbTime } from "@/lib/utils/timeSlots";
 import type { DashboardInitialData } from "./DashboardClient";
 import { getDashboardData } from "@/app/(admin)/admin/dashboard/actions";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 
 const navLinks = [
   ["Dashboard", "/admin/dashboard"], ["Bookings", "/admin/bookings"], ["Timeline", "/admin/timeline"],
@@ -27,7 +29,15 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
   const [loading, setLoading] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
   const [role, setRole] = useState<UserRole>(null);
-  useEffect(() => { getUserRole().then(setRole); }, []);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+  useEffect(() => {
+    getUserRole().then(setRole);
+    getArenaSettingsAction()
+      .then((res) => {
+        if (res.success) setArenaSettings(res.settings);
+      })
+      .catch(() => {});
+  }, []);
   const refresh = async () => {
     setLoading(true);
     const result = await getDashboardData();
@@ -53,7 +63,15 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
     { label: "Available devices", value: data.stats?.availableDevices || 0, note: "Ready for the next player", icon: Gamepad2 },
   ];
 
-  const visibleNavLinks = navLinks.filter(([, href]) => href !== "/admin/reports" || role !== "staff");
+  const visibleNavLinks = navLinks.filter(([, href]) => {
+    if (href === "/admin/reports" && role === "staff") return false;
+    if (href === "/admin/food" && !arenaSettings.foodEnabled) return false;
+    if (href === "/admin/subscription" && !arenaSettings.subscriptionEnabled) return false;
+    if (href === "/admin/wallet-credits" && !arenaSettings.walletEnabled) return false;
+    if (href === "/admin/promo-code" && !arenaSettings.promoCodesEnabled) return false;
+    if (href === "/admin/happy-hours" && !arenaSettings.happyHoursEnabled) return false;
+    return true;
+  });
   return <div className="admin-landing min-h-full text-slate-900">
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-[60px] max-w-[1720px] items-center gap-4 px-4 lg:px-6">
@@ -93,7 +111,7 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
               <div className="overflow-x-auto"><table className="w-full border-collapse text-left text-[13px]"><thead className="bg-slate-50 text-[10px] font-semibold uppercase tracking-wide text-slate-600"><tr><th scope="col" className="px-4 py-2.5">Booking</th><th scope="col" className="px-3 py-2.5">Customer</th><th scope="col" className="px-3 py-2.5 text-right">Amount</th><th scope="col" className="px-4 py-2.5">Payment</th></tr></thead><tbody className="divide-y divide-slate-100">{data.recentBookings.slice(0,8).map((booking: any) => <tr key={booking.id} className="text-slate-700 transition hover:bg-blue-50/50"><td className="whitespace-nowrap px-4 py-2.5 font-medium text-slate-800"><Link className="rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600" href={`/admin/bookings/${booking.id}`}>{booking.booking_number}</Link></td><td className="max-w-[220px] truncate px-3 py-2.5">{booking.customer_name}</td><td className="whitespace-nowrap px-3 py-2.5 text-right font-medium tabular-nums">₹{Number(booking.total_amount || 0).toLocaleString("en-IN")}</td><td className="whitespace-nowrap px-4 py-2.5"><span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-medium capitalize text-slate-700">{booking.payment_status || "Pending"}</span></td></tr>)}</tbody></table>{!data.recentBookings.length && <p className="px-4 py-8 text-center text-sm text-slate-500">No recent bookings</p>}</div>
             </Card>
 
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[["Manage bookings","/admin/bookings",CalendarDays],["Devices & stations","/admin/devices",Gamepad2],["Customers","/admin/customers",Users],["Food menu","/admin/food",Utensils]].map(([label,href,Icon]: any)=><Link key={href} href={href} className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/50"><Icon className="h-4 w-4 shrink-0 text-blue-800" />{label}</Link>)}</div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">{[["Manage bookings","/admin/bookings",CalendarDays],["Devices & stations","/admin/devices",Gamepad2],["Customers","/admin/customers",Users],...(arenaSettings.foodEnabled ? [["Food menu","/admin/food",Utensils]] : [])].map(([label,href,Icon]: any)=><Link key={href} href={href} className="flex items-center gap-2 rounded-md border border-slate-200 bg-white px-3 py-2.5 text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/50"><Icon className="h-4 w-4 shrink-0 text-blue-800" />{label}</Link>)}</div>
           </section>
 
           <aside className="space-y-3" aria-label="Key metrics">

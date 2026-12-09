@@ -32,6 +32,8 @@ interface BookingsGridProps {
   onCheckOut: (bookingId: string, bookingNumber: string, booking: any) => void;
   onAddFood: (booking: any) => void;
   onAddAccessory: (booking: any) => void;
+  foodEnabled?: boolean;
+  accessoriesEnabled?: boolean;
   onPlannedEndSaved?: () => void | Promise<void>;
   onCheckoutBilling: (bookingId: string) => void;
   /** Opens the cancel confirmation. Omitted where cancelling is not offered. */
@@ -52,6 +54,8 @@ export function BookingsGrid({
   onCheckOut,
   onAddFood,
   onAddAccessory,
+  foodEnabled = true,
+  accessoriesEnabled = true,
   onPlannedEndSaved,
   onCheckoutBilling,
   onCancel,
@@ -281,6 +285,8 @@ export function BookingsGrid({
                         deviceAmount={netDeviceAmount}
                         foodAmount={foodAmount}
                         accessoriesAmount={accessoriesAmount}
+                        showFood={foodEnabled}
+                        showAccessories={accessoriesEnabled}
                         className="flex flex-wrap items-center gap-x-3 gap-y-1"
                       />
                     </div>
@@ -347,26 +353,31 @@ export function BookingsGrid({
                   {/* Keep billing edits available after checkout while money is
                       still owed. Cancelled and fully settled bookings are closed. */}
                   {canEditBilling &&
+                    (foodEnabled || accessoriesEnabled) &&
                     (isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || booking.status === "completed") && (
                     <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onAddAccessory(booking)}
-                        className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 rounded-lg"
-                        title="Add Accessories"
-                      >
-                        <ShoppingBag className="h-4 w-4" />
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => onAddFood(booking)}
-                        className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10 rounded-lg"
-                        title="Add Food"
-                      >
-                        <UtensilsCrossed className="h-4 w-4" />
-                      </Button>
+                      {accessoriesEnabled && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onAddAccessory(booking)}
+                          className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 rounded-lg"
+                          title="Add Accessories"
+                        >
+                          <ShoppingBag className="h-4 w-4" />
+                        </Button>
+                      )}
+                      {foodEnabled && (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => onAddFood(booking)}
+                          className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10 rounded-lg"
+                          title="Add Food"
+                        >
+                          <UtensilsCrossed className="h-4 w-4" />
+                        </Button>
+                      )}
                     </>
                   )}
                   {/* Billing stays reachable while money is owed, whatever the status.
