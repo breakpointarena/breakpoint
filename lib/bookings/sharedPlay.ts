@@ -15,6 +15,30 @@ export interface SharedPlayParticipantShare {
   amount: number;
 }
 
+export function getSharedPlayParticipantChargeAmount(input: {
+  chargeAmount?: number | string | null;
+  billedAmount?: number | string | null;
+  foodAmount: number;
+  accessoriesAmount: number;
+  manualDiscountAmount?: number | string | null;
+  settledAmount?: number | string | null;
+}): number {
+  const storedCharge = Number(input.chargeAmount || 0);
+  const fallbackCharge = Math.max(0, round2(
+    Number(input.billedAmount || 0) +
+    Number(input.foodAmount || 0) +
+    Number(input.accessoriesAmount || 0) -
+    Number(input.manualDiscountAmount || 0)
+  ));
+  const paidAmount = Number(input.settledAmount || 0);
+
+  // A zero can be the column default when a checked-out participant had no timed interval.
+  if (input.chargeAmount == null || (storedCharge === 0 && fallbackCharge > 0)) {
+    return Math.max(fallbackCharge, paidAmount);
+  }
+  return storedCharge;
+}
+
 export interface SharedPlayCalculation {
   shares: SharedPlayParticipantShare[];
   sessions: SharedPlaySessionAmount[];

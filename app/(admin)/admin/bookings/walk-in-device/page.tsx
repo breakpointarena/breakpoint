@@ -157,6 +157,7 @@ export default function WalkInBookingPage() {
    * it is the one on its slot.
    */
   const [startMode, setStartMode] = useState<"now" | "manual">("manual");
+  const [playMode, setPlayMode] = useState<"standard" | "shared">("standard");
   /** 24-hour `HH:MM`, as `TimeOfDayField` hands it over. */
   const [manualStart, setManualStart] = useState("");
   const [manualStartDate, setManualStartDate] = useState(() => arenaToday());
@@ -496,6 +497,7 @@ export default function WalkInBookingPage() {
 
   const handleSelectDeviceType = (deviceType: any, stationId?: string) => {
     setSelectedDeviceType(deviceType);
+    setPlayMode("standard");
     setPlayerCount(deviceType.included_players || 1);
     setSelectedWalkInStationId(stationId || "");
     setSelectedStartTime(null);
@@ -702,7 +704,8 @@ export default function WalkInBookingPage() {
       preferredDeviceId: requiresIndividualStationSelection(selectedDeviceType.name) ? selectedWalkInStationId : null,
       startedClock,
       startedDate,
-      plannedEndClock
+      plannedEndClock,
+      sharedPlay: startMode === "manual" && playMode === "shared"
     });
 
     if (result.success) {
@@ -720,10 +723,12 @@ export default function WalkInBookingPage() {
         message:
           `${customerName.trim()} • #${result.bookingNumber} • ${selectedDeviceType.display_name} • ` +
           (result.checkedIn && result.checkedInAt
-            ? `playing since ${formatDateForDisplay(startedDate || arenaToday())} ${formatClockTime12h(result.checkedInAt)}` +
-              (plannedEndClock && result.heldUntil
-                ? ` · until ${formatClockTime12h(result.heldUntil)}`
-                : "")
+            ? playMode === "shared" && !result.sharedPlayError
+              ? "checked in · Shared Play ready · waiting for players to sit in"
+              : `playing since ${formatDateForDisplay(startedDate || arenaToday())} ${formatClockTime12h(result.checkedInAt)}` +
+                (plannedEndClock && result.heldUntil
+                  ? ` · until ${formatClockTime12h(result.heldUntil)}`
+                  : "")
             : "awaiting check-in"),
         bookingId: result.bookingId || "",
         bookingNumber: result.bookingNumber || ""
@@ -738,6 +743,15 @@ export default function WalkInBookingPage() {
        */
       if (result.checkInError) {
         toast.warning("Booked, but not started", { description: result.checkInError });
+      }
+      if (result.sharedPlayError) {
+        toast.error("Walk-in started in Standard play", {
+          description: result.sharedPlayError
+        });
+      } else if (playMode === "shared" && !result.checkedIn) {
+        toast.warning("Shared Play was not started", {
+          description: "Choose Shared Play when checking in after a station becomes available."
+        });
       }
 
       router.push("/admin/bookings");
@@ -1620,6 +1634,64 @@ export default function WalkInBookingPage() {
                   </span>
                 </div>
               </div>
+
+              {mode === "session" &&
+                startMode === "manual" &&
+                ["standard_snooker", "medium_snooker", "american_pool"].includes(
+                  String(selectedDeviceType.name || "").trim().toLowerCase()
+                ) && (
+                  <div className="space-y-3 rounded-xl border border-zinc-900 bg-[var(--background)]/40 p-4">
+                    <div>
+                      <Label className="block text-xs font-black uppercase tracking-wider text-muted-content">
+                        Play mode
+                      </Label>
+                      <p className="mt-1 text-[11px] text-muted-content">
+                        Choose how this walk-in will be tracked and billed.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label="Play mode">
+                      {([
+                        {
+                          value: "standard" as const,
+                          title: "Standard play",
+                          detail: "One booking bill based on the player count."
+                        },
+                        {
+                          value: "shared" as const,
+                          title: "Shared play",
+                          detail: "Add all players, then start a frame for selected players."
+                        }
+                      ]).map((option) => {
+                        const isSelected = playMode === option.value;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-pressed={isSelected}
+                            onClick={() => setPlayMode(option.value)}
+                            className={`text-left p-3 rounded-xl border-2 transition-all ${
+                              isSelected
+                                ? "border-primary bg-primary/5"
+                                : "border-zinc-900 bg-[var(--surface)] hover:border-zinc-700"
+                            }`}
+                          >
+                            <p className={`text-xs font-black uppercase tracking-wide ${isSelected ? "text-primary" : "text-white"}`}>
+                              {option.title}
+                            </p>
+                            <p className="mt-1 text-[11px] leading-relaxed text-muted-content">
+                              {option.detail}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {playMode === "shared" && (
+                      <p className="text-[11px] font-bold text-emerald-400">
+                        Participant timers start only after you select players and tap Sit in.
+                      </p>
+                    )}
+                  </div>
+                )}
 
               {/* Where the bill starts counting from. Sits on the confirm step
                   rather than a step of its own: for most walk-ins the answer is

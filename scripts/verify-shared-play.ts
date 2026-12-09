@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import {
   calculateSharedPlayShares,
   canLinkSharedPlayParticipantCustomer,
+  getSharedPlayParticipantChargeAmount,
   getFoodAssignableParticipants,
   getSharedPlaySessions,
 } from '../lib/bookings/sharedPlay'
@@ -62,6 +63,31 @@ assert.equal(
   pausedShares.shares.reduce((total, share) => total + share.amount, 0),
   pausedShares.deviceCharges + pausedShares.extraPlayersTotal
 )
+
+assert.equal(getSharedPlayParticipantChargeAmount({
+  chargeAmount: 0,
+  billedAmount: 0,
+  foodAmount: 40,
+  accessoriesAmount: 0,
+  manualDiscountAmount: 0,
+  settledAmount: 0,
+}), 40)
+assert.equal(getSharedPlayParticipantChargeAmount({
+  chargeAmount: 0,
+  billedAmount: 0,
+  foodAmount: 40,
+  accessoriesAmount: 0,
+  manualDiscountAmount: 40,
+  settledAmount: 0,
+}), 0)
+assert.equal(getSharedPlayParticipantChargeAmount({
+  chargeAmount: 25,
+  billedAmount: 0,
+  foodAmount: 40,
+  accessoriesAmount: 0,
+  manualDiscountAmount: 0,
+  settledAmount: 0,
+}), 25)
 
 const extraPlayerShares = calculateSharedPlayShares(
   ['a', 'b', 'c'].map(participantId => ({
