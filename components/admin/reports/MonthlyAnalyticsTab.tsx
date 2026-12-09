@@ -35,9 +35,9 @@ type MonthlyReport = {
 };
 
 const SERIES = [
-  { key: "deviceRevenue", label: "Devices", color: "bg-primary" },
-  { key: "foodRevenue", label: "Food", color: "bg-amber-400" },
-  { key: "walletRevenue", label: "Wallet top-ups", color: "bg-sky-400" },
+  { key: "deviceRevenue", label: "Devices", color: "bg-blue-500" },
+  { key: "foodRevenue", label: "Food", color: "bg-amber-500" },
+  { key: "walletRevenue", label: "Wallet top-ups", color: "bg-cyan-400" },
   { key: "eventRevenue", label: "Events", color: "bg-emerald-500" },
   { key: "accessoryRevenue", label: "Snooker accessories", color: "bg-violet-400" },
 ] as const;
@@ -183,11 +183,11 @@ export function MonthlyAnalyticsTab({
                   {month.totalRevenue ? `₹${formatCurrency(month.totalRevenue)}` : "₹0"}
                 </span>
                 <span className="flex w-full max-w-10 flex-col justify-end overflow-hidden rounded-t-sm" style={{ height: `${totalHeight}%` }}>
-                  {walletEnabled && month.walletRevenue > 0 && <span className="min-h-[2px] bg-sky-400" style={{ height: `${(month.walletRevenue / month.totalRevenue) * 100}%` }} />}
+                  {walletEnabled && month.walletRevenue > 0 && <span className="min-h-[2px] bg-cyan-400" style={{ height: `${(month.walletRevenue / month.totalRevenue) * 100}%` }} />}
                   {eventsEnabled && month.eventRevenue > 0 && <span className="min-h-[2px] bg-emerald-500" style={{ height: `${(month.eventRevenue / month.totalRevenue) * 100}%` }} />}
                   {accessoriesEnabled && month.accessoryRevenue > 0 && <span className="min-h-[2px] bg-violet-400" style={{ height: `${(month.accessoryRevenue / month.totalRevenue) * 100}%` }} />}
-                  {foodEnabled && month.foodRevenue > 0 && <span className="min-h-[2px] bg-amber-400" style={{ height: `${(month.foodRevenue / month.totalRevenue) * 100}%` }} />}
-                  {month.deviceRevenue > 0 && <span className="min-h-[2px] bg-primary" style={{ height: `${(month.deviceRevenue / month.totalRevenue) * 100}%` }} />}
+                  {foodEnabled && month.foodRevenue > 0 && <span className="min-h-[2px] bg-amber-500" style={{ height: `${(month.foodRevenue / month.totalRevenue) * 100}%` }} />}
+                  {month.deviceRevenue > 0 && <span className="min-h-[2px] bg-blue-500" style={{ height: `${(month.deviceRevenue / month.totalRevenue) * 100}%` }} />}
                   {month.totalRevenue > month.deviceRevenue + month.foodRevenue + month.walletRevenue + month.eventRevenue + month.accessoryRevenue && (
                     <span className="min-h-[2px] bg-zinc-400" style={{ height: `${((month.totalRevenue - month.deviceRevenue - month.foodRevenue - month.walletRevenue - month.eventRevenue - month.accessoryRevenue) / month.totalRevenue) * 100}%` }} />
                   )}
