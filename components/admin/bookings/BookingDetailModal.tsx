@@ -3365,6 +3365,124 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
           <div className="flex-1 overflow-y-auto px-6">
           <div className="space-y-4 py-4">
+            {(() => {
+              const existingFood = (booking?.booking_food_items || [])
+                .filter((item: any) => String(item.status || "").toLowerCase() !== "cancelled")
+                .slice()
+                .sort(
+                  (a: any, b: any) =>
+                    new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+                );
+              if (existingFood.length === 0) return null;
+              const orderedQtyByMenuItem: Record<string, number> = {};
+              for (const row of existingFood) {
+                if (row.menu_item_id) {
+                  orderedQtyByMenuItem[row.menu_item_id] =
+                    (orderedQtyByMenuItem[row.menu_item_id] || 0) + Number(row.quantity || 0);
+                }
+              }
+              return (
+                <div className="rounded-lg border border-primary/25 bg-[var(--background)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-primary">
+                      Recently Ordered on Booking
+                    </span>
+                    <span className="text-xs font-bold text-secondary-content">
+                      {existingFood.length} item{existingFood.length === 1 ? "" : "s"} • ₹{Number(booking?.food_subtotal || 0).toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {existingFood.map((item: any, idx: number) => {
+                      const liveMenuItem = item.menu_item_id
+                        ? menuItems.find((m) => m.id === item.menu_item_id)
+                        : null;
+                      const pendingQty = item.menu_item_id ? selectedFoodItems[item.menu_item_id] || 0 : 0;
+                      const existingQty = item.menu_item_id
+                        ? orderedQtyByMenuItem[item.menu_item_id] ?? Number(item.quantity || 0)
+                        : Number(item.quantity || 0);
+                      const displayQty = existingQty + pendingQty;
+                      const availableStock = Number(liveMenuItem?.quantity || 0);
+                      const canIncrement = Boolean(liveMenuItem && availableStock > pendingQty);
+
+                      return (
+                        <div
+                          key={item.id || idx}
+                          className="flex items-center justify-between gap-2 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-white truncate">{item.item_name}</span>
+                              {idx === 0 && (
+                                <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-primary/15 text-primary flex-shrink-0">
+                                  Latest
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-secondary-content">
+                              Ordered: x{item.quantity} • ₹{Number(item.line_total || 0).toFixed(2)}
+                              {item.created_at
+                                ? ` • ${new Date(item.created_at).toLocaleTimeString("en-IN", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    timeZone: "Asia/Kolkata",
+                                  })}`
+                                : ""}
+                            </span>
+                          </div>
+                          {liveMenuItem && (
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={pendingQty === 0}
+                                onClick={() => {
+                                  if (pendingQty > 0) {
+                                    setSelectedFoodItems({
+                                      ...selectedFoodItems,
+                                      [liveMenuItem.id]: pendingQty - 1,
+                                    });
+                                  }
+                                }}
+                                aria-label={`Decrease new ${item.item_name}`}
+                                className="h-7 w-7 p-0 bg-primary hover:bg-primary-hover text-black disabled:opacity-40"
+                              >
+                                <Minus className="h-3 w-3" />
+                              </Button>
+                              <span className="w-6 text-center text-xs font-black text-white tabular-nums">
+                                {displayQty}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={!canIncrement}
+                                onClick={() => {
+                                  if (pendingQty >= availableStock) {
+                                    toast.error(
+                                      availableStock === 0
+                                        ? `${item.item_name} is out of stock`
+                                        : `Only ${availableStock} ${item.item_name} available in stock`
+                                    );
+                                    return;
+                                  }
+                                  setSelectedFoodItems({
+                                    ...selectedFoodItems,
+                                    [liveMenuItem.id]: pendingQty + 1,
+                                  });
+                                }}
+                                aria-label={`Increase new ${item.item_name}`}
+                                className="h-7 w-7 p-0 bg-primary hover:bg-primary-hover text-black disabled:opacity-40"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             {foodCategoryList.map((category) => {
               // Filter by selected category and search query
               const categoryItems = menuItems.filter((item) => {
@@ -3382,7 +3500,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     {category}
                   </h4>
                   <div className="space-y-3">
-                    {categoryItems.map((item: any) => (
+                    {categoryItems.map((item: any) => {
+                      const existingQty = (booking?.booking_food_items || [])
+                        .filter(
+                          (ordered: any) =>
+                            ordered.menu_item_id === item.id &&
+                            String(ordered.status || "").toLowerCase() !== "cancelled"
+                        )
+                        .reduce((sum: number, ordered: any) => sum + Number(ordered.quantity || 0), 0);
+                      const pendingQty = selectedFoodItems[item.id] || 0;
+                      const displayQty = existingQty + pendingQty;
+                      return (
                       <div key={item.id} className="flex justify-between items-center p-4 bg-[var(--background)] border border-[#27272a] rounded-lg hover:border-primary/30 transition-colors">
                         <div className="flex-1">
                           <p className="text-lg font-bold text-white">{item.name}</p>
@@ -3391,31 +3519,34 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             <span className="text-xs text-muted-content">
                               • Stock: {item.quantity}
                             </span>
+                            {existingQty > 0 && (
+                              <span className="text-xs text-primary font-bold">
+                                • Ordered: x{existingQty}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
                           <Button
                             size="sm"
                             onClick={() => {
-                              const qty = (selectedFoodItems[item.id] || 0);
-                              if (qty > 0) {
-                                setSelectedFoodItems({ ...selectedFoodItems, [item.id]: qty - 1 });
+                              if (pendingQty > 0) {
+                                setSelectedFoodItems({ ...selectedFoodItems, [item.id]: pendingQty - 1 });
                               }
                             }}
-                            disabled={(selectedFoodItems[item.id] || 0) === 0}
+                            disabled={pendingQty === 0}
                             className="h-10 w-10 p-0 bg-primary hover:bg-primary-hover text-black"
                           >
                             <Minus className="h-4 w-4 " />
                           </Button>
                           <span className="text-lg font-black text-white w-10 text-center">
-                            {selectedFoodItems[item.id] || 0}
+                            {displayQty}
                           </span>
                           <Button
                             size="sm"
                             onClick={() => {
-                              const qty = (selectedFoodItems[item.id] || 0);
                               // Check stock availability
-                              if (qty >= item.quantity) {
+                              if (pendingQty >= item.quantity) {
                                 if (item.quantity === 0) {
                                   toast.error(`${item.name} is out of stock`);
                                 } else {
@@ -3423,7 +3554,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 }
                                 return;
                               }
-                              setSelectedFoodItems({ ...selectedFoodItems, [item.id]: qty + 1 });
+                              setSelectedFoodItems({ ...selectedFoodItems, [item.id]: pendingQty + 1 });
                             }}
                             className="h-10 w-10 p-0 bg-primary hover:bg-primary-hover text-black"
                           >
@@ -3431,7 +3562,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </Button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               );

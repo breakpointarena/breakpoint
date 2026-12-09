@@ -14,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { getMenuItems } from "./actions";
+import { getMenuItems, getBookingFoodHistory } from "./actions";
 import {
   Search,
   ShoppingCart,
@@ -28,6 +28,7 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { BookingOrderedFoodBanner } from "@/components/customer/food/BookingOrderedFoodBanner";
 import { toast } from "sonner";
 import Link from "next/link";
 import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
@@ -37,7 +38,9 @@ function FoodMenuPageContent() {
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const cartItems = useAppSelector((state) => state.foodCart.items);
+  const reduxBookingId = useAppSelector((state) => state.foodCart.bookingId);
   const bookingNumber = useAppSelector((state) => state.foodCart.bookingNumber);
+  const activeBookingId = searchParams.get("bookingId") || reduxBookingId;
 
   const cartTotal = useMemo(() => {
     return cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -54,6 +57,8 @@ function FoodMenuPageContent() {
   const [activeCategory, setActiveCategory] = useState("all");
   const [isCartListOpen, setIsCartListOpen] = useState(false);
   const [foodEnabled, setFoodEnabled] = useState(true);
+  const [orderedFoodItems, setOrderedFoodItems] = useState<any[]>([]);
+  const [orderedFoodSubtotal, setOrderedFoodSubtotal] = useState<number>(0);
 
   // Dynamically set main element z-index to ensure the fixed cart bar stays above the footer
   useEffect(() => {
@@ -90,6 +95,22 @@ function FoodMenuPageContent() {
 
     loadMenuData();
   }, []);
+
+  useEffect(() => {
+    if (!activeBookingId) {
+      setOrderedFoodItems([]);
+      setOrderedFoodSubtotal(0);
+      return;
+    }
+    getBookingFoodHistory(activeBookingId)
+      .then((res) => {
+        if (res.success) {
+          setOrderedFoodItems(res.items || []);
+          setOrderedFoodSubtotal(Number(res.foodSubtotal || 0));
+        }
+      })
+      .catch(() => {});
+  }, [activeBookingId]);
 
   /**
    * One read, not two.
@@ -258,6 +279,28 @@ function FoodMenuPageContent() {
           </div>
         )}
       </div>
+
+      {activeBookingId && (
+        <BookingOrderedFoodBanner
+          bookingNumber={bookingNumber}
+          foodSubtotal={orderedFoodSubtotal}
+          items={orderedFoodItems}
+          getCartQuantity={getCartItemQuantity}
+          canAddItem={(menuItemId) => {
+            const found = menuItems.find((m) => m.id === menuItemId);
+            return Boolean(
+              found &&
+                found.status === "available" &&
+                Number(found.quantity || 0) > getCartItemQuantity(menuItemId)
+            );
+          }}
+          onIncrement={(menuItemId) => {
+            const found = menuItems.find((m) => m.id === menuItemId);
+            if (found) handleAddToCart(found);
+          }}
+          onDecrement={(menuItemId) => dispatch(decrementQuantity(menuItemId))}
+        />
+      )}
 
       <div className="flex flex-col gap-4">
         <div className="relative group w-full xl:max-w-xs">
