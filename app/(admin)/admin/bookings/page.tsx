@@ -182,7 +182,7 @@ export default function AdminBookingsPage() {
   const [openCheckoutModal, setOpenCheckoutModal] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [expandedCustomers, setExpandedCustomers] = useState<Set<string>>(new Set());
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("grid");
   const [pendingPaymentModal, setPendingPaymentModal] = useState<{
     open: boolean;
     bookingId: string | null;
@@ -1288,12 +1288,12 @@ export default function AdminBookingsPage() {
       <div className="space-y-3 sm:space-y-4">
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-content" />
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-[#a1a1aa]" />
             <Input
-              placeholder="Search name, phone, or #..."
+              placeholder="Search name, phone, or booking ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-10 bg-[var(--surface)] border-[#27272a] text-white h-10 text-sm"
+              className="h-12 pl-11 rounded-xl border-[#303136] bg-[#1a1a1d] text-[15px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] placeholder:text-[#a1a1aa]"
             />
             {loading && (
               <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-primary animate-spin" />
@@ -1327,7 +1327,7 @@ export default function AdminBookingsPage() {
           </div>
         </div>
 
-        <div className="flex gap-1.5 sm:gap-2 overflow-x-auto pb-1 w-full">
+        <div className="flex gap-2 overflow-x-auto pb-1 w-full">
           {filterTabs.map((tab) => {
             const isActive = activeStatusFilter === tab.id;
             /* The attention tab carries amber when it has anything in it, so an
@@ -1339,7 +1339,7 @@ export default function AdminBookingsPage() {
               <button
                 key={tab.id}
                 onClick={() => handleFilterChange(tab.id)}
-                className={`px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-black uppercase border rounded-lg transition-all whitespace-nowrap flex items-center gap-1.5 shrink-0 ${isActive
+                className={`h-11 px-4 text-[13px] font-black uppercase border rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 ${isActive
                     ? isAlerting
                       ? "bg-amber-500 text-black border-transparent"
                       : "bg-primary text-black border-transparent"

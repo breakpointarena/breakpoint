@@ -3,14 +3,12 @@
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
-import { BookingTimingCell, SessionSummaryLine } from "./SessionTimeline";
 import { BookingStatusBadge } from "./BookingStatusBadge";
-import { AttentionBadges } from "./AttentionBadges";
-import { BookingTotalSplit } from "./BookingTotalSplit";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
-import { Calendar, Clock, MapPin, IndianRupee, Phone, User, Eye, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, CreditCard, Link2, Ban, Undo2, Loader2 } from "lucide-react";
+import { CalendarDays, Clock3, MapPin, IndianRupee, Phone, UserRound, Eye, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, CreditCard, Ban, Undo2, Loader2, Gamepad2, Square, Play, MessageCircle } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
+import { formatDbTime } from "@/lib/utils/timeSlots";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
 
@@ -67,7 +65,7 @@ export function BookingsGrid({
   liveNow
 }: BookingsGridProps) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
       {customerGroups.flatMap((group) => {
         return group.bookings.map((booking) => {
           const deviceSlot = booking.booking_device_slots?.[0];
@@ -102,19 +100,56 @@ export function BookingsGrid({
               : String(deviceSlot.device_station_number).trim()
             : null;
           const showTotalSplit = foodAmount > 0 || accessoriesAmount > 0;
-          const showTopSessionBanner = awaitingCheckIn || isPlaying;
+
+          const dateLabel = booking.checked_in_at
+            ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+            : deviceSlot?.slot_date
+              ? new Date(`${deviceSlot.slot_date}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
+              : new Date(booking.created_at).toLocaleDateString("en-IN", { day: "numeric", month: "short" });
+          const startLabel = isSession
+            ? (booking.checked_in_at ? formatClockTime12h(booking.checked_in_at) : "Not started")
+            : (booking.checked_in_at
+              ? formatClockTime12h(booking.checked_in_at)
+              : formatDbTime(deviceSlot?.slot_start_time));
+          const endLabel = isSession
+            ? (booking.completed_at ? formatClockTime12h(booking.completed_at) : booking.walk_in_planned_end ? formatClockTime12h(booking.walk_in_planned_end) : "Playing")
+            : (booking.completed_at
+              ? formatClockTime12h(booking.completed_at)
+              : formatDbTime(deviceSlot?.slot_end_time));
+          const durationLabel = isSession && booking.checked_in_at
+            ? (() => {
+                const end = booking.completed_at ? new Date(booking.completed_at).getTime() : liveNow;
+                const minutes = Math.max(1, Math.ceil((end - new Date(booking.checked_in_at).getTime()) / 60000));
+                const hours = Math.floor(minutes / 60);
+                const mins = minutes % 60;
+                return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+              })()
+            : !isSession && booking.checked_in_at
+              ? (() => {
+                  const end = booking.completed_at
+                    ? new Date(booking.completed_at).getTime()
+                    : liveNow;
+                  const minutes = Math.max(1, Math.ceil((end - new Date(booking.checked_in_at).getTime()) / 60000));
+                  const hours = Math.floor(minutes / 60);
+                  const mins = minutes % 60;
+                  return hours > 0 ? `${hours}h ${mins}m` : `${mins}m`;
+                })()
+            : deviceSlot?.duration_hours
+              ? `${Number(deviceSlot.duration_hours)}h`
+              : "N/A";
+          const deviceLabel = deviceSlot?.device_type || booking.walk_in_device_type_name || (isFoodOnly ? "Food order" : "N/A");
+          const playType = booking.shared_play_enabled ? "Shared play" : "Standard play";
 
           return (
             <Card
               key={booking.id}
-              className="flex flex-col h-full bg-[var(--surface)] border-[#27272a] hover:border-primary/40 transition-all overflow-hidden group hover:shadow-[0_0_20px_rgba(255,193,7,0.1)]"
+              className="flex flex-col h-full overflow-hidden rounded-2xl border border-[#303136] bg-[#1a1a1d] shadow-[0_18px_45px_rgba(0,0,0,0.32)]"
             >
-              {/* Header - Booking ID & Status */}
-              <div className="p-4 bg-gradient-to-br from-[var(--background)] to-[var(--surface)] border-b border-[#27272a]/50">
-                <div className="flex items-center justify-between mb-2.5">
+              <div className="px-5 pt-4 pb-3">
+                <div className="flex items-start justify-between gap-3">
                   <Link
                     href={`/admin/bookings/${booking.id}`}
-                    className="text-xs font-mono text-primary/70 hover:text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary rounded-sm"
+                    className="text-[15px] font-black tracking-tight text-[#ffc400] hover:text-[#ffdc66] hover:underline"
                     aria-label={`View booking ${booking.booking_number} details`}
                   >
                     {booking.booking_number}
@@ -122,155 +157,95 @@ export function BookingsGrid({
                   <BookingStatusBadge status={booking.status} size="sm" />
                 </div>
 
-                {/* Customer Name - Big */}
-                <h3 className="text-lg font-black text-white mb-0.5 truncate group-hover:text-primary transition-colors">
-                  {group.customerName}
-                </h3>
-                <p className="text-xs text-muted-content font-mono">{group.phone}</p>
-
-                <AttentionBadges booking={booking} compact className="mt-2" />
+                <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3.5">
+                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-[#343438] text-[#e5e5e7]">
+                    {isFoodOnly ? <UtensilsCrossed className="h-6 w-6" /> : <UserRound className="h-7 w-7" />}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-[18px] font-black text-white">{group.customerName}</h3>
+                    <p className="mt-0.5 text-sm font-medium text-[#a1a1aa]">{group.phone}</p>
+                  </div>
+                  <div className="flex shrink-0 gap-2">
+                    <a href={`tel:${group.phone}`} className="grid h-10 w-10 place-items-center rounded-xl border border-[#3a3a40] bg-[#29292d] text-[#d4d4d8] transition-colors hover:border-[#5a5a62] hover:text-white" aria-label={`Call ${group.customerName}`}>
+                      <Phone className="h-5 w-5" />
+                    </a>
+                    <a href={`https://wa.me/${group.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-xl border border-[#245a48] bg-[#173b36] text-[#20c77a] transition-colors hover:bg-[#1e4b43]" aria-label={`WhatsApp ${group.customerName}`}>
+                      <MessageCircle className="h-5 w-5" />
+                    </a>
+                  </div>
+                </div>
               </div>
 
-              {/* Content */}
-              <div className="p-4 space-y-2.5 flex-1 flex flex-col">
-                {/* Active / awaiting walk-in status callout */}
-                {showTopSessionBanner && (
-                  <div className={`p-2.5 rounded-lg border text-xs font-bold ${awaitingCheckIn
-                    ? "bg-amber-500/10 border-amber-500/30"
-                    : "bg-green-500/10 border-green-500/30"
-                    }`}>
-                    <SessionSummaryLine
-                      status={booking.status}
-                      createdAt={booking.created_at}
-                      checkedInAt={booking.checked_in_at}
-                      completedAt={booking.completed_at}
-                      plannedEndAt={booking.walk_in_planned_end || null}
-                      sharedPlayEnabled={booking.shared_play_enabled}
-                      sharedPlayParticipants={booking.shared_play_participants || []}
-                      bookingId={booking.id}
-                      billedOnActualTime={booking.billed_on_actual_time}
-                      slotEndTime={deviceSlot?.slot_end_time || null}
-                      onPlannedEndSaved={onPlannedEndSaved}
-                    />
-                    {awaitingCheckIn && (
-                      <p className="text-[11px] text-amber-300/70 font-medium mt-1">
-                        {booking.walk_in_device_type_name || "Device"} · station assigned on check-in
-                      </p>
-                    )}
+              <div className="mx-5 space-y-2.5 flex-1">
+                {!isFoodOnly && (
+                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
+                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#3a321f] text-[#ffc400]">
+                      <MapPin className="h-5 w-5" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#a1a1aa]">Device</p>
+                      <p className="truncate text-[15px] font-black text-white">{deviceLabel}</p>
+                      {stationLabel && <p className="truncate text-xs text-[#a1a1aa]">{stationLabel}</p>}
+                    </div>
                   </div>
                 )}
 
-                {/* Food Only Booking */}
-                {isFoodOnly && !isSession ? (
-                  <>
-                    {/* Food Order Badge */}
-                    <div className="flex items-center gap-2 p-2 bg-amber-500/10 rounded-lg border border-amber-500/30">
-                      <div className="p-1.5 bg-amber-500/20 rounded">
-                        <UtensilsCrossed className="h-4 w-4 text-amber-400" />
-                      </div>
-                      <div className="flex-1">
-                        <p className="text-xs text-amber-400">Food Order Only</p>
-                        <p className="text-sm font-bold text-white">{foodItems.length} item(s)</p>
-                      </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
+                    <CalendarDays className="h-6 w-6 shrink-0 text-[#b8860b]" />
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#a1a1aa]">Date</p>
+                      <p className="text-[15px] font-black text-white">{dateLabel}</p>
                     </div>
+                  </div>
+                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
+                    <Clock3 className="h-6 w-6 shrink-0 text-[#b8860b]" />
+                    <div className="min-w-0">
+                      <p className="text-xs text-[#a1a1aa]">Play Duration</p>
+                      <p className="text-[15px] font-black text-white">{durationLabel}</p>
+                    </div>
+                  </div>
+                </div>
 
-                    {/* Order Date */}
-                    <div className="flex items-center gap-2 p-2 bg-[var(--background)] rounded-lg border border-[#27272a]/50">
-                      <div className="p-1.5 bg-blue-500/10 rounded">
-                        <Calendar className="h-4 w-4 text-blue-400" />
-                      </div>
-                      <div className="flex-1">
-                        <p className="text-xs text-muted-content">Order Date</p>
-                        <p className="text-sm font-bold text-white">
-                          {new Date(booking.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric', year: 'numeric' })}
-                        </p>
-                        <p className="text-xs text-muted-content flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {formatClockTime12h(booking.created_at)}
-                        </p>
+                {!isFoodOnly && (
+                  <div className="grid grid-cols-1 gap-2.5">
+                    <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
+                      <Gamepad2 className="h-6 w-6 shrink-0 text-[#b8860b]" />
+                      <div className="min-w-0">
+                        <p className="text-xs text-[#a1a1aa]">Play Type</p>
+                        <p className="truncate text-[15px] font-black text-white">{playType}</p>
                       </div>
                     </div>
-                  </>
-                ) : (
-                  <>
-                    {/* Device Type Only */}
-                    <div className="flex items-center gap-2 p-2 bg-[var(--background)] rounded-lg border border-[#27272a]/50">
-                      <div className="p-1.5 bg-primary/10 rounded">
-                        <MapPin className="h-4 w-4 text-primary" />
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
+                        <Play className="h-4 w-4 shrink-0 fill-[#20c77a] text-[#20c77a]" />
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[#a1a1aa]">Start</p>
+                          <p className="whitespace-nowrap text-[12px] font-black text-[#20c77a]">{startLabel}</p>
+                        </div>
                       </div>
-                      <div className="flex-1">
-                        <p className="text-xs text-muted-content">Device</p>
-                        {/* Before check-in there is no station, only the type the
-                            customer is waiting for - "N/A" would read as an error. */}
-                        <p className="text-sm font-bold text-white truncate">
-                          {deviceSlot?.device_type || booking.walk_in_device_type_name || "N/A"}
-                        </p>
-                        {stationLabel && (
-                          <p className="text-xs text-muted-content truncate">
-                            {stationLabel}
-                          </p>
-                        )}
+                      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
+                        <Square className="h-4 w-4 shrink-0 text-[#ff5252]" />
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-[#a1a1aa]">End</p>
+                          <p className="whitespace-nowrap text-[12px] font-black text-[#ff5252]">{endLabel}</p>
+                        </div>
                       </div>
                     </div>
-
-                    {/* Date & Time */}
-                    <div className="flex items-start gap-2 p-2.5 bg-[var(--background)] rounded-lg border border-[#27272a]/50">
-                      <div className="p-1.5 bg-blue-500/10 rounded mt-0.5">
-                        <Calendar className="h-4 w-4 text-blue-400" />
-                      </div>
-                      <div className="flex-1 min-w-0">
-                        <p className="text-xs text-muted-content">Date & Time</p>
-                        <p className="text-sm font-bold text-white">
-                          {deviceSlot?.slot_date
-                            ? new Date(deviceSlot.slot_date).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })
-                            : booking.checked_in_at
-                              ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T00:00:00`).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })
-                              : new Date(booking.created_at).toLocaleDateString('en-IN', { month: 'short', day: 'numeric' })}
-                        </p>
-                        {isSession && !showTopSessionBanner ? (
-                          <div className="mt-1 text-xs">
-                            <SessionSummaryLine
-                              status={booking.status}
-                              createdAt={booking.created_at}
-                              checkedInAt={booking.checked_in_at}
-                              completedAt={booking.completed_at}
-                              plannedEndAt={booking.walk_in_planned_end || null}
-                              sharedPlayEnabled={booking.shared_play_enabled}
-                              sharedPlayParticipants={booking.shared_play_participants || []}
-                              bookingId={booking.id}
-                              billedOnActualTime={booking.billed_on_actual_time}
-                              slotEndTime={deviceSlot?.slot_end_time || null}
-                              onPlannedEndSaved={onPlannedEndSaved}
-                            />
-                          </div>
-                        ) : !isSession && (
-                          <div className="text-xs text-muted-content mt-1">
-                            <BookingTimingCell
-                              booking={booking}
-                              slot={deviceSlot}
-                              onPlannedEndSaved={onPlannedEndSaved}
-                            />
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  </>
+                  </div>
                 )}
 
-                {/* Payment Details */}
-                <div className="mt-auto p-2.5 bg-gradient-to-br from-primary/5 to-primary/10 rounded-lg border border-primary/20 space-y-2">
-                  <div className="flex items-center gap-2">
-                    <div className="p-1.5 bg-primary/20 rounded flex-shrink-0">
-                      <IndianRupee className="h-4 w-4 text-primary" />
+                <div className="mt-1 overflow-hidden rounded-xl border border-[#5a4824] bg-[#40351f]">
+                  <div className="flex items-center gap-3 px-4 py-3">
+                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#5a4824] text-[#ffc400]">
+                      <IndianRupee className="h-6 w-6" />
                     </div>
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs text-primary/70">Total Amount</p>
-                      <p className="text-lg font-black text-primary leading-tight">
-                        ₹{formatCurrency(displayedAmount)}
-                      </p>
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs text-[#bfb49a]">Total Amount</p>
+                      <p className="text-[22px] font-black leading-tight text-[#ffc400]">₹{formatCurrency(displayedAmount)}</p>
                     </div>
                     <PaymentStatusBadge
-                      status={booking.payment_status || 'pending'}
+                      status={booking.payment_status || "pending"}
                       bookingStatus={booking.status}
                       size="sm"
                       amountPaid={booking.amount_paid}
@@ -279,18 +254,20 @@ export function BookingsGrid({
                         : booking.balance_due}
                     />
                   </div>
-                  {showTotalSplit && (
-                    <div className="pt-1.5 border-t border-primary/15">
-                      <BookingTotalSplit
-                        deviceAmount={netDeviceAmount}
-                        foodAmount={foodAmount}
-                        accessoriesAmount={accessoriesAmount}
-                        showFood={foodEnabled}
-                        showAccessories={accessoriesEnabled}
-                        className="flex flex-wrap items-center gap-x-3 gap-y-1"
-                      />
+                  <div className="grid grid-cols-3 border-t border-[#624f26] bg-[#3a321f]/80 py-2.5 text-sm">
+                    <div className="flex items-center justify-center gap-2 border-r border-[#68572d] text-white">
+                      <Gamepad2 className="h-4 w-4 text-[#d4d4d8]" />
+                      <span>₹{formatCurrency(netDeviceAmount)}</span>
                     </div>
-                  )}
+                    <div className="flex items-center justify-center gap-2 border-r border-[#68572d] text-white">
+                      <UtensilsCrossed className="h-4 w-4 text-[#ffc400]" />
+                      <span>₹{formatCurrency(foodAmount)}</span>
+                    </div>
+                    <div className="flex items-center justify-center gap-2 text-white">
+                      <ShoppingBag className="h-4 w-4 text-violet-400" />
+                      <span>₹{formatCurrency(accessoriesAmount)}</span>
+                    </div>
+                  </div>
                 </div>
               </div>
 
