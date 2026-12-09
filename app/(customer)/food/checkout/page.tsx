@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useAppDispatch, useAppSelector } from "@/lib/redux/hooks";
 import {
   clearCart,
+  clearItems,
   removeFromCart,
   incrementQuantity,
   decrementQuantity
@@ -425,6 +426,18 @@ export default function FoodCheckoutPage() {
   };
 
   const handleNewOrder = () => {
+    if (bookingContext.bookingId) {
+      const params = new URLSearchParams({
+        bookingId: bookingContext.bookingId,
+        bookingNumber: bookingContext.bookingNumber || "",
+        phone: bookingContext.customerPhone || phone || "",
+        name: bookingContext.customerName || name || "",
+        date_of_birth: bookingContext.customerDob || "",
+      });
+      dispatch(clearItems());
+      router.push(`/food?${params.toString()}`);
+      return;
+    }
     dispatch(clearCart());
     router.push("/food");
   };

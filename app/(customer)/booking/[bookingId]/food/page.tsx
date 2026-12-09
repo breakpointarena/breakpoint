@@ -5,9 +5,10 @@ import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { useRouter, useParams, useSearchParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Plus, Minus, ShoppingCart, UtensilsCrossed, Coffee, Pizza, ShoppingBag , Loader2 } from 'lucide-react';
+import { Plus, Minus, ShoppingCart, UtensilsCrossed, Coffee, Pizza, ShoppingBag, Loader2 } from 'lucide-react';
 import { toast } from "sonner";
-import { getMenuItems, addFoodToBooking } from "./actions";
+import { getMenuItems, addFoodToBooking, getBookingOrderedFood } from "./actions";
+import { BookingOrderedFoodBanner } from "@/components/customer/food/BookingOrderedFoodBanner";
 import { FOOD_CATEGORIES, LEGACY_FOOD_CATEGORIES } from "@/lib/expenses/categories";
 import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
@@ -25,10 +26,24 @@ export default function FoodOrderPage() {
   const [activeCategory, setActiveCategory] = useState<string>("All");
   const [isCartListOpen, setIsCartListOpen] = useState(false);
   const [foodEnabled, setFoodEnabled] = useState(true);
+  const [orderedFoodItems, setOrderedFoodItems] = useState<any[]>([]);
+  const [orderedBookingNumber, setOrderedBookingNumber] = useState<string | null>(null);
+  const [orderedFoodSubtotal, setOrderedFoodSubtotal] = useState<number>(0);
+
+  const loadOrderedFood = async () => {
+    if (!bookingId) return;
+    const res = await getBookingOrderedFood(bookingId).catch(() => null);
+    if (res?.success) {
+      setOrderedFoodItems(res.items || []);
+      setOrderedBookingNumber(res.bookingNumber || null);
+      setOrderedFoodSubtotal(Number(res.foodSubtotal || 0));
+    }
+  };
 
   useEffect(() => {
     loadMenu();
-  }, []);
+    loadOrderedFood();
+  }, [bookingId]);
 
   const loadMenu = async () => {
     const settings = await getPublicArenaSettings().catch(() => ({ foodEnabled: true }));
@@ -175,6 +190,7 @@ export default function FoodOrderPage() {
       setConfirmedItems(foodItems);
       setShowSummary(false);
       setOrderConfirmed(true);
+      await loadOrderedFood();
       toast.success("Order Placed!", { description: "Your food order has been added to the booking." });
     } else {
       toast.error("Order Failed", { description: result.error || "Something went wrong." });
@@ -380,6 +396,26 @@ export default function FoodOrderPage() {
           </h1>
           <p className="text-sm text-zinc-400">Add food items to your booking</p>
         </div>
+
+        <BookingOrderedFoodBanner
+          bookingNumber={orderedBookingNumber}
+          foodSubtotal={orderedFoodSubtotal}
+          items={orderedFoodItems}
+          getCartQuantity={(menuItemId) => cart[menuItemId]?.quantity || 0}
+          canAddItem={(menuItemId) => {
+            const found = menuItems.find((m) => m.id === menuItemId);
+            return Boolean(
+              found &&
+                found.status === "available" &&
+                Number(found.quantity || 0) > (cart[menuItemId]?.quantity || 0)
+            );
+          }}
+          onIncrement={(menuItemId) => {
+            const found = menuItems.find((m) => m.id === menuItemId);
+            if (found) addToCart(found);
+          }}
+          onDecrement={(menuItemId) => removeFromCart(menuItemId)}
+        />
 
         {/* Category Filter — wraps onto multiple rows on mobile so no category is hidden off-screen */}
         <div className="flex flex-wrap gap-2 pb-2">
