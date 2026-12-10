@@ -428,7 +428,7 @@ export function BookingTimingCell({
             bookingId={booking.id}
             checkedInAt={booking.checked_in_at}
             plannedEndAt={booking.walk_in_planned_end || null}
-            billedOnActualTime={booking.billed_on_actual_time === true}
+            billedOnActualTime={false}
             onSaved={onPlannedEndSaved}
             showCheckoutIcon
           />
