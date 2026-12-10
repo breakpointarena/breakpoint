@@ -2,7 +2,16 @@
 
 import React, { useEffect, useState } from 'react';
 import { motion, AnimatePresence, Variants } from 'framer-motion';
-import { Gamepad2, Menu, X, ArrowRight } from 'lucide-react';
+import {
+  ArrowRight,
+  CalendarDays,
+  ClipboardList,
+  Home,
+  Menu,
+  PartyPopper,
+  Utensils,
+  X,
+} from 'lucide-react';
 import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
@@ -76,6 +85,18 @@ export default function Navbar() {
     if (link.path === '/my-subscription') return arenaSettings.subscriptionEnabled || arenaSettings.walletEnabled;
     return true;
   });
+
+  const mobileNavLinks = [
+    { label: 'Home', path: '/', Icon: Home },
+    { label: 'Book', path: '/booking', Icon: CalendarDays },
+    { label: 'Bookings', path: '/retrieve', Icon: ClipboardList },
+    ...(arenaSettings.foodEnabled
+      ? [{ label: 'Food', path: '/food', Icon: Utensils }]
+      : []),
+    ...(arenaSettings.eventsEnabled
+      ? [{ label: 'Events', path: '/events', Icon: PartyPopper }]
+      : []),
+  ];
 
   const slotLockExpiry = useAppSelector((state) => state.booking.slotLockExpiry);
 
@@ -327,6 +348,38 @@ export default function Navbar() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {!isMobileMenuOpen && (
+        <div
+          role="navigation"
+          aria-label="Mobile navigation"
+          className="fixed inset-x-0 bottom-0 z-[90] border-t border-zinc-800 bg-[#0F0F12]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl lg:hidden"
+        >
+          <div
+            className="mx-auto grid max-w-lg"
+            style={{ gridTemplateColumns: `repeat(${mobileNavLinks.length}, minmax(0, 1fr))` }}
+          >
+            {mobileNavLinks.map(({ label, path, Icon }) => {
+              const isActive = pathname === path || (path !== '/' && pathname?.startsWith(`${path}/`));
+
+              return (
+                <Link
+                  key={path}
+                  href={path}
+                  aria-label={label}
+                  aria-current={isActive ? 'page' : undefined}
+                  className={`flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-bold transition-colors ${
+                    isActive ? 'text-primary' : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  <Icon className={`h-5 w-5 ${isActive ? 'text-primary' : ''}`} aria-hidden="true" />
+                  <span className="max-w-full truncate">{label}</span>
+                </Link>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </nav>
   );
 };

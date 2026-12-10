@@ -109,7 +109,7 @@ main {
 @media (max-width: 768px) {
   main {
     min-height: calc(100vh - 600px); /* More space for mobile footer */
-    padding-bottom: 2rem !important;
+    padding-bottom: calc(5rem + env(safe-area-inset-bottom)) !important;
   }
 }
 

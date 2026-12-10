@@ -872,56 +872,60 @@ export default function AdminBookingsPage() {
     (loading || statsLoading || isPending || busyBookingAction !== null);
 
   return (
-    <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-2.5 sm:p-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
       {showFullPageLoader && (
         <BreakpointLoaderFullScreen
           text={isPending || busyBookingAction ? "Processing..." : "Loading Bookings..."}
         />
       )}
       {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 sm:gap-4">
+      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-2.5 sm:gap-4">
         <div>
-          <h1 className="text-xl sm:text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
-          <p className="text-xs sm:text-description font-medium mt-0.5 sm:mt-1">View and manage all customer bookings</p>
+          <h1 className="text-lg sm:text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
+          <p className="hidden sm:block text-xs sm:text-description font-medium mt-0.5 sm:mt-1">View and manage all customer bookings</p>
         </div>
-        <div className="flex flex-wrap gap-2 w-full md:w-auto">
+        <div className="flex items-center gap-2 w-full md:w-auto">
           <Button
             onClick={() => setFreeSlotsOpen(true)}
             variant="outline"
-            className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
+            aria-label="Free Slots"
+            title="Free Slots"
+            className="h-10 w-10 shrink-0 border-primary/40 p-0 text-primary hover:bg-primary/10 hover:text-primary sm:h-10 sm:w-auto sm:px-4"
           >
-            <Clock className="h-4 w-4 mr-1.5 sm:mr-2" />
-            Free Slots
+            <Clock className="h-4 w-4 sm:mr-2" />
+            <span className="sr-only sm:not-sr-only sm:font-black sm:uppercase sm:text-xs">Free Slots</span>
           </Button>
           <Button
             onClick={handleRefresh}
             disabled={loading}
             variant="outline"
-            className="border-[#27272a] text-white hover:bg-[var(--surface)] font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
+            aria-label="Refresh bookings"
+            title="Refresh bookings"
+            className="h-10 w-10 shrink-0 border-[#27272a] p-0 text-white hover:bg-[var(--surface)] sm:h-10 sm:w-auto sm:px-4"
           >
-            <RefreshCw className={`h-4 w-4 mr-1.5 sm:mr-2 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
+            <RefreshCw className={`h-4 w-4 sm:mr-2 ${loading ? 'animate-spin' : ''}`} />
+            <span className="sr-only sm:not-sr-only sm:font-black sm:uppercase sm:text-xs">Refresh</span>
           </Button>
           <Button
             onClick={() => router.push("/admin/bookings/walk-in")}
-            className="flex-1 sm:flex-initial bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-9 sm:h-10 px-4 sm:px-6"
+            className="h-10 flex-1 bg-gradient-primary px-3 text-[var(--button-text)] hover:bg-gradient-primary-hover sm:flex-initial sm:px-6"
           >
-            <PlusCircle className="h-4 w-4 mr-1.5 sm:mr-2 stroke-[3]" />
-            Walk-In Booking
+            <PlusCircle className="h-4 w-4 mr-1.5 stroke-[3] sm:mr-2" />
+            <span className="text-xs font-black uppercase">Walk-In Booking</span>
           </Button>
         </div>
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2 sm:gap-4">
+        <Card className="bg-[var(--surface)] border-[#27272a] p-2.5 sm:p-4 flex flex-col justify-center">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <div className="p-1.5 sm:p-2 bg-blue-500/10 rounded-lg shrink-0">
               <ReceiptIndianRupee className="h-4 w-4 sm:h-5 sm:w-5 text-blue-500" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] sm:text-label text-muted-content truncate">Total Bookings</p>
-              <p className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+              <p className="text-[10px] sm:text-label text-muted-content truncate">Total Bookings</p>
+              <p className="text-base sm:text-xl font-black text-white flex items-center gap-2">
                 {stats === null && statsLoading ? <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.total || 0} duration={1000} />}
                 {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
               </p>
@@ -929,14 +933,14 @@ export default function AdminBookingsPage() {
           </div>
         </Card>
 
-        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+        <Card className="bg-[var(--surface)] border-[#27272a] p-2.5 sm:p-4 flex flex-col justify-center">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <div className="p-1.5 sm:p-2 bg-green-500/10 rounded-lg shrink-0">
               <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-green-500" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] sm:text-label text-muted-content truncate">Checked In</p>
-              <p className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+              <p className="text-[10px] sm:text-label text-muted-content truncate">Checked In</p>
+              <p className="text-base sm:text-xl font-black text-white flex items-center gap-2">
                 {stats === null && statsLoading ? <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.checked_in || 0} duration={900} />}
                 {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
               </p>
@@ -944,11 +948,11 @@ export default function AdminBookingsPage() {
           </div>
         </Card>
 
-        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+        <Card className="bg-[var(--surface)] border-[#27272a] p-2.5 sm:p-4 flex flex-col justify-center">
           <div className="flex items-center justify-between gap-2 sm:gap-3">
             <div className="min-w-0">
-              <p className="text-[11px] sm:text-label text-muted-content truncate">Business Revenue</p>
-              <div className="text-lg sm:text-xl font-black text-primary leading-tight">
+              <p className="text-[10px] sm:text-label text-muted-content truncate">Business Revenue</p>
+              <div className="text-base sm:text-xl font-black text-primary leading-tight">
                 {stats === null && statsLoading ? (
                   <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-primary" />
                 ) : (
@@ -1061,14 +1065,14 @@ export default function AdminBookingsPage() {
           </div>
         </Card>
 
-        <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
+        <Card className="bg-[var(--surface)] border-[#27272a] p-2.5 sm:p-4 flex flex-col justify-center">
           <div className="flex items-center gap-2.5 sm:gap-3">
             <div className="p-1.5 sm:p-2 bg-green-600/10 rounded-lg shrink-0">
               <CheckCircle2 className="h-4 w-4 sm:h-5 sm:w-5 text-green-600" />
             </div>
             <div className="min-w-0">
-              <p className="text-[11px] sm:text-label text-muted-content truncate">Completed</p>
-              <p className="text-lg sm:text-xl font-black text-white flex items-center gap-2">
+              <p className="text-[10px] sm:text-label text-muted-content truncate">Completed</p>
+              <p className="text-base sm:text-xl font-black text-white flex items-center gap-2">
                 {stats === null && statsLoading ? <Loader2 className="h-4 w-4 sm:h-5 sm:w-5 animate-spin text-muted-content" /> : <CountUp end={stats?.completed || 0} duration={900} />}
                 {stats !== null && statsLoading && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-content" />}
               </p>
@@ -1079,7 +1083,7 @@ export default function AdminBookingsPage() {
       </div>
 
       {/* Date Filters — compact scrollable strip + expandable drawer on mobile, full bar on desktop */}
-      <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 space-y-3 sm:space-y-4">
+      <Card className="bg-[var(--surface)] border-[#27272a] p-2.5 sm:p-4 space-y-3 sm:space-y-4">
         {/* Quick Filter Strip */}
         <div>
           <div className="mb-2 flex items-center justify-between gap-2">
@@ -1124,7 +1128,7 @@ export default function AdminBookingsPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => setQuickDateRange(preset.id)}
-                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[11px] sm:text-xs h-8 sm:h-9 px-3 ${
+                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[10px] sm:text-xs h-8 sm:h-9 px-2.5 sm:px-3 ${
                   activeQuickFilter === preset.id
                     ? "bg-primary text-white border-primary glow-box-hover hover:bg-primary hover:text-white"
                     : "text-primary"
@@ -1293,7 +1297,7 @@ export default function AdminBookingsPage() {
               placeholder="Search name, phone, or booking ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="h-12 pl-11 rounded-xl border-[#303136] bg-[#1a1a1d] text-[15px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] placeholder:text-[#a1a1aa]"
+              className="h-11 sm:h-12 pl-11 rounded-xl border-[#303136] bg-[#1a1a1d] text-sm sm:text-[15px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] placeholder:text-[#a1a1aa]"
             />
             {loading && (
               <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-primary animate-spin" />
@@ -1339,7 +1343,7 @@ export default function AdminBookingsPage() {
               <button
                 key={tab.id}
                 onClick={() => handleFilterChange(tab.id)}
-                className={`h-11 px-4 text-[13px] font-black uppercase border rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 ${isActive
+                className={`h-9 sm:h-11 px-3 sm:px-4 text-[11px] sm:text-[13px] font-black uppercase border rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 ${isActive
                     ? isAlerting
                       ? "bg-amber-500 text-black border-transparent"
                       : "bg-primary text-black border-transparent"
@@ -1365,7 +1369,7 @@ export default function AdminBookingsPage() {
           <BreakpointLoader size="lg" text="Loading Bookings..." />
         </div>
       ) : bookings.length === 0 ? (
-        <Card className="bg-[var(--surface)] border-[#27272a] p-12">
+        <Card className="bg-[var(--surface)] border-[#27272a] p-6 sm:p-12">
           <div className="text-center space-y-2">
             <ReceiptIndianRupee className="h-12 w-12 text-zinc-700 mx-auto" />
             <h3 className="text-lg font-black text-muted-content uppercase">No Bookings Found</h3>

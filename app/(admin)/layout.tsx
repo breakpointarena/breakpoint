@@ -17,6 +17,7 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const pathname = usePathname();
   const isLoginPage = pathname === "/admin/login";
 
@@ -25,7 +26,7 @@ export default function AdminLayout({
       <ScrollToTop />
       {/* Toaster is mounted once in the root layout (app/layout.tsx).
           Mounting a second one here rendered every toast twice on admin routes. */}
-      <div className="flex h-screen bg-[var(--background)] overflow-hidden font-sans relative">
+      <div className="relative flex h-[100dvh] overflow-hidden bg-[var(--background)] font-sans md:h-screen">
       {/* Animated purple background - same as customer pages */}
       <AnimatedBackground />
 
@@ -41,7 +42,9 @@ export default function AdminLayout({
         <Sidebar
           isOpen={sidebarOpen}
           onToggle={() => setSidebarOpen(!sidebarOpen)}
-          onClose={() => setSidebarOpen(false)}
+          mobileOpen={mobileSidebarOpen}
+          onOpenSidebar={() => setMobileSidebarOpen(true)}
+          onClose={() => setMobileSidebarOpen(false)}
         />
       )}
 
@@ -50,7 +53,10 @@ export default function AdminLayout({
 
         {/* Top Navigation - Receives toggle trigger hook */}
         {!isLoginPage && (
-          <Topbar onToggleSidebar={() => setSidebarOpen(!sidebarOpen)} onOpenSidebar={() => setSidebarOpen(true)} />
+          <Topbar
+            onToggleSidebar={() => setSidebarOpen(!sidebarOpen)}
+            onOpenSidebar={() => setMobileSidebarOpen(true)}
+          />
         )}
 
         {/* Page Content */}

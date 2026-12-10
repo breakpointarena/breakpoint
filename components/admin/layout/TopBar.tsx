@@ -71,7 +71,7 @@ export function Topbar({ onToggleSidebar, onOpenSidebar }: TopbarProps) {
   };
 
   return (
-    <header className="h-[72px] flex-shrink-0 bg-[var(--background)]/80 backdrop-blur-md border-b border-[#27272a] flex items-center justify-between px-4 md:px-8 animate-in slide-in-from-top-full duration-500 z-40">
+    <header className="z-40 flex h-16 flex-shrink-0 items-center justify-between border-b border-[#27272a] bg-[var(--background)]/80 px-3 backdrop-blur-md animate-in slide-in-from-top-full duration-500 sm:px-4 md:h-[72px] md:px-8">
       <div className="flex items-center gap-3 flex-1 max-w-md md:max-w-xl pr-2">
         <Button
           variant="ghost"
@@ -85,10 +85,10 @@ export function Topbar({ onToggleSidebar, onOpenSidebar }: TopbarProps) {
       </div>
 
       {/* Right Block: Actions Tray & Profile Widget */}
-      <div className="flex items-center gap-3 md:gap-6 flex-shrink-0">
+      <div className="flex flex-shrink-0 items-center gap-1.5 sm:gap-3 md:gap-6">
         
         {/* Action Quick Toggles Utilities */}
-        <div className="flex items-center gap-2 md:gap-4 text-[#a1a1aa]">
+        <div className="flex items-center gap-1 text-[#a1a1aa] sm:gap-2 md:gap-4">
           <NotificationBell />
 
           <SoundSettings />
@@ -98,20 +98,20 @@ export function Topbar({ onToggleSidebar, onOpenSidebar }: TopbarProps) {
           </button>
         </div>
 
-        <div className="h-8 w-px bg-[#27272a]"></div>
+        <div className="hidden h-8 w-px bg-[#27272a] sm:block"></div>
 
         {/* Logout Button */}
         <Button
           variant="ghost"
           size="icon"
           onClick={handleLogout}
-          className="text-muted-content hover:text-primary hover:bg-[var(--surface-hover)] transition-all duration-300 h-9 w-9"
+          className="h-8 w-8 text-muted-content transition-all duration-300 hover:bg-[var(--surface-hover)] hover:text-primary sm:h-9 sm:w-9"
           title="Logout"
         >
           <LogOut className="h-5 w-5" />
         </Button>
 
-        <div className="h-8 w-px bg-[#27272a]"></div>
+        <div className="hidden h-8 w-px bg-[#27272a] sm:block"></div>
 
         {/* User Account Frame Section */}
         <div className="flex items-center gap-2 md:gap-3 cursor-pointer group select-none">
@@ -140,7 +140,7 @@ export function Topbar({ onToggleSidebar, onOpenSidebar }: TopbarProps) {
           </div>
 
           {/* Profile Circle Avatar Frame */}
-          <div className="h-9 w-9 md:h-10 md:w-10 rounded-full bg-[#27272a] border-2 border-transparent group-hover:border-primary group-hover:shadow-[0_0_15px_rgba(168,85,247,0.3)] transition-all duration-300 overflow-hidden transform group-hover:scale-105">
+          <div className="h-8 w-8 overflow-hidden rounded-full border-2 border-transparent bg-[#27272a] transition-all duration-300 group-hover:scale-105 group-hover:border-primary group-hover:shadow-[0_0_15px_rgba(168,85,247,0.3)] md:h-10 md:w-10">
             <img
               src={`https://api.dicebear.com/7.x/avataaars/svg?seed=${userName}&backgroundColor=A855F7`}
               alt="Avatar"

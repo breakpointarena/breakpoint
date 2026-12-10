@@ -7,7 +7,8 @@ import { useEffect, useState } from "react";
 import {
   LayoutDashboard, Calendar, Monitor, Utensils, Tag, ShoppingBag,
   PartyPopper, BarChart2, LogOut, ChevronLeft,
-  User2Icon, Crown, Clock, Loader2, WalletCards, ReceiptIndianRupee, Settings
+  User2Icon, Crown, Clock, Loader2, WalletCards, ReceiptIndianRupee, Settings,
+  MoreHorizontal, X,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
@@ -39,11 +40,13 @@ const navItems = [
 
 interface SidebarProps {
   isOpen: boolean;
+  mobileOpen: boolean;
   onToggle: () => void;
+  onOpenSidebar: () => void;
   onClose: () => void;
 }
 
-export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
+export function Sidebar({ isOpen, mobileOpen, onToggle, onOpenSidebar, onClose }: SidebarProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [userRole, setUserRole] = useState<UserRole>(null);
@@ -81,6 +84,18 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
     if (item.href === "/admin/events") return arenaSettings.eventsEnabled;
     return true;
   });
+
+  const mobileNavItems = [
+    "/admin/dashboard",
+    "/admin/bookings",
+    "/admin/timeline",
+    "/admin/food",
+    "/admin/devices",
+    "/admin/due-payments",
+  ]
+    .map((href) => filteredNavItems.find((item) => item.href === href))
+    .filter((item): item is (typeof filteredNavItems)[number] => Boolean(item))
+    .slice(0, 4);
 
   // Only dismiss the panel drawer on mobile devices (< 768px tailwind breakpoint)
   const handleNavigationClick = () => {
@@ -123,17 +138,19 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
   return (
     <>
       {/* MOBILE OVERLAY DIMMER */}
-      {isOpen && (
+      {mobileOpen && (
         <div
           onClick={onClose}
-          className="fixed inset-0 bg-black/60 backdrop-blur-sm z-40 md:hidden animate-in fade-in duration-300"
+          aria-hidden="true"
+          className="fixed inset-0 z-40 animate-in fade-in duration-300 bg-black/70 backdrop-blur-sm md:hidden"
         />
       )}
 
       {/* RENDER SIDEBAR CONTAINER */}
       <aside
-        className={`fixed top-0 bottom-0 left-0 z-50 md:sticky flex-shrink-0 bg-[var(--background)] border-r border-[#27272a] flex flex-col h-[100dvh] md:h-screen overflow-hidden transition-all duration-300 ease-in-out ${isOpen ? "w-[288px] translate-x-0" : "w-[80px] -translate-x-full md:translate-x-0"
-          }`}
+        className={`fixed inset-y-0 left-0 z-50 flex w-[min(288px,88vw)] flex-shrink-0 flex-col overflow-hidden border-r border-[#27272a] bg-[var(--background)] transition-all duration-300 ease-in-out md:sticky md:top-0 md:h-screen md:translate-x-0 ${
+          mobileOpen ? "translate-x-0" : "-translate-x-full"
+        } ${isOpen ? "md:w-[288px]" : "md:w-[80px]"}`}
       >
 
         {/* BRAND LOGO AREA + INTEGRATED DESKTOP/MOBILE CONTROLLER */}
@@ -174,13 +191,19 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
           {/* DYNAMIC TOGGLE SWITCH BUTTON */}
           <button
             onClick={onToggle}
-            className={`rounded-xl text-[#a1a1aa] hover:text-white hover:bg-[var(--surface-hover)] transition-all border border-transparent hover:border-[#27272a] flex-shrink-0 ${isOpen ? "p-2" : "p-1"
-              }`}
+            className={`hidden rounded-xl border border-transparent text-[#a1a1aa] transition-all hover:border-[#27272a] hover:bg-[var(--surface-hover)] hover:text-white md:flex ${isOpen ? "p-2" : "p-1"}`}
             aria-label="Toggle Navigation Layout Menu"
           >
             <ChevronLeft
               className={`transition-transform duration-300 ${isOpen ? "h-5 w-5" : "h-4 w-4 rotate-180"}`}
             />
+          </button>
+          <button
+            onClick={onClose}
+            className="rounded-xl border border-transparent p-2 text-zinc-400 transition-colors hover:border-zinc-700 hover:bg-[var(--surface-hover)] hover:text-white md:hidden"
+            aria-label="Close navigation menu"
+          >
+            <X className="h-5 w-5" />
           </button>
         </div>
 
@@ -259,6 +282,49 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
           </button>
         </div>
       </aside>
+
+      <div
+        role="navigation"
+        aria-label="Admin mobile navigation"
+        className="fixed inset-x-0 bottom-0 z-40 border-t border-zinc-800 bg-[var(--background)]/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.35)] backdrop-blur-xl md:hidden"
+      >
+        <div className="mx-auto grid max-w-lg grid-cols-5">
+          {mobileNavItems.map((item, index) => {
+            const isActive = pathname === item.href || pathname?.startsWith(`${item.href}/`);
+            const Icon = item.icon;
+            const label = index === 0 ? "Overview" : item.name;
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                prefetch={false}
+                onClick={handleNavigationClick}
+                aria-label={item.name}
+                aria-current={isActive ? "page" : undefined}
+                className={`flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-bold transition-colors ${
+                  isActive ? "text-primary" : "text-zinc-400 hover:text-white"
+                }`}
+              >
+                <Icon className={`h-5 w-5 ${isActive ? "text-primary" : ""}`} aria-hidden="true" />
+                <span className="max-w-full truncate">{label}</span>
+              </Link>
+            );
+          })}
+          <button
+            type="button"
+            onClick={onOpenSidebar}
+            aria-label="Open all admin pages"
+            aria-expanded={mobileOpen}
+            className={`flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-bold transition-colors ${
+              mobileOpen ? "text-primary" : "text-zinc-400 hover:text-white"
+            }`}
+          >
+            <MoreHorizontal className="h-5 w-5" aria-hidden="true" />
+            <span>More</span>
+          </button>
+        </div>
+      </div>
     </>
   );
 }

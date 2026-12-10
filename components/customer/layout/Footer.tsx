@@ -41,7 +41,7 @@ export default function Footer() {
   ];
 
   return (
-    <footer className="bg-[#121212] border-t border-white/5 pt-12 md:pt-16 pb-6 md:pb-8 overflow-hidden relative mt-auto">
+    <footer className="relative mt-auto overflow-hidden border-t border-white/5 bg-[#121212] pt-12 pb-[calc(5rem+env(safe-area-inset-bottom))] md:pt-16 md:pb-8">
 
       {/* Subtle background glow to match the dark theme */}
       <div className="absolute bottom-0 left-1/2 -translate-x-1/2 w-3/4 h-32 bg-[#FFC107]/5 blur-[100px] pointer-events-none" />

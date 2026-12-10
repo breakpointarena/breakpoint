@@ -65,7 +65,7 @@ export function BookingsGrid({
   liveNow
 }: BookingsGridProps) {
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
+    <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-3 sm:gap-4">
       {customerGroups.flatMap((group) => {
         return group.bookings.map((booking) => {
           const deviceSlot = booking.booking_device_slots?.[0];
@@ -145,7 +145,7 @@ export function BookingsGrid({
               key={booking.id}
               className="flex flex-col h-full overflow-hidden rounded-2xl border border-[#303136] bg-[#1a1a1d] shadow-[0_18px_45px_rgba(0,0,0,0.32)]"
             >
-              <div className="px-5 pt-4 pb-3">
+              <div className="px-3 pt-3 pb-2 sm:px-5 sm:pt-4 sm:pb-3">
                 <div className="flex items-start justify-between gap-3">
                   <Link
                     href={`/admin/bookings/${booking.id}`}
@@ -157,20 +157,20 @@ export function BookingsGrid({
                   <BookingStatusBadge status={booking.status} size="sm" />
                 </div>
 
-                <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3.5">
-                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-[#343438] text-[#e5e5e7]">
-                    {isFoodOnly ? <UtensilsCrossed className="h-6 w-6" /> : <UserRound className="h-7 w-7" />}
+                <div className="mt-2.5 flex items-center gap-2.5 rounded-xl border border-[#303136] bg-[#202023] px-3 py-2.5 sm:mt-3 sm:gap-3 sm:px-4 sm:py-3.5">
+                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-lg bg-[#343438] text-[#e5e5e7] sm:h-12 sm:w-12">
+                    {isFoodOnly ? <UtensilsCrossed className="h-5 w-5 sm:h-6 sm:w-6" /> : <UserRound className="h-6 w-6 sm:h-7 sm:w-7" />}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-[18px] font-black text-white">{group.customerName}</h3>
-                    <p className="mt-0.5 text-sm font-medium text-[#a1a1aa]">{group.phone}</p>
+                    <h3 className="truncate text-base font-black text-white sm:text-[18px]">{group.customerName}</h3>
+                    <p className="mt-0.5 text-xs font-medium text-[#a1a1aa] sm:text-sm">{group.phone}</p>
                   </div>
                   <div className="flex shrink-0 gap-2">
-                    <a href={`tel:${group.phone}`} className="grid h-10 w-10 place-items-center rounded-xl border border-[#3a3a40] bg-[#29292d] text-[#d4d4d8] transition-colors hover:border-[#5a5a62] hover:text-white" aria-label={`Call ${group.customerName}`}>
-                      <Phone className="h-5 w-5" />
+                    <a href={`tel:${group.phone}`} className="grid h-9 w-9 place-items-center rounded-xl border border-[#3a3a40] bg-[#29292d] text-[#d4d4d8] transition-colors hover:border-[#5a5a62] hover:text-white sm:h-10 sm:w-10" aria-label={`Call ${group.customerName}`}>
+                      <Phone className="h-4 w-4 sm:h-5 sm:w-5" />
                     </a>
-                    <a href={`https://wa.me/${group.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-xl border border-[#245a48] bg-[#173b36] text-[#20c77a] transition-colors hover:bg-[#1e4b43]" aria-label={`WhatsApp ${group.customerName}`}>
-                      <MessageCircle className="h-5 w-5" />
+                    <a href={`https://wa.me/${group.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="grid h-9 w-9 place-items-center rounded-xl border border-[#245a48] bg-[#173b36] text-[#20c77a] transition-colors hover:bg-[#1e4b43] sm:h-10 sm:w-10" aria-label={`WhatsApp ${group.customerName}`}>
+                      <MessageCircle className="h-4 w-4 sm:h-5 sm:w-5" />
                     </a>
                   </div>
                 </div>
@@ -178,53 +178,53 @@ export function BookingsGrid({
 
               <div className="mx-5 space-y-2.5 flex-1">
                 {!isFoodOnly && (
-                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#3a321f] text-[#ffc400]">
+                  <div className="flex items-center gap-2.5 rounded-xl border border-[#303136] bg-[#202023] px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#3a321f] text-[#ffc400] sm:h-11 sm:w-11">
                       <MapPin className="h-5 w-5" />
                     </div>
                     <div className="min-w-0">
-                      <p className="text-xs text-[#a1a1aa]">Device</p>
-                      <p className="truncate text-[15px] font-black text-white">{deviceLabel}</p>
+                      <p className="text-[11px] text-[#a1a1aa] sm:text-xs">Device</p>
+                      <p className="truncate text-sm font-black text-white sm:text-[15px]">{deviceLabel}</p>
                       {stationLabel && <p className="truncate text-xs text-[#a1a1aa]">{stationLabel}</p>}
                     </div>
                   </div>
                 )}
 
                 <div className="grid grid-cols-2 gap-2.5">
-                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                    <CalendarDays className="h-6 w-6 shrink-0 text-[#b8860b]" />
+                  <div className="flex items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-2.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+                    <CalendarDays className="h-5 w-5 shrink-0 text-[#b8860b] sm:h-6 sm:w-6" />
                     <div className="min-w-0">
-                      <p className="text-xs text-[#a1a1aa]">Date</p>
-                      <p className="text-[15px] font-black text-white">{dateLabel}</p>
+                      <p className="text-[11px] text-[#a1a1aa] sm:text-xs">Date</p>
+                      <p className="text-sm font-black text-white sm:text-[15px]">{dateLabel}</p>
                     </div>
                   </div>
-                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                    <Clock3 className="h-6 w-6 shrink-0 text-[#b8860b]" />
+                  <div className="flex items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-2.5 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+                    <Clock3 className="h-5 w-5 shrink-0 text-[#b8860b] sm:h-6 sm:w-6" />
                     <div className="min-w-0">
-                      <p className="text-xs text-[#a1a1aa]">Play Duration</p>
-                      <p className="text-[15px] font-black text-white">{durationLabel}</p>
+                      <p className="text-[11px] text-[#a1a1aa] sm:text-xs">Play Duration</p>
+                      <p className="text-sm font-black text-white sm:text-[15px]">{durationLabel}</p>
                     </div>
                   </div>
                 </div>
 
                 {!isFoodOnly && (
                   <div className="grid grid-cols-1 gap-2.5">
-                    <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                      <Gamepad2 className="h-6 w-6 shrink-0 text-[#b8860b]" />
+                    <div className="flex items-center gap-2.5 rounded-xl border border-[#303136] bg-[#202023] px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+                      <Gamepad2 className="h-5 w-5 shrink-0 text-[#b8860b] sm:h-6 sm:w-6" />
                       <div className="min-w-0">
-                        <p className="text-xs text-[#a1a1aa]">Play Type</p>
-                        <p className="truncate text-[15px] font-black text-white">{playType}</p>
+                        <p className="text-[11px] text-[#a1a1aa] sm:text-xs">Play Type</p>
+                        <p className="truncate text-sm font-black text-white sm:text-[15px]">{playType}</p>
                       </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2.5">
-                      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
+                      <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-[#303136] bg-[#202023] px-2.5 py-2.5 sm:gap-2 sm:px-3 sm:py-3">
                         <Play className="h-4 w-4 shrink-0 fill-[#20c77a] text-[#20c77a]" />
                         <div className="min-w-0">
                           <p className="text-[11px] text-[#a1a1aa]">Start</p>
                           <p className="whitespace-nowrap text-[12px] font-black text-[#20c77a]">{startLabel}</p>
                         </div>
                       </div>
-                      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
+                      <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-[#303136] bg-[#202023] px-2.5 py-2.5 sm:gap-2 sm:px-3 sm:py-3">
                         <Square className="h-4 w-4 shrink-0 text-[#ff5252]" />
                         <div className="min-w-0">
                           <p className="text-[11px] text-[#a1a1aa]">End</p>
@@ -236,13 +236,13 @@ export function BookingsGrid({
                 )}
 
                 <div className="mt-1 overflow-hidden rounded-xl border border-[#5a4824] bg-[#40351f]">
-                  <div className="flex items-center gap-3 px-4 py-3">
-                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#5a4824] text-[#ffc400]">
+                  <div className="flex items-center gap-2.5 px-3 py-2.5 sm:gap-3 sm:px-4 sm:py-3">
+                    <div className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-[#5a4824] text-[#ffc400] sm:h-11 sm:w-11">
                       <IndianRupee className="h-6 w-6" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs text-[#bfb49a]">Total Amount</p>
-                      <p className="text-[22px] font-black leading-tight text-[#ffc400]">₹{formatCurrency(displayedAmount)}</p>
+                      <p className="text-[11px] text-[#bfb49a] sm:text-xs">Total Amount</p>
+                      <p className="text-xl font-black leading-tight text-[#ffc400] sm:text-[22px]">₹{formatCurrency(displayedAmount)}</p>
                     </div>
                     <PaymentStatusBadge
                       status={booking.payment_status || "pending"}
