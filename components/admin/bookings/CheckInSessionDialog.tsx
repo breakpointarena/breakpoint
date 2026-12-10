@@ -327,7 +327,7 @@ export function CheckInSessionDialog({
                   {[
                     {
                       value: "standard" as const,
-                      title: "Standard play",
+                      title: "Classic Play",
                       description: "One booking bill based on the player count."
                     },
                     {

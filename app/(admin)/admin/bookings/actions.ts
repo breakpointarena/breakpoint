@@ -286,7 +286,7 @@ async function attachSharedPlayPeriods(bookings: any[]) {
 
   const { data: participants, error } = await supabaseAdmin
     .from("shared_play_participants")
-    .select("id, booking_id, name, customer_id, customer:customers(id, name, phone, email), shared_play_periods(id, started_at, ended_at, hourly_rate, extra_player_rate, included_players)")
+    .select("id, booking_id, name, customer_id, customer:customers(id, name, phone, email), shared_play_periods(id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
     .in("booking_id", sharedBookingIds);
   if (error) throw error;
 
@@ -557,7 +557,7 @@ export async function getBookingDetails(bookingId: string) {
     if (data.shared_play_enabled || data.status === "checked_in") {
       const { data: participants, error: participantError } = await supabaseAdmin
         .from("shared_play_participants")
-        .select("id, name, customer_id, customer:customers(id, name, phone, email, date_of_birth), billed_amount, charge_amount, checked_out_at, settled_amount, wallet_amount, manual_discount_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players)")
+        .select("id, name, customer_id, customer:customers(id, name, phone, email, date_of_birth), billed_amount, charge_amount, checked_out_at, settled_amount, wallet_amount, manual_discount_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players, frame_result)")
         .eq("booking_id", bookingId)
         .order("created_at", { ascending: true });
       if (participantError) throw participantError;
@@ -1556,6 +1556,34 @@ export async function undoLatestSharedPlayChange(bookingId: string) {
   }
 }
 
+/** Record a frame's losing players, or clear the result to return to an even split. */
+export async function setSharedPlayFrameLosers(
+  bookingId: string,
+  periodIds: string[],
+  loserParticipantIds: string[]
+) {
+  await requireStaff();
+  if (periodIds.length < 2 || new Set(periodIds).size !== periodIds.length) {
+    return { success: false as const, error: "This frame needs at least two different players." };
+  }
+  if (loserParticipantIds.some((id) => !id) || new Set(loserParticipantIds).size !== loserParticipantIds.length) {
+    return { success: false as const, error: "The loser selection is invalid." };
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin.rpc("set_shared_play_frame_losers", {
+      p_booking_id: bookingId,
+      p_period_ids: periodIds,
+      p_loser_participant_ids: loserParticipantIds,
+    });
+    if (error) throw error;
+    revalidatePath("/admin/bookings");
+    return { success: true as const, message: String(data || "Frame result saved") };
+  } catch (error: any) {
+    return { success: false as const, error: error.message || "Could not save this frame result." };
+  }
+}
+
 export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: string) {
   const actor = await requireStaff();
   try {
@@ -1571,7 +1599,7 @@ export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: 
 
     const { data: participants, error: participantsError } = await supabaseAdmin
       .from("shared_play_participants")
-      .select("id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players)")
+      .select("id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
       .eq("booking_id", bookingId);
     if (participantsError) throw participantsError;
     if ((participants || []).some((participant: any) => participant.checked_out_at)) {
@@ -1620,7 +1648,7 @@ async function sharedPlayParticipantCheckoutQuote(
 ) {
   const { data: booking, error: bookingError } = await supabaseAdmin
     .from("bookings")
-    .select("id, status, shared_play_enabled, device_subtotal, subscription_discount, promo_discount, happy_hour_discount, booking_device_slots(hourly_rate, included_players, extra_player_charge), shared_play_participants(id, name, customer_id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players))")
+    .select("id, status, shared_play_enabled, device_subtotal, subscription_discount, promo_discount, happy_hour_discount, booking_device_slots(hourly_rate, included_players, extra_player_charge), shared_play_participants(id, name, customer_id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result))")
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError) throw bookingError;
@@ -1735,6 +1763,37 @@ export async function getSharedPlayCheckoutAllQuotes(bookingId: string) {
   } catch (error: any) {
     console.error("Shared-play checkout-all quote error:", error);
     return { success: false as const, error: error.message || "Could not calculate the participants' bills." };
+  }
+}
+
+/** Refresh unpaid completed Shared Play balances from their saved frame results. */
+export async function refreshUnpaidSharedPlayCharges(bookingId: string) {
+  await requireStaff();
+  try {
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, status, billed_on_actual_time, shared_play_enabled, completed_at")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking || booking.status !== "completed" || booking.billed_on_actual_time !== true || booking.shared_play_enabled !== true || !booking.completed_at) {
+      throw new Error("Only completed Shared Play sessions can be refreshed.");
+    }
+
+    const { data: participants, error: participantsError } = await supabaseAdmin
+      .from("shared_play_participants")
+      .select("id, settled_amount")
+      .eq("booking_id", bookingId);
+    if (participantsError) throw participantsError;
+    if ((participants || []).some((participant: any) => Number(participant.settled_amount || 0) > 0)) {
+      throw new Error("Charges cannot be refreshed after a participant has paid.");
+    }
+
+    await saveSharedPlayShares(bookingId, new Date(booking.completed_at));
+    revalidatePath("/admin/bookings");
+    return { success: true as const };
+  } catch (error: any) {
+    return { success: false as const, error: error.message || "Could not refresh Shared Play charges." };
   }
 }
 
@@ -2312,7 +2371,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
 
   const { data: periodRows, error: periodsError } = await supabaseAdmin
     .from("shared_play_periods")
-    .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players")
+    .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result")
     .in("participant_id", participantIds);
   if (periodsError) throw periodsError;
   let periods = periodRows || [];
@@ -2330,7 +2389,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
         started_at: booking.checked_in_at,
         ended_at: endedAt.toISOString()
       })
-      .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players")
+      .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result")
       .single();
     if (insertPeriodError) throw insertPeriodError;
     periods = [period];
@@ -5290,7 +5349,7 @@ export async function checkOutWalkInSession(
 
       const { data: periods, error: periodsError } = await supabaseAdmin
         .from("shared_play_periods")
-        .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players")
+        .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result")
         .in("participant_id", participantIds);
       if (periodsError) throw periodsError;
 

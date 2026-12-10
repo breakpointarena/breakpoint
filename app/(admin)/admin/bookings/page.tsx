@@ -405,6 +405,14 @@ export default function AdminBookingsPage() {
     refreshAll();
   };
 
+  const handleOpenBookingDetails = (booking: any) => {
+    if (window.matchMedia("(max-width: 639px)").matches) {
+      router.push(`/admin/bookings/${booking.id}`);
+      return;
+    }
+    setSelectedBooking(booking);
+  };
+
   /**
    * Cancelling is offered for a booking that has not started, and nothing else.
    *
@@ -1375,7 +1383,7 @@ export default function AdminBookingsPage() {
       ) : viewMode === "grid" ? (
         <BookingsGrid
           customerGroups={customerGroups}
-          onBookingClick={(booking) => setSelectedBooking(booking)}
+          onBookingClick={handleOpenBookingDetails}
           onCheckIn={handleCheckIn}
           onCheckOut={handleCheckOut}
           onCancel={(booking) => {
@@ -1737,7 +1745,7 @@ export default function AdminBookingsPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => setSelectedBooking(firstBooking)}
+                                onClick={() => handleOpenBookingDetails(firstBooking)}
                                 className="h-8 w-8 p-0 text-muted-content hover:text-white"
                                 title="View Details"
                               >
@@ -1953,7 +1961,7 @@ export default function AdminBookingsPage() {
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  onClick={() => setSelectedBooking(booking)}
+                                  onClick={() => handleOpenBookingDetails(booking)}
                                   className="h-8 w-8 p-0 text-muted-content hover:text-white"
                                   title="View Details"
                                 >
