@@ -21,7 +21,7 @@ import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl
 import { EditCustomerButton } from "@/components/admin/customers/EditCustomerButton";
 import { CheckInSessionDialog } from "@/components/admin/bookings/CheckInSessionDialog";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -54,7 +54,9 @@ import {
   canLinkSharedPlayParticipantCustomer,
   getSharedPlayParticipantChargeAmount,
   getFoodAssignableParticipants,
+  getSharedPlayFrames,
   getSharedPlaySessions,
+  type SharedPlayFrame,
 } from "@/lib/bookings/sharedPlay";
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
@@ -103,6 +105,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [loading, setLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [refreshingFinalSharedCharges, setRefreshingFinalSharedCharges] = useState(false);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [checkOutOpen, setCheckOutOpen] = useState(false);
   const [checkOutMode, setCheckOutMode] = useState<"checkout" | "edit">("checkout");
@@ -303,7 +306,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [savingStartTime, setSavingStartTime] = useState(false);
   const [sharedRoster, setSharedRoster] = useState<string[]>([]);
   const [activePlayers, setActivePlayers] = useState<string[]>([]);
-  const [newParticipantCustomerId, setNewParticipantCustomerId] = useState("");
+  const [selectedNewParticipantCustomerIds, setSelectedNewParticipantCustomerIds] = useState<string[]>([]);
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
   const [addPlayerCustomerOpen, setAddPlayerCustomerOpen] = useState(false);
@@ -313,6 +316,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>([]);
   const [savingSharedPlay, setSavingSharedPlay] = useState(false);
   const [undoingSharedPlay, setUndoingSharedPlay] = useState(false);
+  const [frameResultSession, setFrameResultSession] = useState<SharedPlayFrame | null>(null);
+  const [frameWinnerIds, setFrameWinnerIds] = useState<string[]>([]);
+  const [savingFrameResult, setSavingFrameResult] = useState(false);
   const [sitInDialogOpen, setSitInDialogOpen] = useState(false);
   const [sitInClockDraft, setSitInClockDraft] = useState("");
   const [sitInDateDraft, setSitInDateDraft] = useState("");
@@ -322,6 +328,30 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [participantCustomerDrafts, setParticipantCustomerDrafts] = useState<Record<string, string>>({});
   const [linkingParticipantCustomer, setLinkingParticipantCustomer] = useState<string | null>(null);
   const [sharedPlayNow, setSharedPlayNow] = useState(() => new Date());
+
+  const openFrameResult = (session: SharedPlayFrame) => {
+    if (session.active) return;
+    setFrameWinnerIds(session.winnerIds || []);
+    setFrameResultSession(session);
+  };
+
+  const saveFrameResult = async (winnerIds: string[], clearResult = false) => {
+    if (!bookingId || !frameResultSession || savingFrameResult) return;
+    setSavingFrameResult(true);
+    const loserIds = clearResult
+      ? []
+      : frameResultSession.participantIds.filter((id) => !winnerIds.includes(id));
+    const result = await setSharedPlayFrameLosers(bookingId, frameResultSession.periodIds, loserIds);
+    setSavingFrameResult(false);
+    if (!result.success) {
+      toast.error("Could not save frame result", { description: result.error });
+      return;
+    }
+    toast.success(result.message);
+    setFrameResultSession(null);
+    await loadBookingDetails();
+    onUpdate?.();
+  };
 
   useEffect(() => {
     setBookingInfoExpanded(false);
@@ -481,6 +511,22 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     // Set on failure too, so a booking that cannot be fetched falls through to
     // the empty state instead of spinning forever.
     setHasLoaded(true);
+  };
+
+  const handleRefreshFinalSharedCharges = async () => {
+    if (!bookingId || refreshingFinalSharedCharges) return;
+    setRefreshingFinalSharedCharges(true);
+    const result = await refreshUnpaidSharedPlayCharges(bookingId);
+    if (!result.success) {
+      toast.error("Could not refresh Shared Play charges", { description: result.error });
+      setRefreshingFinalSharedCharges(false);
+      return;
+    }
+    participantBillingOpenedForRef.current = null;
+    await loadBookingDetails();
+    onUpdate?.();
+    toast.success("Shared Play charges refreshed");
+    setRefreshingFinalSharedCharges(false);
   };
 
   const handleDeleteBooking = async () => {
@@ -1150,7 +1196,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       await loadBookingDetails();
       return false;
     }
-    toast.success(successMessage || (enabled ? "Shared play started" : "Standard play selected"));
+    toast.success(successMessage || (enabled ? "Shared play started" : "Classic Play selected"));
     await loadBookingDetails();
     onUpdate?.();
     return true;
@@ -1159,7 +1205,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const handleEnableSharedPlay = () => {
     if (!booking || savingSharedPlay || booking.shared_play_enabled) return;
     if (!window.confirm(
-      "This will clear the initial Standard Play time since check-in. Shared Play charges will start when selected players tap Sit in. Continue?"
+      "This will clear the initial Classic Play time since check-in. Shared charges will start when selected players tap Sit in. Continue?"
     )) return;
     const roster = sharedRoster.length > 0
       ? sharedRoster
@@ -1237,55 +1283,54 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
   const handleAddSharedParticipant = async (customerOverride?: SharedPlayCustomer) => {
     if (savingSharedPlay) return;
-    const customer = customerOverride ||
-      sharedPlayCustomers.find((entry) => entry.id === newParticipantCustomerId);
-    if (!customer) {
-      toast.error("Select a customer profile");
+    const customers = customerOverride
+      ? [customerOverride]
+      : selectedNewParticipantCustomerIds
+          .map((id) => sharedPlayCustomers.find((entry) => entry.id === id))
+          .filter((entry): entry is SharedPlayCustomer => Boolean(entry));
+    if (customers.length === 0) {
+      toast.error("Select at least one customer profile");
       return;
     }
-    const existingRosterName = sharedRoster.find(
-      (entry) => entry.toLowerCase() === customer.name.toLowerCase()
-    );
-    if (existingRosterName) {
-      const existingParticipant = booking?.shared_play_participants?.find(
-        (participant: SharedPlayParticipant) =>
-          participant.name.toLowerCase() === existingRosterName.toLowerCase()
-      );
+    const uniqueNames = new Set<string>();
+    const nextRoster = [...sharedRoster];
+    const customerLinks: Array<{ customerId: string; name: string }> = [];
+    const addedNames: string[] = [];
+    for (const customer of customers) {
+      const normalizedName = customer.name.trim().toLocaleLowerCase();
+      if (uniqueNames.has(normalizedName)) {
+        toast.error("Select customers with different names to add them together.");
+        return;
+      }
+      uniqueNames.add(normalizedName);
+      const existingRosterName = nextRoster.find((entry) => entry.toLowerCase() === normalizedName);
+      const existingParticipant = existingRosterName
+        ? booking?.shared_play_participants?.find((participant: SharedPlayParticipant) =>
+            participant.name.toLowerCase() === existingRosterName.toLowerCase())
+        : null;
       if (existingParticipant?.customer_id === customer.id) {
-        toast.error("This customer is already on the player list.");
+        toast.error(`${customer.name} is already on the player list.`);
         return;
       }
       if (existingParticipant?.customer_id) {
-        toast.error("This player is already linked to a different customer account.");
+        toast.error(`${customer.name} is linked to a different customer account.`);
         return;
       }
-
-      const linked = await handleSaveSharedPlay(
-        true,
-        sharedRoster,
-        activePlayers,
-        `${customer.name}'s customer profile linked to this player.`,
-        [{ customerId: customer.id, name: existingRosterName }]
-      );
-      if (linked) {
-        setNewParticipantCustomerId("");
-        setSelectedParticipants([existingRosterName]);
-      }
-      return;
+      const rosterName = existingRosterName || customer.name;
+      if (!existingRosterName) nextRoster.push(customer.name);
+      customerLinks.push({ customerId: customer.id, name: rosterName });
+      addedNames.push(rosterName);
     }
-
-    const nextRoster = [...sharedRoster, customer.name];
-    setSharedRoster(nextRoster);
     const saved = await handleSaveSharedPlay(
       true,
       nextRoster,
       activePlayers,
-      `${customer.name} added. Select them and tap Sit in to start their timer.`,
-      [{ customerId: customer.id, name: customer.name }]
+      `${addedNames.length} player${addedNames.length === 1 ? "" : "s"} added. Select them and tap Sit in to start their timer.`,
+      customerLinks
     );
     if (saved) {
-      setNewParticipantCustomerId("");
-      setSelectedParticipants([customer.name]);
+      setSelectedNewParticipantCustomerIds([]);
+      setSelectedParticipants(addedNames);
     }
   };
 
@@ -1313,7 +1358,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
     const createdCustomer: SharedPlayCustomer = result.customer;
     setSharedPlayCustomers((current) => [...current, createdCustomer].sort((a, b) => a.name.localeCompare(b.name)));
-    setNewParticipantCustomerId(createdCustomer.id);
     setAddPlayerCustomerOpen(false);
     form.reset();
     await handleAddSharedParticipant(createdCustomer);
@@ -1349,7 +1393,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       return false;
     }
 
-    setActivePlayers(nextActive);
     const saved = await handleSaveSharedPlay(
       true,
       sharedRoster,
@@ -1362,6 +1405,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       sitOutDate
     );
     if (saved) {
+      setActivePlayers(nextActive);
       setSelectedParticipants([]);
       if (sitIn) setSitInDialogOpen(false);
       else if (sitOutClock) setSitOutDialogOpen(false);
@@ -1404,7 +1448,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   const confirmSitOutAll = () => {
-    const ended = resolveBackdatedStartOnDate(sitOutDateDraft, sitOutClockDraft, sharedPlayNow);
+    const ended = resolveBackdatedStartOnDate(sitOutDateDraft, sitOutClockDraft, new Date());
     if (!ended.ok) {
       toast.error("Check the sit-out time", { description: ended.error });
       return;
@@ -1580,6 +1624,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         hourly_rate: period.hourly_rate,
         extra_player_rate: period.extra_player_rate,
         included_players: period.included_players,
+        frame_result: period.frame_result,
       }))
     ),
     [booking?.shared_play_participants]
@@ -1588,7 +1633,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     ? new Date(booking.completed_at)
     : sharedPlayNow;
   const sharedPlaySessions = useMemo(
-    () => getSharedPlaySessions(sharedPlayPeriods, sharedPlayEnd),
+    () => getSharedPlayFrames(sharedPlayPeriods, sharedPlayEnd),
     [sharedPlayPeriods, sharedPlayEnd]
   );
   const sharedPlayCalculation = useMemo(() => {
@@ -1602,6 +1647,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       sharedPlayEnd,
     );
   }, [booking?.shared_play_enabled, booking?.status, deviceSlot, sharedPlayPeriods, sharedPlayEnd]);
+  const frameResultAmount = frameResultSession
+    ? sharedPlayCalculation?.sessions.find((session) =>
+        session.startedAt === frameResultSession.startedAt && session.endedAt === frameResultSession.endedAt
+      )?.amount
+    : undefined;
   const isLiveActualSession =
     booking?.billed_on_actual_time === true && booking.status === "checked_in";
   const sharedParticipantShares = useMemo(
@@ -1954,15 +2004,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
           ) : booking ? (
             <div className={variant === "modal" ? "mt-5 space-y-4" : "mt-2 space-y-2"}>
               {variant === "page" && (
-              <Card className="rounded-xl border-zinc-800 bg-[var(--background)] px-4 py-3 shadow-none">
-                <div className="flex flex-wrap items-center justify-between gap-3 lg:flex-nowrap">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-2 text-xs">
-                    <div className="flex items-center gap-2 text-secondary-content">
+              <Card className="rounded-xl border-zinc-800 bg-[var(--background)] p-3 shadow-none sm:px-4 sm:py-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between lg:flex-nowrap">
+                  <div className="flex min-w-0 flex-col gap-y-2 text-xs sm:flex-row sm:flex-wrap sm:gap-x-5">
+                    <div className="flex min-w-0 items-center gap-2 text-secondary-content">
                       <Calendar className="h-3.5 w-3.5 shrink-0 text-primary" />
-                      <span>Created: <span className="font-semibold text-white">{new Date(booking.created_at).toLocaleString()}</span></span>
+                      <span className="min-w-0">Created: <span className="font-semibold text-white">{new Date(booking.created_at).toLocaleString()}</span></span>
                     </div>
                     {booking.checked_in_at && (
-                      <div className="flex flex-wrap items-center gap-2 text-emerald-300">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-emerald-300">
                         <LogIn className="h-3.5 w-3.5 shrink-0" />
                         {editingStartTime ? (
                           <>
@@ -2009,7 +2059,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </>
                         ) : (
                           <>
-                            <span>Checked in: {new Date(booking.checked_in_at).toLocaleString()}</span>
+                            <span className="min-w-0">Checked in: {new Date(booking.checked_in_at).toLocaleString()}</span>
                             {canChangeActiveWalkInDevice && (
                               <Button
                                 type="button"
@@ -2028,7 +2078,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       </div>
                     )}
                     {booking.completed_at && (
-                      <div className="flex items-center gap-2 text-sky-300">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sky-300">
                         <LogOut className="h-3.5 w-3.5 shrink-0" />
                         <span>Checked out: {new Date(booking.completed_at).toLocaleString()}</span>
                         {isAdmin && isSession && booking.status === "completed" && (
@@ -2066,7 +2116,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       type="button"
                       variant="outline"
                       onClick={() => setDeleteBookingOpen(true)}
-                      className="shrink-0 border-red-900/70 bg-red-950/20 text-red-300 hover:bg-red-950/60 hover:text-red-200"
+                      className="h-9 w-full justify-center border-red-900/70 bg-red-950/20 text-red-300 hover:bg-red-950/60 hover:text-red-200 sm:w-auto sm:shrink-0"
                     >
                       <Trash2 className="mr-2 h-4 w-4" /> Delete Booking
                     </Button>
@@ -2631,13 +2681,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       )}
                       <div className="flex flex-wrap items-center gap-2">
                         <h4 className="text-sm font-semibold text-secondary-content" title="Select players to manage their current frame">
-                          Players
+                          Player roster
                           <span className="ml-1 text-xs font-medium text-secondary-content">
                             ({sharedRoster.length} {sharedRoster.length === 1 ? "player" : "players"})
                           </span>
                         </h4>
                       </div>
                       <div className="overflow-x-auto rounded-md border border-[#27272a]">
+
                         <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                           <thead className="bg-[var(--surface)] text-secondary-content">
                             <tr>
@@ -2860,8 +2911,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </tbody>
                         </table>
                       </div>
-                      <div className="overflow-hidden rounded-md border border-[#27272a]">
-                        <div className="max-h-[40vh] space-y-3 overflow-y-auto bg-[var(--background)] p-3">
+                      <div className="space-y-3 border-t border-[#27272a] pt-3">
+                        <div className="space-y-3">
                           {booking.status === "checked_in" && (
                             <div className="space-y-3">
                               <div className="flex items-center justify-between gap-3">
@@ -2874,7 +2925,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                   </span>
                                 )}
                               </div>
-                              <div className="grid grid-cols-3 gap-2">
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                                 <Button
                                   type="button"
                                   size="sm"
@@ -2904,7 +2955,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     variant="outline"
                                     disabled={savingSharedPlay || undoingSharedPlay}
                                     onClick={handleUndoSharedPlayChange}
-                                    className="w-full justify-center border-white/15 text-secondary-content hover:text-white"
+                                    className={`w-full justify-center whitespace-nowrap border-white/15 text-secondary-content hover:text-white ${activePlayers.length > 0 ? "col-span-2 sm:col-span-1" : "col-span-1"}`}
                                     title={`Undo last ${booking.latest_shared_play_change.action_label.toLowerCase()} change`}
                                   >
                                     {undoingSharedPlay ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Undo2 className="mr-1 h-3 w-3" />}
@@ -2916,12 +2967,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           )}
                           <div className="space-y-2">
                             <div className="flex items-center justify-between gap-3 text-xs font-semibold text-secondary-content">
-                              <span>Session history</span>
+                              <span>Play frames</span>
                               <span className="font-medium text-secondary-content">
-                                {sharedPlaySessions.length} interval{sharedPlaySessions.length === 1 ? "" : "s"}
+                                {sharedPlaySessions.length} frame{sharedPlaySessions.length === 1 ? "" : "s"}
                               </span>
                             </div>
-                            <div className="divide-y divide-[#27272a] border-t border-[#27272a]">
+                            <p className="text-[11px] leading-relaxed text-secondary-content">
+                              To use Loser Pays, finish the frame with Sit out all, then record the result before checking out any player.
+                            </p>
+                            <div className="space-y-2 border-t border-[#27272a] pt-2">
                               {sharedPlaySessions.length === 0 ? (
                                 <p className="py-2 text-xs text-secondary-content">No play sessions recorded yet.</p>
                               ) : (
@@ -2931,24 +2985,114 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                   );
                                   const durationMinutes = Math.floor((session.endedAt - session.startedAt) / 60_000);
                                   const sessionAmount = sharedPlayCalculation?.sessions[index]?.amount;
+                                  const hasCheckedOutPlayer = session.participantIds.some((participantId) =>
+                                    booking.shared_play_participants?.find((participant: any) => participant.id === participantId)?.checked_out_at
+                                  );
                                   return (
                                     <div
                                       key={`${session.startedAt}-${session.endedAt}-${index}`}
-                                      className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-1 py-2"
+                                      className="grid grid-cols-1 gap-2 rounded-lg border border-[#303136] bg-[var(--surface)] p-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4 sm:p-3"
                                     >
-                                      <div>
-                                        <p className="text-sm font-semibold text-white">{names.join(" + ")}</p>
-                                        <p className="text-xs text-secondary-content">
+                                      <div className="space-y-2 sm:hidden">
+                                        <div className="flex items-center justify-between gap-3">
+                                          <p className="min-w-0 text-xs font-medium tabular-nums text-secondary-content">
+                                            {formatClockTime12h(session.startedAt)} – {formatClockTime12h(session.endedAt)}
+                                          </p>
+                                          <div className="shrink-0 text-right">
+                                            <span className="text-sm font-bold tabular-nums text-primary">
+                                              {typeof sessionAmount === "number" ? `₹${sessionAmount.toFixed(2)}` : "—"}
+                                            </span>
+                                            <span className="ml-2 text-[11px] tabular-nums text-secondary-content">
+                                              {formatPlayedDuration(durationMinutes)}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {names.map((name, playerIndex) => (
+                                            <span key={`mobile-${session.participantIds[playerIndex]}-${playerIndex}`} className="rounded-md border border-[#303136] px-2 py-1 text-xs font-semibold text-white">
+                                              {name}
+                                            </span>
+                                          ))}
+                                        </div>
+                                        {session.loserIds && session.loserIds.length > 0 && (
+                                          <div className="space-y-1 border-t border-[#303136] pt-2 text-[11px] leading-relaxed">
+                                            <p>
+                                              <span className="font-semibold text-emerald-300">Winner{(session.winnerIds || []).length === 1 ? "" : "s"}: </span>
+                                              <span className="text-secondary-content">{(session.winnerIds || []).map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}</span>
+                                            </p>
+                                            <p>
+                                              <span className="font-semibold text-amber-200">Loser{session.loserIds.length === 1 ? "" : "s"}: </span>
+                                              <span className="text-secondary-content">{session.loserIds.map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}</span>
+                                            </p>
+                                          </div>
+                                        )}
+                                        {session.participantIds.length >= 2 && (
+                                          <div className="flex justify-end border-t border-[#303136] pt-2">
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              disabled={session.active || savingFrameResult || booking.status === "completed" || hasCheckedOutPlayer}
+                                              onClick={() => openFrameResult(session)}
+                                              className="h-8 border-[#3f3f46] px-3 text-xs font-semibold text-secondary-content hover:border-amber-500/50 hover:bg-amber-500/5 hover:text-amber-200"
+                                            >
+                                              {session.loserIds?.length ? "Edit result" : "Set result"}
+                                            </Button>
+                                          </div>
+                                        )}
+                                      </div>
+                                      <div className="hidden min-w-0 flex-1 sm:block">
+                                        <div className="flex flex-wrap gap-1 sm:gap-1.5">
+                                          {names.map((name, playerIndex) => (
+                                            <span
+                                              key={`${session.participantIds[playerIndex]}-${playerIndex}`}
+                                              className="inline-flex max-w-full items-center rounded-md border border-[#303136] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-white sm:px-2 sm:py-1 sm:text-xs"
+                                            >
+                                              <span className="truncate">{name}</span>
+                                            </span>
+                                          ))}
+                                        </div>
+                                        <p className="mt-1.5 text-xs tabular-nums text-secondary-content sm:mt-2">
                                           {formatClockTime12h(session.startedAt)} – {formatClockTime12h(session.endedAt)}
                                         </p>
-                                      </div>
-                                      <div className="flex shrink-0 flex-col items-end gap-0.5">
-                                        {typeof sessionAmount === "number" && (
-                                          <span className="text-xs font-bold text-primary">₹{sessionAmount.toFixed(2)}</span>
+                                        {session.loserIds && session.loserIds.length > 0 && (
+                                          <p className="mt-1.5 text-[11px] leading-relaxed sm:mt-2">
+                                            <span className="font-semibold text-emerald-300">Winner: </span>
+                                            <span className="text-secondary-content">
+                                              {(session.winnerIds || []).map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}
+                                            </span>
+                                            <span className="mx-1 text-secondary-content">·</span>
+                                            <span className="font-semibold text-amber-200">Loser: </span>
+                                            <span className="text-secondary-content">
+                                              {session.loserIds.map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}
+                                            </span>
+                                          </p>
                                         )}
-                                        <span className="text-xs font-medium text-secondary-content">
-                                          {formatPlayedDuration(durationMinutes)}
+                                      </div>
+                                      <div className="hidden flex-wrap items-center justify-between gap-2 sm:flex sm:justify-end sm:gap-3">
+                                        <span className="text-sm font-bold tabular-nums text-primary">
+                                          {typeof sessionAmount === "number" ? `₹${sessionAmount.toFixed(2)}` : "—"}
                                         </span>
+                                        <span className="text-xs tabular-nums text-secondary-content">{formatPlayedDuration(durationMinutes)}</span>
+                                        {session.participantIds.length >= 2 && (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={session.active || savingFrameResult || booking.status === "completed" || hasCheckedOutPlayer}
+                                            onClick={() => openFrameResult(session)}
+                                            className="h-8 whitespace-nowrap border-[#3f3f46] px-2 text-[11px] font-semibold text-secondary-content hover:border-amber-500/50 hover:bg-amber-500/5 hover:text-amber-200 sm:px-2.5 sm:text-xs"
+                                            title={session.active
+                                              ? "Sit out all players to finish this frame first"
+                                              : hasCheckedOutPlayer
+                                                ? "Frame results must be recorded before a player checks out"
+                                              : booking.status === "completed"
+                                                ? "Frame results must be recorded before player checkout"
+                                                : undefined}
+                                          >
+                                            {session.loserIds?.length ? "Edit frame result" : "Set frame result"}
+                                          </Button>
+                                        )}
                                       </div>
                                     </div>
                                   );
@@ -2959,7 +3103,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         </div>
                       </div>
                       {booking.status === "checked_in" && (
-                        <div className="flex flex-col gap-2 sm:flex-row">
+                        <div className="flex flex-row items-center gap-2">
                           <Popover
                             open={customerPickerOpen}
                             onOpenChange={(open) => {
@@ -2973,13 +3117,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 variant="outline"
                                 disabled={loadingSharedPlayCustomers}
                                 aria-label="Search customers to add as a player"
-                                className="order-2 min-w-0 flex-1 justify-between border-[#3f3f46] bg-[var(--surface)] text-left text-white"
+                              className="order-2 min-w-0 flex-1 justify-between border-[#3f3f46] bg-[var(--surface)] px-2 text-left text-white sm:px-3"
                               >
                                 <span className="truncate">
                                   {loadingSharedPlayCustomers
                                     ? "Loading customer profiles..."
-                                    : sharedPlayCustomers.find((customer) => customer.id === newParticipantCustomerId)?.name ||
-                                      "Search customer by name"}
+                                    : selectedNewParticipantCustomerIds.length > 0
+                                      ? `${selectedNewParticipantCustomerIds.length} customer${selectedNewParticipantCustomerIds.length === 1 ? "" : "s"} selected`
+                                      : "Select customers by name"}
                                 </span>
                                 <Search className="ml-2 h-4 w-4 shrink-0 text-secondary-content" />
                               </Button>
@@ -3019,16 +3164,22 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     <button
                                       key={customer.id}
                                       type="button"
+                                      aria-pressed={selectedNewParticipantCustomerIds.includes(customer.id)}
                                       onClick={() => {
-                                        setNewParticipantCustomerId(customer.id);
-                                        setCustomerPickerOpen(false);
-                                        setCustomerSearchQuery("");
+                                        setSelectedNewParticipantCustomerIds((current) => current.includes(customer.id)
+                                          ? current.filter((id) => id !== customer.id)
+                                          : [...current, customer.id]);
                                       }}
-                                      className="flex w-full flex-col rounded px-3 py-2 text-left hover:bg-zinc-800"
+                                      className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${selectedNewParticipantCustomerIds.includes(customer.id) ? "bg-emerald-500/10" : "hover:bg-zinc-800"}`}
                                     >
-                                      <span className="text-sm font-semibold text-white">{customer.name}</span>
-                                      <span className="text-xs text-secondary-content">
-                                        {customer.phone}{customer.email ? ` · ${customer.email}` : ""}
+                                      <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selectedNewParticipantCustomerIds.includes(customer.id) ? "border-emerald-400 bg-emerald-400 text-black" : "border-zinc-600"}`}>
+                                        {selectedNewParticipantCustomerIds.includes(customer.id) && <CheckCircle2 className="h-3.5 w-3.5" />}
+                                      </span>
+                                      <span className="min-w-0 flex-1">
+                                        <span className="block truncate text-sm font-semibold text-white">{customer.name}</span>
+                                        <span className="block truncate text-xs text-secondary-content">
+                                          {customer.phone}{customer.email ? ` · ${customer.email}` : ""}
+                                        </span>
                                       </span>
                                     </button>
                                   ))}
@@ -3052,11 +3203,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             type="button"
                             variant="outline"
                             size="icon"
-                            aria-label="Add selected customer as player"
-                            title="Add selected customer as player"
-                            disabled={!newParticipantCustomerId || savingSharedPlay || loadingSharedPlayCustomers}
+                            aria-label="Add selected customers as players"
+                            title="Add selected customers as players"
+                            disabled={selectedNewParticipantCustomerIds.length === 0 || savingSharedPlay || loadingSharedPlayCustomers}
                             onClick={() => void handleAddSharedParticipant()}
-                            className="order-3 border-[#3f3f46] text-white"
+                            className="order-3 shrink-0 border-[#3f3f46] text-white"
                           >
                             {savingSharedPlay ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
                           </Button>
@@ -3068,7 +3219,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                               aria-label="Create customer and add as player"
                               title="Create customer and add as player"
                               onClick={() => setAddPlayerCustomerOpen(true)}
-                              className="order-1 border-[#3f3f46] text-white"
+                              className="order-1 shrink-0 border-[#3f3f46] px-2 text-white sm:px-3"
                             >
                               <UserPlus className="mr-2 h-4 w-4" />
                               Add Player
@@ -4549,6 +4700,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+          {isFinalizedSharedPlayBilling && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+              <p className="text-xs text-secondary-content">Recalculate unpaid balances from the saved play frame results.</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleRefreshFinalSharedCharges()} disabled={refreshingFinalSharedCharges || participantCheckoutLoading} className="shrink-0 border-amber-500/50 text-amber-300 hover:bg-amber-500/10 hover:text-amber-200">
+                {refreshingFinalSharedCharges && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Refresh unpaid charges
+              </Button>
+            </div>
+          )}
           {!isFinalizedSharedPlayBilling && <div className="rounded-lg border border-primary/30 bg-[var(--background)] p-4">
             <Label htmlFor="shared-checkout-discount" className="mb-2 block text-xs font-bold uppercase text-secondary-content">Group discount</Label>
             <div className="flex gap-2">
@@ -4830,6 +4990,117 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               </div>
             </div>
           )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={!!frameResultSession} onOpenChange={(open) => { if (!open && !savingFrameResult) setFrameResultSession(null); }}>
+        <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto border-[#3f3f46] bg-[var(--background)] p-5 text-white sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black">Select frame winners</DialogTitle>
+            <DialogDescription className="text-secondary-content">
+              Select the winner(s). The remaining players share this frame&apos;s charge.
+            </DialogDescription>
+          </DialogHeader>
+          {frameResultSession && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#303136] bg-[var(--surface)] p-3.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-content">Frame time</p>
+                  <p className="mt-1 text-sm font-semibold text-white">
+                    {formatClockTime12h(frameResultSession.startedAt)} – {formatClockTime12h(frameResultSession.endedAt)}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-content">Full charge</p>
+                  <p className="mt-1 text-lg font-black text-primary">
+                    {typeof frameResultAmount === "number" ? `INR ${frameResultAmount.toFixed(2)}` : "Calculating…"}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-secondary-content">Select the winner(s)</p>
+                <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-secondary-content">
+                  {frameWinnerIds.length} winner{frameWinnerIds.length === 1 ? "" : "s"} selected
+                </span>
+              </div>
+              <div className="space-y-2">
+                {frameResultSession.participantIds.map((participantId) => {
+                  const participant = booking?.shared_play_participants?.find((row: any) => row.id === participantId);
+                  const selected = frameWinnerIds.includes(participantId);
+                  return (
+                    <button
+                      key={participantId}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={savingFrameResult}
+                      onClick={() => setFrameWinnerIds((current) => selected
+                        ? current.filter((id) => id !== participantId)
+                        : [...current, participantId])}
+                      className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${selected
+                        ? "border-emerald-400 bg-emerald-400/10"
+                        : "border-[#303136] bg-[var(--surface)] hover:border-zinc-500"}`}
+                    >
+                      {selected
+                        ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-300" />
+                        : <span className="h-5 w-5 shrink-0 rounded-full border-2 border-zinc-600" />}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-bold text-white">{participant?.name || "Unknown player"}</span>
+                        <span className={`mt-0.5 block text-xs ${selected ? "text-emerald-200" : "text-secondary-content"}`}>
+                          {selected
+                            ? "No charge for this frame"
+                            : "Pays a share of the frame charge"}
+                        </span>
+                      </span>
+                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${selected
+                        ? "bg-emerald-300/15 text-emerald-200"
+                        : "bg-amber-300/10 text-amber-200"}`}>
+                        {selected ? "Winner" : "Loser"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {frameWinnerIds.length > 0 && frameWinnerIds.length < frameResultSession.participantIds.length && (
+                <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.07] p-3.5">
+                  <p className="text-sm font-bold text-white">
+                    {frameResultSession.participantIds.length - frameWinnerIds.length === 1
+                      ? "The remaining player pays the full frame charge."
+                      : "The remaining players split the frame charge evenly."}
+                  </p>
+                  <p className="mt-1 text-xs text-secondary-content">
+                    {typeof frameResultAmount === "number"
+                      ? `Estimated share: INR ${(frameResultAmount / (frameResultSession.participantIds.length - frameWinnerIds.length)).toFixed(2)} per loser.`
+                      : "The share will be calculated from the frame charge."}
+                  </p>
+                </div>
+              )}
+              {frameWinnerIds.length === 0 && (
+                <p className="text-xs text-secondary-content">Select at least one winner. The remaining player(s) will share the frame charge.</p>
+              )}
+              {frameWinnerIds.length === frameResultSession.participantIds.length && (
+                <p className="text-xs font-medium text-amber-300">Leave at least one player unselected to pay the frame charge.</p>
+              )}
+            </div>
+          )}
+          <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+            {frameResultSession?.loserIds?.length ? (
+              <Button type="button" variant="ghost" disabled={savingFrameResult} onClick={() => void saveFrameResult([], true)} className="whitespace-nowrap px-2 text-xs text-secondary-content">
+                Clear result
+              </Button>
+            ) : <span />}
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="ghost" disabled={savingFrameResult} onClick={() => setFrameResultSession(null)} className="whitespace-nowrap">Cancel</Button>
+              <Button
+                type="button"
+                disabled={savingFrameResult || frameWinnerIds.length === 0 || frameWinnerIds.length >= (frameResultSession?.participantIds.length || 0)}
+                onClick={() => void saveFrameResult(frameWinnerIds)}
+                className="whitespace-nowrap bg-primary font-black text-black hover:bg-primary-hover"
+              >
+                {savingFrameResult ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Save result
+              </Button>
+            </div>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

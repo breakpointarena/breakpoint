@@ -138,7 +138,7 @@ export function BookingsGrid({
               ? `${Number(deviceSlot.duration_hours)}h`
               : "N/A";
           const deviceLabel = deviceSlot?.device_type || booking.walk_in_device_type_name || (isFoodOnly ? "Food order" : "N/A");
-          const playType = booking.shared_play_enabled ? "Shared play" : "Standard play";
+          const playType = booking.shared_play_enabled ? "Shared" : "Classic Play";
 
           return (
             <Card

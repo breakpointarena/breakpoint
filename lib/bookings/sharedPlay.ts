@@ -8,6 +8,7 @@ export interface SharedPlayPeriod {
   hourly_rate?: number | string | null;
   extra_player_rate?: number | string | null;
   included_players?: number | string | null;
+  frame_result?: "winner" | "loser" | null;
 }
 
 export interface SharedPlayParticipantShare {
@@ -41,7 +42,7 @@ export function getSharedPlayParticipantChargeAmount(input: {
 
 export interface SharedPlayCalculation {
   shares: SharedPlayParticipantShare[];
-  sessions: SharedPlaySessionAmount[];
+  sessions: SharedPlayFrameAmount[];
   deviceCharges: number;
   extraPlayersTotal: number;
   trackedHours: number;
@@ -53,52 +54,84 @@ export interface SharedPlaySession {
   endedAt: number;
 }
 
-export interface SharedPlaySessionAmount extends SharedPlaySession {
+export interface SharedPlayFrame extends SharedPlaySession {
+  periodIds: string[];
+  winnerIds?: string[];
+  loserIds?: string[];
+  active: boolean;
+}
+
+export interface SharedPlayFrameAmount extends SharedPlayFrame {
   amount: number;
 }
 
 /** Builds chronological intervals showing exactly who was playing together. */
-export function getSharedPlaySessions(
+export function getSharedPlayFrames(
   periods: SharedPlayPeriod[],
   endedAt: Date
-): SharedPlaySession[] {
+): SharedPlayFrame[] {
   const valid = periods.flatMap((period) => {
     const start = new Date(period.started_at).getTime();
     const end = period.ended_at ? new Date(period.ended_at).getTime() : endedAt.getTime();
     return Number.isFinite(start) && Number.isFinite(end) && end > start
-      ? [{ participantId: period.participant_id, start, end }]
+      ? [{ ...period, participantId: period.participant_id, start, end }]
       : [];
   });
   const edges = [...new Set(valid.flatMap((period) => [period.start, period.end]))].sort((a, b) => a - b);
-  const sessions: SharedPlaySession[] = [];
+  const sessions: SharedPlayFrame[] = [];
 
   for (let index = 0; index < edges.length - 1; index += 1) {
     const start = edges[index];
     const end = edges[index + 1];
     const midpoint = start + (end - start) / 2;
-    const participantIds = [...new Set(
-      valid.filter((period) => period.start <= midpoint && period.end > midpoint)
-        .map((period) => period.participantId)
-    )].sort();
+    const activePeriods = valid.filter((period) => period.start <= midpoint && period.end > midpoint);
+    const participantIds = [...new Set(activePeriods.map((period) => period.participantId))].sort();
     if (participantIds.length === 0) continue;
+    const periodIds = [...new Set(activePeriods.map((period) => period.id))].sort();
+    const hasResult = activePeriods.every((period) => period.frame_result === "winner" || period.frame_result === "loser");
+    const winnerIds = hasResult
+      ? [...new Set(activePeriods.filter((period) => period.frame_result === "winner").map((period) => period.participantId))].sort()
+      : undefined;
+    const loserIds = hasResult
+      ? [...new Set(activePeriods.filter((period) => period.frame_result === "loser").map((period) => period.participantId))].sort()
+      : undefined;
+    const active = activePeriods.some((period) => !period.ended_at);
 
     const previous = sessions[sessions.length - 1];
     const samePlayers = previous?.participantIds.length === participantIds.length &&
-      previous.participantIds.every((id, playerIndex) => id === participantIds[playerIndex]);
+      previous.participantIds.every((id, playerIndex) => id === participantIds[playerIndex]) &&
+      previous.periodIds.length === periodIds.length &&
+      previous.periodIds.every((id, periodIndex) => id === periodIds[periodIndex]) &&
+      JSON.stringify(previous.winnerIds || []) === JSON.stringify(winnerIds || []) &&
+      JSON.stringify(previous.loserIds || []) === JSON.stringify(loserIds || []) &&
+      previous.active === active;
     if (previous && previous.endedAt === start && samePlayers) {
       previous.endedAt = end;
     } else {
-      sessions.push({ participantIds, startedAt: start, endedAt: end });
+      sessions.push({ participantIds, periodIds, winnerIds, loserIds, startedAt: start, endedAt: end, active });
     }
   }
 
   return sessions;
 }
 
+/** Backward-compatible summary used by timers and existing callers. */
+export function getSharedPlaySessions(
+  periods: SharedPlayPeriod[],
+  endedAt: Date
+): SharedPlaySession[] {
+  return getSharedPlayFrames(periods, endedAt).map(({ participantIds, startedAt, endedAt }) => ({
+    participantIds,
+    startedAt,
+    endedAt,
+  }));
+}
+
 /**
- * Splits each board-time interval equally between the people playing then.
- * Device rates are read from each period so a device change affects only time
- * after the change. Older periods fall back to the booking's current rates.
+ * Splits each board-time interval between the people playing then. A recorded
+ * frame result assigns the entire interval to its losing players. Device rates
+ * are read from each period so a device change affects only time after it;
+ * older periods fall back to the booking's current rates.
  */
 export function calculateSharedPlayShares(
   periods: SharedPlayPeriod[],
@@ -122,10 +155,13 @@ export function calculateSharedPlayShares(
     end: number;
     hours: number;
     activeIds: string[];
+    periodIds: string[];
+    loserIds: string[] | null;
+    winnerIds: string[] | null;
     baseCents: number;
     extraCents: number;
   }> = [];
-  const sessions: Array<SharedPlaySession & { amountCents: number }> = [];
+  const sessions: Array<SharedPlayFrame & { amountCents: number }> = [];
   let trackedHours = 0;
   let extraPlayersTotal = 0;
 
@@ -146,9 +182,20 @@ export function calculateSharedPlayShares(
     const extraCount = Math.max(0, activeIds.length - Math.max(1, segmentIncludedPlayers));
     const extraAmount = extraPlayersCharge(extraCount, segmentExtraPlayerRate, hours);
     const extraCents = Math.round(extraAmount * 100);
+    const hasFrameResult = activePeriods.every((period) => period.frame_result === "winner" || period.frame_result === "loser");
+    const loserIds = hasFrameResult
+      ? [...new Set(activePeriods.filter((period) => period.frame_result === "loser").map((period) => period.participant_id))].sort()
+      : null;
+    const winnerIds = hasFrameResult
+      ? [...new Set(activePeriods.filter((period) => period.frame_result === "winner").map((period) => period.participant_id))].sort()
+      : null;
     trackedHours += hours;
     extraPlayersTotal = round2(extraPlayersTotal + extraAmount);
-    segments.push({ start, end, hours, activeIds, baseCents, extraCents });
+    segments.push({
+      start, end, hours, activeIds,
+      periodIds: [...new Set(activePeriods.map((period) => period.id))].sort(),
+      loserIds, winnerIds, baseCents, extraCents
+    });
   }
 
   let allocatedBaseCents = 0;
@@ -165,26 +212,35 @@ export function calculateSharedPlayShares(
           ? Math.round(totalBaseCents * segment.baseCents / calculatedBaseCents)
           : 0;
     allocatedBaseCents += baseCents;
-    const extraBaseShare = Math.floor(segment.extraCents / segment.activeIds.length);
-    const extraRemainder = segment.extraCents - extraBaseShare * segment.activeIds.length;
-    const baseShare = Math.floor(baseCents / segment.activeIds.length);
-    const baseRemainder = baseCents - baseShare * segment.activeIds.length;
+    const chargeIds = segment.loserIds || segment.activeIds;
+    const extraBaseShare = Math.floor(segment.extraCents / chargeIds.length);
+    const extraRemainder = segment.extraCents - extraBaseShare * chargeIds.length;
+    const baseShare = Math.floor(baseCents / chargeIds.length);
+    const baseRemainder = baseCents - baseShare * chargeIds.length;
     const previousSession = sessions[sessions.length - 1];
     const continuesSameSession = previousSession?.endedAt === segment.start &&
       previousSession.participantIds.length === segment.activeIds.length &&
-      previousSession.participantIds.every((id, playerIndex) => id === segment.activeIds[playerIndex]);
+      previousSession.participantIds.every((id, playerIndex) => id === segment.activeIds[playerIndex]) &&
+      previousSession.periodIds.length === segment.periodIds.length &&
+      previousSession.periodIds.every((id, periodIndex) => id === segment.periodIds[periodIndex]) &&
+      JSON.stringify(previousSession.loserIds || []) === JSON.stringify(segment.loserIds || []) &&
+      JSON.stringify(previousSession.winnerIds || []) === JSON.stringify(segment.winnerIds || []);
     if (continuesSameSession) {
       previousSession.endedAt = segment.end;
       previousSession.amountCents += baseCents + segment.extraCents;
     } else {
       sessions.push({
         participantIds: segment.activeIds,
+        periodIds: segment.periodIds,
+        winnerIds: segment.winnerIds || undefined,
+        loserIds: segment.loserIds || undefined,
         startedAt: segment.start,
         endedAt: segment.end,
         amountCents: baseCents + segment.extraCents,
+        active: false,
       });
     }
-    segment.activeIds.forEach((participantId, participantIndex) => {
+    chargeIds.forEach((participantId, participantIndex) => {
       centsByParticipant.set(
         participantId,
         (centsByParticipant.get(participantId) || 0) + baseShare +
@@ -199,7 +255,7 @@ export function calculateSharedPlayShares(
       participantId,
       amount: cents / 100,
     })),
-    sessions: sessions.map(({ amountCents, ...session }) => ({
+  sessions: sessions.map(({ amountCents, ...session }) => ({
       ...session,
       amount: amountCents / 100,
     })),

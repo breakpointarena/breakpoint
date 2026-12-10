@@ -202,7 +202,7 @@ export function SessionSummaryLine({
       <span className="flex flex-col gap-0.5">
         <span className="flex items-center gap-1.5 text-white font-semibold">
           <UsersRound className="h-3 w-3 text-green-400" />
-          {sharedPlayEnabled ? "Shared play" : "Standard play"} ·{" "}
+          {sharedPlayEnabled ? "Shared" : "Classic Play"} ·{" "}
           {sharedPlayEnabled ? (
             <SharedPlayTimer participants={sharedPlayParticipants} showStatus />
           ) : (
@@ -237,7 +237,7 @@ export function SessionSummaryLine({
       <span className="flex flex-col gap-0.5">
         <span className="flex items-center gap-1.5 text-secondary-content">
           <UsersRound className="h-3 w-3" />
-          {sharedPlayEnabled ? "Shared play" : "Standard play"} · Played{" "}
+          {sharedPlayEnabled ? "Shared" : "Classic Play"} · Played{" "}
           {sharedPlayEnabled ? (
             <SharedPlayTimer participants={sharedPlayParticipants} completedAt={completedAt} />
           ) : (

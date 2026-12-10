@@ -745,7 +745,7 @@ export default function WalkInBookingPage() {
         toast.warning("Booked, but not started", { description: result.checkInError });
       }
       if (result.sharedPlayError) {
-        toast.error("Walk-in started in Standard play", {
+        toast.error("Walk-in started in Classic Play", {
           description: result.sharedPlayError
         });
       } else if (playMode === "shared" && !result.checkedIn) {
@@ -1653,7 +1653,7 @@ export default function WalkInBookingPage() {
                       {([
                         {
                           value: "standard" as const,
-                          title: "Standard play",
+                          title: "Classic Play",
                           detail: "One booking bill based on the player count."
                         },
                         {
