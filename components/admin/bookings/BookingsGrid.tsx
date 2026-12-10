@@ -5,12 +5,13 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { BookingStatusBadge } from "./BookingStatusBadge";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
-import { CalendarDays, Clock3, MapPin, IndianRupee, Phone, UserRound, Eye, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, CreditCard, Ban, Undo2, Loader2, Gamepad2, Square, Play, MessageCircle } from "lucide-react";
+import { CalendarDays, Clock3, MapPin, IndianRupee, Phone, UserRound, Eye, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, CreditCard, Ban, Undo2, Loader2, Gamepad2, Play, MessageCircle } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { formatDbTime } from "@/lib/utils/timeSlots";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
+import { QuickExtendTill } from "./SessionTimeline";
 
 interface BookingsGridProps {
   customerGroups: Array<{
@@ -111,11 +112,20 @@ export function BookingsGrid({
             : (booking.checked_in_at
               ? formatClockTime12h(booking.checked_in_at)
               : formatDbTime(deviceSlot?.slot_start_time));
+          const defaultEndAt = booking.checked_in_at
+            ? new Date(new Date(booking.checked_in_at).getTime() + 60 * 60 * 1000)
+            : null;
           const endLabel = isSession
-            ? (booking.completed_at ? formatClockTime12h(booking.completed_at) : booking.walk_in_planned_end ? formatClockTime12h(booking.walk_in_planned_end) : "Playing")
+            ? (booking.completed_at
+              ? formatClockTime12h(booking.completed_at)
+              : booking.walk_in_planned_end
+                ? formatClockTime12h(booking.walk_in_planned_end)
+                : defaultEndAt ? formatClockTime12h(defaultEndAt) : "Playing")
             : (booking.completed_at
               ? formatClockTime12h(booking.completed_at)
-              : formatDbTime(deviceSlot?.slot_end_time));
+              : booking.status === "checked_in" && defaultEndAt
+                ? formatClockTime12h(defaultEndAt)
+                : formatDbTime(deviceSlot?.slot_end_time));
           const durationLabel = isSession && booking.checked_in_at
             ? (() => {
                 const end = booking.completed_at ? new Date(booking.completed_at).getTime() : liveNow;
@@ -225,10 +235,23 @@ export function BookingsGrid({
                         </div>
                       </div>
                       <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
-                        <Square className="h-4 w-4 shrink-0 text-[#ff5252]" />
+                        <LogOut className="h-4 w-4 shrink-0 text-[#ff8a8a]" />
                         <div className="min-w-0">
-                          <p className="text-[11px] text-[#a1a1aa]">End</p>
+                          <p className="text-[11px] text-[#a1a1aa]">Finish</p>
+                        {booking.status === "checked_in" && !booking.completed_at && booking.id && booking.checked_in_at && onPlannedEndSaved ? (
+                          <div className="mt-1">
+                            <QuickExtendTill
+                              bookingId={booking.id}
+                              checkedInAt={booking.checked_in_at}
+                              plannedEndAt={booking.walk_in_planned_end || null}
+                              billedOnActualTime={booking.billed_on_actual_time === true}
+                              onSaved={onPlannedEndSaved}
+                              layout="stacked"
+                            />
+                          </div>
+                        ) : (
                           <p className="whitespace-nowrap text-[12px] font-black text-[#ff5252]">{endLabel}</p>
+                        )}
                         </div>
                       </div>
                     </div>

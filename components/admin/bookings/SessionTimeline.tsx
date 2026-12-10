@@ -2,11 +2,90 @@
 
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Clock, LogIn, LogOut, PlayCircle, ReceiptIndianRupee, UsersRound } from "lucide-react";
+import { toast } from "sonner";
 import { formatPlayedDuration, sessionTimes } from "@/lib/bookings/walkInSession";
-import { formatClockTime12h } from "@/lib/utils/dates";
+import { arenaClockTime, formatClockTime12h } from "@/lib/utils/dates";
 import { formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { getSharedPlaySessions, type SharedPlayPeriod } from "@/lib/bookings/sharedPlay";
-import { EditPlannedEndPopover } from "./EditPlannedEndPopover";
+import { setOnlineBookingExpectedFinish, setWalkInPlannedEnd } from "@/app/(admin)/admin/bookings/actions";
+
+export function QuickExtendTill({
+  bookingId,
+  checkedInAt,
+  plannedEndAt,
+  billedOnActualTime,
+  onSaved,
+  layout = "inline",
+  showCheckoutIcon = false,
+}: {
+  bookingId: string;
+  checkedInAt: string;
+  plannedEndAt?: string | null;
+  billedOnActualTime: boolean;
+  onSaved: () => void | Promise<void>;
+  layout?: "inline" | "stacked";
+  showCheckoutIcon?: boolean;
+}) {
+  const [saving, setSaving] = useState(false);
+  const plannedDate = plannedEndAt ? new Date(plannedEndAt) : null;
+  const checkedInDate = new Date(checkedInAt);
+  const defaultEndAt = Number.isNaN(checkedInDate.getTime())
+    ? null
+    : new Date(checkedInDate.getTime() + 60 * 60 * 1000);
+  const displayedEndAt = plannedDate && !Number.isNaN(plannedDate.getTime()) ? plannedDate : defaultEndAt;
+
+  const extend = async (minutes: number) => {
+    if (!displayedEndAt || saving) return;
+    setSaving(true);
+    try {
+      // If the shown finish has passed, extend from now instead of treating
+      // today's clock reading as a finish tomorrow.
+      const base = new Date(Math.max(displayedEndAt.getTime(), Date.now()));
+      const nextClock = arenaClockTime(new Date(base.getTime() + minutes * 60_000)).slice(0, 5);
+      const result = billedOnActualTime
+        ? await setWalkInPlannedEnd(bookingId, nextClock)
+        : await setOnlineBookingExpectedFinish(bookingId, nextClock);
+      if (!result.success) {
+        toast.error("Could not extend the finish time", { description: result.error });
+        return;
+      }
+      toast.success(`Till ${formatClockTime12h(result.heldUntil!)} (+${minutes} min)`);
+      await onSaved();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  if (!displayedEndAt) return null;
+
+  return (
+    <span className={`inline-flex ${layout === "stacked" ? "flex-col items-start gap-2" : "flex-wrap items-center gap-x-2 gap-y-1"}`}>
+      <span className="inline-flex items-center gap-1">
+        {showCheckoutIcon && <LogOut className="h-3 w-3 shrink-0 text-[#ff8a8a]" />}
+        <span className={layout === "stacked" ? "text-sm font-black text-[#ff8a8a]" : "text-[#ff8a8a]"}>
+          {formatClockTime12h(displayedEndAt)}
+        </span>
+      </span>
+      <span className="inline-flex items-center gap-1.5">
+        {[15, 30].map((minutes) => (
+          <button
+            key={minutes}
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              void extend(minutes);
+            }}
+            disabled={saving}
+            className="rounded-md border border-[#20c77a]/40 bg-[#20c77a]/10 px-2 py-1 text-[10px] font-black text-[#20c77a] transition-colors hover:border-[#20c77a] hover:bg-[#20c77a]/20 hover:text-white disabled:opacity-50"
+            title={`Extend by ${minutes} minutes`}
+          >
+            +{minutes}
+          </button>
+        ))}
+      </span>
+    </span>
+  );
+}
 
 /**
  * The three times a walk-in has, told apart.
@@ -177,7 +256,6 @@ export function SessionSummaryLine({
   sharedPlayParticipants = [],
   bookingId,
   billedOnActualTime = true,
-  slotEndTime,
   onPlannedEndSaved,
 }: SessionTimes & {
   status: string;
@@ -185,7 +263,6 @@ export function SessionSummaryLine({
   sharedPlayParticipants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   bookingId?: string;
   billedOnActualTime?: boolean | null;
-  slotEndTime?: string | null;
   onPlannedEndSaved?: () => void | Promise<void>;
 }) {
   if (status === "confirmed") {
@@ -216,12 +293,13 @@ export function SessionSummaryLine({
         {/* Only when the customer named one. "Till" and the paler blue keep it
             apart from the "Out:" below, which is a checkout that happened. */}
         {bookingId && onPlannedEndSaved ? (
-          <EditPlannedEndPopover
+          <QuickExtendTill
             bookingId={bookingId}
+            checkedInAt={checkedInAt}
             plannedEndAt={plannedEndAt}
-            slotEndTime={slotEndTime}
-            billedOnActualTime={billedOnActualTime}
+            billedOnActualTime={billedOnActualTime === true}
             onSaved={onPlannedEndSaved}
+            showCheckoutIcon
           />
         ) : (
           plannedEndAt && (
@@ -315,7 +393,6 @@ export function BookingTimingCell({
         sharedPlayParticipants={booking.shared_play_participants || []}
         bookingId={booking.id}
         billedOnActualTime={booking.billed_on_actual_time}
-        slotEndTime={slot?.slot_end_time || null}
         onPlannedEndSaved={onPlannedEndSaved}
       />
     );
@@ -344,14 +421,18 @@ export function BookingTimingCell({
           </span>
         </span>
       )}
-      {booking.status === "checked_in" && !booking.completed_at && booking.id && onPlannedEndSaved ? (
-        <EditPlannedEndPopover
-          bookingId={booking.id}
-          plannedEndAt={booking.walk_in_planned_end || null}
-          slotEndTime={slot?.slot_end_time || null}
-          billedOnActualTime={booking.billed_on_actual_time}
-          onSaved={onPlannedEndSaved}
-        />
+      {booking.status === "checked_in" && !booking.completed_at && booking.id && booking.checked_in_at && onPlannedEndSaved ? (
+        <span className="flex items-center gap-1.5 text-blue-300/70 font-semibold">
+          <Clock className="h-3 w-3 flex-shrink-0" />
+          <QuickExtendTill
+            bookingId={booking.id}
+            checkedInAt={booking.checked_in_at}
+            plannedEndAt={booking.walk_in_planned_end || null}
+            billedOnActualTime={booking.billed_on_actual_time === true}
+            onSaved={onPlannedEndSaved}
+            showCheckoutIcon
+          />
+        </span>
       ) : (
         !booking.completed_at && booking.walk_in_planned_end && (
           <span className="flex items-center gap-1.5 text-blue-300/70 font-semibold">

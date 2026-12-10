@@ -1841,6 +1841,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     </div>
   ) : null;
 
+  const defaultPlannedEndClock = booking?.checked_in_at
+    ? arenaClockTime(new Date(new Date(booking.checked_in_at).getTime() + 60 * 60 * 1000)).slice(0, 5)
+    : "";
+
   const compactExpectedFinish =
     booking &&
     booking.status === "checked_in" &&
@@ -1900,7 +1904,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             <p className="text-xs text-secondary-content">
               {booking.walk_in_planned_end
                 ? formatClockTime12h(booking.walk_in_planned_end)
-                : "Open / Not set"}
+                : defaultPlannedEndClock ? formatDbTime(defaultPlannedEndClock) : "Open / Not set"}
             </p>
           </div>
           <Button
@@ -1909,7 +1913,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               setPlannedEndDraft(
                 booking.walk_in_planned_end
                   ? arenaClockTime(new Date(booking.walk_in_planned_end)).slice(0, 5)
-                  : isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : ""
+                  : defaultPlannedEndClock || (isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : "")
               );
               setEditingPlannedEnd(true);
             }}
@@ -2429,9 +2433,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       <p className="text-xs font-black uppercase tracking-wider text-muted-content">
                         Expected finish
                       </p>
-                      {booking.walk_in_planned_end && !editingPlannedEnd && (
+                      {!editingPlannedEnd && (booking.walk_in_planned_end || defaultPlannedEndClock) && (
                         <span className="text-sm font-black text-blue-300">
-                          {formatClockTime12h(booking.walk_in_planned_end)}
+                          {booking.walk_in_planned_end
+                            ? formatClockTime12h(booking.walk_in_planned_end)
+                            : formatDbTime(defaultPlannedEndClock)}
                         </span>
                       )}
                     </div>
@@ -2440,16 +2446,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         <p className="text-xs leading-relaxed text-muted-content">
                           {booking.walk_in_planned_end
                             ? "The booking stays checked in until you check them out. Change this time if they extend."
-                            : isSession
-                              ? "Nobody has said. The station is held until checkout."
-                              : "Set when they expect to finish. The booking stays checked in, and you can extend this again."}
+                            : "Defaults to one hour after check-in. Change this time if they extend."}
                         </p>
                         <Button
                           onClick={() => {
                             setPlannedEndDraft(
                               booking.walk_in_planned_end
                                 ? arenaClockTime(new Date(booking.walk_in_planned_end)).slice(0, 5)
-                                : isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : ""
+                                : defaultPlannedEndClock || (isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : "")
                             );
                             setEditingPlannedEnd(true);
                           }}
