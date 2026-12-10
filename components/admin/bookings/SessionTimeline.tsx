@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Clock, LogIn, LogOut, PlayCircle, ReceiptIndianRupee, UsersRound } from "lucide-react";
 import { formatPlayedDuration, sessionTimes } from "@/lib/bookings/walkInSession";
 import { formatClockTime12h } from "@/lib/utils/dates";
@@ -70,17 +70,22 @@ export function SessionTimer({ checkedInAt }: { checkedInAt: string }) {
 
 function SharedPlayTimer({
   participants,
-  completedAt
+  completedAt,
+  showStatus = false
 }: {
   participants: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   completedAt?: string | null;
+  showStatus?: boolean;
 }) {
   const [now, setNow] = useState(() => new Date());
+  const hasOpenPeriod = participants.some((participant) =>
+    (participant.shared_play_periods || []).some((period) => !period.ended_at)
+  );
   useEffect(() => {
-    if (completedAt) return;
+    if (completedAt || !hasOpenPeriod) return;
     const ticker = setInterval(() => setNow(new Date()), 10_000);
     return () => clearInterval(ticker);
-  }, [completedAt]);
+  }, [completedAt, hasOpenPeriod]);
 
   const periods = useMemo(
     () => participants.flatMap((participant) =>
@@ -94,8 +99,13 @@ function SharedPlayTimer({
   const endedAt = completedAt ? new Date(completedAt) : now;
   const activeMilliseconds = getSharedPlaySessions(periods, endedAt)
     .reduce((total, session) => total + session.endedAt - session.startedAt, 0);
+  const duration = formatPlayedDuration(Math.ceil(activeMilliseconds / 60_000));
 
-  return <>{formatPlayedDuration(Math.ceil(activeMilliseconds / 60_000))}</>;
+  if (!showStatus || completedAt) return <>{duration}</>;
+  if (hasOpenPeriod) return <>Playing {duration}</>;
+  return activeMilliseconds > 0
+    ? <>Paused · {duration} played</>
+    : <>Waiting for players to sit in</>;
 }
 
 /**
@@ -192,11 +202,11 @@ export function SessionSummaryLine({
       <span className="flex flex-col gap-0.5">
         <span className="flex items-center gap-1.5 text-white font-semibold">
           <UsersRound className="h-3 w-3 text-green-400" />
-          {sharedPlayEnabled ? "Shared play" : "Standard play"} · Playing{" "}
+          {sharedPlayEnabled ? "Shared play" : "Standard play"} ·{" "}
           {sharedPlayEnabled ? (
-            <SharedPlayTimer participants={sharedPlayParticipants} />
+            <SharedPlayTimer participants={sharedPlayParticipants} showStatus />
           ) : (
-            <SessionTimer checkedInAt={checkedInAt} />
+            <>Playing <SessionTimer checkedInAt={checkedInAt} /></>
           )}
         </span>
         <span className="flex items-center gap-1.5 text-green-400 font-semibold" title="Checked in">
@@ -372,12 +382,16 @@ export function SessionTimeline({
   plannedEndAt,
   totalAmount,
   sharedPlayEnabled = false,
-  sharedPlayParticipants = []
+  sharedPlayParticipants = [],
+  compact = false,
+  expectedFinish
 }: SessionTimes & {
   status: string;
   totalAmount?: number | null;
   sharedPlayEnabled?: boolean | null;
   sharedPlayParticipants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
+  compact?: boolean;
+  expectedFinish?: ReactNode;
 }) {
   const sharedPlayPeriods = sharedPlayParticipants.flatMap((participant) =>
     (participant.shared_play_periods || []).map((period) => ({
@@ -434,16 +448,16 @@ export function SessionTimeline({
   if (status === "checked_in" && checkedInAt) {
     steps.push({
       icon: <PlayCircle className="h-3.5 w-3.5" />,
-      label: "Playing",
-      value: `${timeOnly(checkedInAt)} – now`,
-      note: "Bill is calculated at checkout",
+      label: compact ? "Session Started" : "Playing",
+      value: compact ? timeOnly(checkedInAt) : `${timeOnly(checkedInAt)} – now`,
+      note: compact ? undefined : "Bill is calculated at checkout",
       tone: "text-green-400"
     });
 
     // What the customer said at the counter, which is why it is a step of its
     // own and not folded into the line above: the station is held to it, and
     // nothing about the bill is.
-    if (plannedEndAt) {
+    if (plannedEndAt && !compact) {
       steps.push({
         icon: <Clock className="h-3.5 w-3.5" />,
         label: "Expected to finish",
@@ -469,29 +483,63 @@ export function SessionTimeline({
   const played = Boolean(checkedInAt && (completedAt || status === "checked_in"));
 
   return (
-    <div className="bg-[var(--background)]/40 border border-zinc-900 rounded-xl p-4 space-y-3">
-      <h4 className="text-xs font-black uppercase tracking-wider text-muted-content">
-        Session timeline
+    <div className={compact
+      ? "space-y-3 rounded-2xl border border-zinc-800 bg-gradient-to-br from-[var(--background)] to-zinc-950 p-4 shadow-lg shadow-black/10"
+      : "space-y-3 rounded-xl border border-zinc-900 bg-[var(--background)]/40 p-4"}>
+      <h4 className={compact
+        ? "flex items-center gap-2 text-base font-bold text-white"
+        : "text-xs font-black uppercase tracking-wider text-muted-content"}>
+        {compact && <Clock className="h-4 w-4 text-primary" />}
+        {compact ? "Session Timeline" : "Session timeline"}
       </h4>
 
-      <div className="space-y-2">
+      <div className={compact ? "relative space-y-3" : "space-y-2"}>
+        {compact && <div className="absolute bottom-3 left-[5px] top-2 w-px bg-zinc-700" />}
         {steps.map((step, idx) => (
-          <div key={idx} className="flex items-start gap-3">
-            <div className={`mt-0.5 ${step.tone}`}>{step.icon}</div>
+          <div key={idx} className="relative flex items-start gap-3">
+            {compact ? (
+              <span className={`mt-1 h-3 w-3 shrink-0 rounded-full border-2 ${
+                step.tone.includes("green")
+                  ? "border-emerald-500 bg-emerald-500"
+                  : step.tone.includes("amber")
+                    ? "border-amber-500 bg-amber-500"
+                    : "border-zinc-500 bg-zinc-500"
+              }`} />
+            ) : (
+              <div className={`mt-0.5 ${step.tone}`}>{step.icon}</div>
+            )}
             <div className="flex-1 min-w-0">
               <div className="flex items-baseline justify-between gap-3">
-                <span className={`text-xs font-black uppercase tracking-wide ${step.tone}`}>
+                <span className={compact
+                  ? "text-sm font-semibold text-white"
+                  : `text-xs font-black uppercase tracking-wide ${step.tone}`}>
                   {step.label}
                 </span>
-                <span className="text-sm font-bold text-white font-mono">{step.value}</span>
+                <span className={compact
+                  ? "text-xs font-semibold text-secondary-content"
+                  : "font-mono text-sm font-bold text-white"}>{step.value}</span>
               </div>
-              {step.note && <p className="text-[11px] text-muted-content mt-0.5">{step.note}</p>}
+              {compact && step.label === "Session Started" && checkedInAt ? (
+                <p className="mt-0.5 text-xs text-secondary-content">
+                  {sharedPlayEnabled
+                    ? <SharedPlayTimer participants={sharedPlayParticipants} showStatus />
+                    : <>Playing – <SessionTimer checkedInAt={checkedInAt} /> elapsed</>}
+                </p>
+              ) : !compact && step.note ? (
+                <p className="mt-0.5 text-[11px] text-muted-content">{step.note}</p>
+              ) : null}
             </div>
           </div>
         ))}
+        {compact && expectedFinish && (
+          <div className="relative flex items-start gap-3">
+            <span className="mt-1 h-3 w-3 shrink-0 rounded-full border-2 border-zinc-500 bg-[var(--background)]" />
+            <div className="min-w-0 flex-1">{expectedFinish}</div>
+          </div>
+        )}
       </div>
 
-      {played && checkedInAt && (
+      {played && checkedInAt && !compact && (
         <div className="border-t border-zinc-900 pt-3 space-y-1">
           <div className="flex items-baseline justify-between">
             <span className="text-xs font-black uppercase tracking-wider text-white">
