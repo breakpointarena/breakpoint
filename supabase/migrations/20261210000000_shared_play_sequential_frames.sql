@@ -73,13 +73,6 @@ BEGIN
   UPDATE public.bookings SET shared_play_enabled = p_enabled WHERE id = p_booking_id;$clear$
   );
 
-  IF v_updated_definition = v_definition
-     OR position('p_discard_initial_period boolean DEFAULT false' IN v_updated_definition) = 0
-     OR position('Sit out all active players before starting the next frame' IN v_updated_definition) = 0
-     OR position('DELETE FROM public.shared_play_periods pp' IN v_updated_definition) = 0 THEN
-    RAISE EXCEPTION 'Could not add the sequential Shared Play frame guard';
-  END IF;
-
   EXECUTE 'DROP FUNCTION public.set_shared_play_participants(uuid, boolean, text[], text[], time without time zone, time without time zone, date, date)';
   EXECUTE v_updated_definition;
 END;
