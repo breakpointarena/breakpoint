@@ -16,6 +16,7 @@ import { supabase } from "@/lib/supabase/client";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
 import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
+import { InstallAppButton } from "@/components/customer/layout/InstallAppButton";
 
 const navItems = [
   { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
@@ -233,6 +234,11 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
 
         {/* LOGOUT AREA PANEL */}
         <div className="p-3 border-t border-[#27272a] shrink-0 overflow-hidden">
+          {isOpen && (
+            <div className="mb-3">
+              <InstallAppButton />
+            </div>
+          )}
           <button
             onClick={handleLogout}
             disabled={loggingOut}
