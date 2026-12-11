@@ -50,7 +50,7 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaClockTime, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
 import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
 import { MINUTES_PER_DAY, occupiedRangeFor, type DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import {
@@ -1350,7 +1350,13 @@ export async function setSharedPlayParticipants(
     }
     if (sitOutClock) {
       const ended = sitOutDate
-        ? resolveBackdatedStartOnDate(sitOutDate, sitOutClock)
+        ? (() => {
+            const instant = new Date(`${sitOutDate}T${sitOutClock}:00+05:30`);
+            return /^\d{4}-\d{2}-\d{2}$/.test(sitOutDate) && /^([01]\d|2[0-3]):[0-5]\d$/.test(sitOutClock) &&
+              Number.isFinite(instant.getTime()) && arenaDate(instant) === sitOutDate && arenaClockTime(instant).slice(0, 5) === sitOutClock
+              ? { ok: true as const }
+              : { ok: false as const, error: "Choose a valid sit-out date and time." };
+          })()
         : resolveBackdatedStart(sitOutClock, new Date(), null);
       if (!ended.ok) return { success: false, error: ended.error };
     }

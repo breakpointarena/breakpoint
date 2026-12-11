@@ -1372,7 +1372,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     sitOutClock: string | null = null,
     selectedNamesOverride?: string[],
     sitInDate: string | null = null,
-    sitOutDate: string | null = null
+    sitOutDate: string | null = null,
+    successMessageOverride?: string
   ): Promise<boolean> => {
     if (savingSharedPlay) return false;
     if (sitIn && activePlayers.length > 0) {
@@ -1400,7 +1401,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       true,
       sharedRoster,
       nextActive,
-      `${selectedNames.length} player${selectedNames.length === 1 ? "" : "s"} ${sitIn ? "sat in" : "marked sitting out"}`,
+      successMessageOverride || `${selectedNames.length} player${selectedNames.length === 1 ? "" : "s"} ${sitIn ? "sat in" : "marked sitting out"}`,
       [],
       sitInClock,
       sitOutClock,
@@ -1451,12 +1452,20 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   const confirmSitOutAll = () => {
-    const ended = resolveBackdatedStartOnDate(sitOutDateDraft, sitOutClockDraft, new Date());
-    if (!ended.ok) {
-      toast.error("Check the sit-out time", { description: ended.error });
+    const proposedAt = new Date(`${sitOutDateDraft}T${sitOutClockDraft}:00+05:30`);
+    if (!Number.isFinite(proposedAt.getTime()) || arenaDate(proposedAt) !== sitOutDateDraft || arenaClockTime(proposedAt).slice(0, 5) !== sitOutClockDraft) {
+      toast.error("Choose a valid sit-out date and time.");
       return;
     }
-    void handleSetSelectedParticipantsPlaying(false, null, sitOutClockDraft, undefined, null, sitOutDateDraft);
+    void handleSetSelectedParticipantsPlaying(
+      false,
+      null,
+      sitOutClockDraft,
+      undefined,
+      null,
+      sitOutDateDraft,
+      `All active players sat out at ${formatClockTime12h(proposedAt)} on ${formatDateForDisplay(sitOutDateDraft)}`
+    );
   };
 
   const deviceSlot = booking?.booking_device_slots?.[0];
@@ -2957,7 +2966,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     onClick={openSitOutAllDialog}
                                     className="w-full justify-center border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
                                   >
-                                    <Pause className="mr-1 h-3 w-3" /> Sit out all
+                                    <Pause className="mr-1 h-3 w-3" />
+                                    Sit out all
                                   </Button>
                                 )}
                                 {booking.latest_shared_play_change && (
@@ -4661,7 +4671,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
           <DialogHeader>
             <DialogTitle className="text-lg font-black uppercase">End frame · Sit out all</DialogTitle>
             <DialogDescription className="text-secondary-content">
-              Set when all currently playing participants finished this frame. The current time is filled in; adjust it if needed.
+              Set when all currently playing participants finished this frame. The timers end immediately using the selected time.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -4671,13 +4681,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 id="shared-play-sit-out-date"
                 name="shared-play-sit-out-date"
                 type="date"
-                min={arenaDateOffset(-1, sharedPlayNow)}
-                max={arenaDate(sharedPlayNow)}
                 value={sitOutDateDraft}
                 onChange={(event) => setSitOutDateDraft(event.target.value)}
                 className="border-[#3f3f46] bg-[var(--background)] text-white [color-scheme:dark]"
               />
-              <p className="text-xs text-secondary-content">Defaults to the selected player’s active sit-in date.</p>
+              <p className="text-xs text-secondary-content">This records the selected time as the end of the current frame.</p>
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-bold uppercase text-secondary-content">Time</Label>
