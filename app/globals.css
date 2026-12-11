@@ -78,6 +78,20 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
+  cursor: default;
+}
+
+/* Keep the I-beam for fields, and use the expected cursor elsewhere. */
+:where(a, button, select, summary, [role="button"], label[for]) {
+  cursor: pointer;
+}
+
+:where(input:not([type="button"]):not([type="submit"]):not([type="reset"]), textarea, [contenteditable="true"]) {
+  cursor: text;
+}
+
+button:disabled {
+  cursor: not-allowed;
 }
 
 /* 📱 MOBILE SCROLL & LAYOUT FIXES */

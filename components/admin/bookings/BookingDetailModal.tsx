@@ -951,8 +951,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const isFixedOnline = isSingleFixedOnlineBooking(booking);
   const canEditBilling = !!booking &&
     booking.status !== "cancelled" &&
-    (booking.payment_status !== "paid" || (booking.shared_play_enabled && booking.status === "checked_in")) &&
+    booking.payment_status !== "paid" &&
     booking.payment_status !== "refunded";
+  const canAddItems = canEditBilling || (
+    !!booking && ["checked_in", "completed"].includes(booking.status) && booking.payment_status === "paid"
+  );
 
   const handleSessionCheckIn = () => {
     if (!bookingId) return;
@@ -2427,6 +2430,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     expectedFinish={variant === "modal" ? compactExpectedFinish : undefined}
                   />
                 )}
+                {variant === "modal" && isFixedOnline && booking.status === "checked_in" && (
+                  <Card className="rounded-xl border border-[#27272a] bg-[var(--surface)] p-4">
+                    {compactExpectedFinish}
+                  </Card>
+                )}
                 {variant === "page" && (isSession || isFixedOnline) && booking.status === "checked_in" && (
                   <Card className="space-y-3 rounded-xl border border-[#27272a] bg-[var(--surface)] p-3">
                     <div className="flex items-center justify-between gap-3">
@@ -3319,7 +3327,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       )}
                     </div>
                   </div>
-                  {canEditBilling && foodEnabled && (
+                  {canAddItems && foodEnabled && (
                     <Button
                       onClick={openFoodPicker}
                       size="sm"
@@ -3437,7 +3445,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     <ShoppingBag className="h-4 w-4 text-violet-400" />
                     Snooker Accessories
                   </h3>
-                  {canEditBilling && accessoriesEnabled && (
+                  {canAddItems && accessoriesEnabled && (
                     <Button
                       onClick={openAccessoryPicker}
                       size="sm"

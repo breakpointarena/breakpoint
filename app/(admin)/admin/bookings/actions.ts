@@ -2848,8 +2848,9 @@ export async function addFoodToBooking(
       return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
     }
 
-    // Keep the server guard in step with the UI: checked-out bookings remain
-    // editable until fully paid, while cancelled and settled bookings are closed.
+    // A fully prepaid booking may still receive add-ons while checked in or just
+    // completed. Preserve its original payment as amount_paid; the new order then
+    // opens a balance due for those add-ons. Cancelled/refunded bookings are closed.
     const { data: subject, error: subjectError } = await supabaseAdmin
       .from("bookings")
       .select("status, payment_status, amount_paid, total_amount, billed_on_actual_time, completed_at, shared_play_enabled")
@@ -2867,7 +2868,7 @@ export async function addFoodToBooking(
     );
     if (
       subject.status === "cancelled" ||
-      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      (subjectPaymentStatus === "paid" && !["checked_in", "completed"].includes(subject.status)) ||
       subjectPaymentStatus === "refunded"
     ) {
       return {
@@ -3681,7 +3682,7 @@ export async function addAccessoryToBooking(
     );
     if (
       subject.status === "cancelled" ||
-      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      (subjectPaymentStatus === "paid" && !["checked_in", "completed"].includes(subject.status)) ||
       subjectPaymentStatus === "refunded"
     ) {
       return {

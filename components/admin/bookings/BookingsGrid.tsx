@@ -2,16 +2,40 @@
 
 import { Card } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import Link from "next/link";
 import { BookingStatusBadge } from "./BookingStatusBadge";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
-import { CalendarDays, Clock3, MapPin, IndianRupee, Phone, UserRound, Eye, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, CreditCard, Ban, Undo2, Loader2, Gamepad2, Play, MessageCircle } from "lucide-react";
+import { CalendarDays, Clock3, Gamepad2, IndianRupee, Loader2, LogOut, MoreVertical, Phone, ShoppingBag, UtensilsCrossed, UserCheck, Eye, CreditCard, Ban, Undo2, Trash2 } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { formatDbTime } from "@/lib/utils/timeSlots";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
 import { QuickExtendTill } from "./SessionTimeline";
+
+function WhatsAppIcon() {
+  return (
+    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" className="h-5 w-5">
+      <path
+        d="M20.2 11.7a8.2 8.2 0 0 1-12 7.1L3.5 20l1.2-4.5a8.2 8.2 0 1 1 15.5-3.8Z"
+        stroke="currentColor"
+        strokeWidth="1.7"
+        strokeLinejoin="round"
+      />
+      <path
+        d="M8.1 7.8c-.3.2-.7.8-.7 1.3 0 .6.4 1.3.7 1.8.9 1.3 2.1 2.5 3.5 3.3.5.3 1.2.6 1.8.6.5 0 1.1-.5 1.3-.8l.5-.8-1.9-1-.7.7c-.6-.3-1.1-.7-1.6-1.1-.5-.5-.9-1-1.2-1.6l.7-.7-.9-1.9-.8.2Z"
+        fill="currentColor"
+      />
+    </svg>
+  );
+}
 
 interface BookingsGridProps {
   customerGroups: Array<{
@@ -38,6 +62,9 @@ interface BookingsGridProps {
   /** Opens the cancel confirmation. Omitted where cancelling is not offered. */
   onCancel?: (booking: any) => void;
   canCancel?: (booking: any) => boolean;
+  /** Opens the admin delete confirmation. */
+  onDelete?: (booking: any) => void;
+  canDelete?: (booking: any) => boolean;
   /** Records that a cancelled booking's money has been handed back. */
   onMarkRefunded?: (booking: any) => void;
   needsRefund?: (booking: any) => boolean;
@@ -59,6 +86,8 @@ export function BookingsGrid({
   onCheckoutBilling,
   onCancel,
   canCancel,
+  onDelete,
+  canDelete,
   onMarkRefunded,
   needsRefund,
   isPending,
@@ -90,9 +119,9 @@ export function BookingsGrid({
           );
           const foodAmount = Number(booking.food_subtotal || 0);
           const accessoriesAmount = Number(booking.accessories_subtotal || 0);
-          const canEditBilling =
+          const canAddItems =
             booking.status !== "cancelled" &&
-            booking.payment_status !== "paid" &&
+            (booking.payment_status !== "paid" || ["checked_in", "completed"].includes(booking.status)) &&
             booking.payment_status !== "refunded";
 
           const stationLabel = deviceSlot?.device_station_number
@@ -100,8 +129,9 @@ export function BookingsGrid({
               ? `Station #${deviceSlot.device_station_number}`
               : String(deviceSlot.device_station_number).trim()
             : null;
-          const showTotalSplit = foodAmount > 0 || accessoriesAmount > 0;
-
+          const stationNumberMatch = String(deviceSlot?.device_station_number || "").match(/(?:^|\D)(\d+)\s*$/);
+          const stationNumber = stationNumberMatch ? Number(stationNumberMatch[1]) : null;
+          const stationBadgeLabel = stationNumber !== null ? `#${stationNumber}` : null;
           const dateLabel = booking.checked_in_at
             ? new Date(`${arenaDate(new Date(booking.checked_in_at))}T12:00:00`).toLocaleDateString("en-IN", { day: "numeric", month: "short" })
             : deviceSlot?.slot_date
@@ -149,17 +179,28 @@ export function BookingsGrid({
               : "N/A";
           const deviceLabel = deviceSlot?.device_type || booking.walk_in_device_type_name || (isFoodOnly ? "Food order" : "N/A");
           const playType = booking.shared_play_enabled ? "Shared" : "Classic Play";
+          const showCheckIn = awaitingCheckIn || (!isFoodOnly && !isSession && booking.status === "confirmed");
+          const showCheckOut = isPlaying || (!isFoodOnly && !isSession && booking.status === "checked_in");
+          const showRefund = Boolean(onMarkRefunded && needsRefund?.(booking));
+          const showCancel = Boolean(onCancel && canCancel?.(booking));
+          const showDelete = Boolean(onDelete && canDelete?.(booking));
+          const showAddOns = canAddItems &&
+            (foodEnabled || accessoriesEnabled) &&
+            (isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || booking.status === "completed");
+          const showBilling = isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || Number(booking.balance_due || 0) > 0.01;
+          const showDirectBilling = showBilling && canOpenCheckoutBilling(booking) && Number(booking.balance_due || 0) > 0.01;
+          const hasMoreActions = showRefund || showCancel || showDelete || showAddOns || (showBilling && !showDirectBilling);
 
           return (
             <Card
               key={booking.id}
-              className="flex flex-col h-full overflow-hidden rounded-2xl border border-[#303136] bg-[#1a1a1d] shadow-[0_18px_45px_rgba(0,0,0,0.32)]"
+              className="flex h-full select-none flex-col overflow-hidden rounded-2xl border border-[#303136] bg-[#191a1f] shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
             >
-              <div className="px-5 pt-4 pb-3">
-                <div className="flex items-start justify-between gap-3">
+              <div className="space-y-3.5 p-4">
+                <div className="flex items-center justify-between gap-3">
                   <Link
                     href={`/admin/bookings/${booking.id}`}
-                    className="text-[15px] font-black tracking-tight text-[#ffc400] hover:text-[#ffdc66] hover:underline"
+                    className="truncate cursor-pointer select-none text-sm font-black tracking-tight text-slate-100 hover:text-[#ffdc66] hover:underline"
                     aria-label={`View booking ${booking.booking_number} details`}
                   >
                     {booking.booking_number}
@@ -167,104 +208,83 @@ export function BookingsGrid({
                   <BookingStatusBadge status={booking.status} size="sm" />
                 </div>
 
-                <div className="mt-3 flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3.5">
-                  <div className="grid h-12 w-12 shrink-0 place-items-center rounded-lg bg-[#343438] text-[#e5e5e7]">
-                    {isFoodOnly ? <UtensilsCrossed className="h-6 w-6" /> : <UserRound className="h-7 w-7" />}
+                <div className="flex items-center gap-3">
+                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-sky-600 text-lg font-bold text-white">
+                    {isFoodOnly ? <UtensilsCrossed className="h-5 w-5" /> : (group.customerName || "C").charAt(0).toUpperCase()}
                   </div>
                   <div className="min-w-0 flex-1">
-                    <h3 className="truncate text-[18px] font-black text-white">{group.customerName}</h3>
-                    <p className="mt-0.5 text-sm font-medium text-[#a1a1aa]">{group.phone}</p>
+                    <h3 className="truncate text-sm font-bold leading-tight text-white">{group.customerName}</h3>
+                    <p className="mt-0.5 truncate text-xs text-slate-400">{group.phone}</p>
                   </div>
-                  <div className="flex shrink-0 gap-2">
-                    <a href={`tel:${group.phone}`} className="grid h-10 w-10 place-items-center rounded-xl border border-[#3a3a40] bg-[#29292d] text-[#d4d4d8] transition-colors hover:border-[#5a5a62] hover:text-white" aria-label={`Call ${group.customerName}`}>
-                      <Phone className="h-5 w-5" />
+                  <div className="flex shrink-0 gap-1.5">
+                    <a href={`tel:${group.phone}`} className="grid h-9 w-9 place-items-center rounded-lg border border-[#44464f] bg-[#1d1e24] text-slate-300 transition-colors hover:border-slate-500 hover:text-white" aria-label={`Call ${group.customerName}`}>
+                      <Phone className="h-4 w-4" />
                     </a>
-                    <a href={`https://wa.me/${group.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="grid h-10 w-10 place-items-center rounded-xl border border-[#245a48] bg-[#173b36] text-[#20c77a] transition-colors hover:bg-[#1e4b43]" aria-label={`WhatsApp ${group.customerName}`}>
-                      <MessageCircle className="h-5 w-5" />
+                    <a href={`https://wa.me/${group.phone.replace(/\D/g, "")}`} target="_blank" rel="noreferrer" className="grid h-9 w-9 place-items-center rounded-lg border border-[#245a48] bg-[#102b28] text-[#20c77a] transition-colors hover:bg-[#143a33]" aria-label={`WhatsApp ${group.customerName}`}>
+                      <WhatsAppIcon />
                     </a>
                   </div>
                 </div>
               </div>
 
-              <div className="mx-5 space-y-2.5 flex-1">
+              <div className="mx-4 flex-1 space-y-3">
                 {!isFoodOnly && (
-                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#3a321f] text-[#ffc400]">
-                      <MapPin className="h-5 w-5" />
-                    </div>
+                  <div className="flex items-start gap-2.5">
+                    <Gamepad2 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
                     <div className="min-w-0">
-                      <p className="text-xs text-[#a1a1aa]">Device</p>
-                      <p className="truncate text-[15px] font-black text-white">{deviceLabel}</p>
-                      {stationLabel && <p className="truncate text-xs text-[#a1a1aa]">{stationLabel}</p>}
-                    </div>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-2 gap-2.5">
-                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                    <CalendarDays className="h-6 w-6 shrink-0 text-[#b8860b]" />
-                    <div className="min-w-0">
-                      <p className="text-xs text-[#a1a1aa]">Date</p>
-                      <p className="text-[15px] font-black text-white">{dateLabel}</p>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                    <Clock3 className="h-6 w-6 shrink-0 text-[#b8860b]" />
-                    <div className="min-w-0">
-                      <p className="text-xs text-[#a1a1aa]">Play Duration</p>
-                      <p className="text-[15px] font-black text-white">{durationLabel}</p>
-                    </div>
-                  </div>
-                </div>
-
-                {!isFoodOnly && (
-                  <div className="grid grid-cols-1 gap-2.5">
-                    <div className="flex items-center gap-3 rounded-xl border border-[#303136] bg-[#202023] px-4 py-3">
-                      <Gamepad2 className="h-6 w-6 shrink-0 text-[#b8860b]" />
-                      <div className="min-w-0">
-                        <p className="text-xs text-[#a1a1aa]">Play Type</p>
-                        <p className="truncate text-[15px] font-black text-white">{playType}</p>
-                      </div>
-                    </div>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
-                        <Play className="h-4 w-4 shrink-0 fill-[#20c77a] text-[#20c77a]" />
-                        <div className="min-w-0">
-                          <p className="text-[11px] text-[#a1a1aa]">Start</p>
-                          <p className="whitespace-nowrap text-[12px] font-black text-[#20c77a]">{startLabel}</p>
-                        </div>
-                      </div>
-                      <div className="flex min-w-0 items-center gap-2 rounded-xl border border-[#303136] bg-[#202023] px-3 py-3">
-                        <LogOut className="h-4 w-4 shrink-0 text-[#ff8a8a]" />
-                        <div className="min-w-0">
-                          <p className="text-[11px] text-[#a1a1aa]">Finish</p>
-                        {booking.status === "checked_in" && !booking.completed_at && booking.id && booking.checked_in_at && onPlannedEndSaved ? (
-                          <div className="mt-1">
-                            <QuickExtendTill
-                              bookingId={booking.id}
-                              checkedInAt={booking.checked_in_at}
-                              plannedEndAt={booking.walk_in_planned_end || null}
-                              billedOnActualTime={booking.billed_on_actual_time === true}
-                              onSaved={onPlannedEndSaved}
-                              layout="stacked"
-                            />
-                          </div>
-                        ) : (
-                          <p className="whitespace-nowrap text-[12px] font-black text-[#ff5252]">{endLabel}</p>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <p className="truncate text-sm font-semibold text-slate-100">{deviceLabel}</p>
+                        {stationBadgeLabel && (
+                          <span className="shrink-0 text-base font-black leading-none text-amber-400">
+                            {stationBadgeLabel}
+                          </span>
                         )}
-                        </div>
                       </div>
+                      <p className="truncate text-xs text-slate-400">
+                        {[stationNumber ? null : stationLabel, playType, `${Number(deviceSlot?.player_count || 1)} ${Number(deviceSlot?.player_count || 1) === 1 ? "player" : "players"}`].filter(Boolean).join(" · ")}
+                      </p>
                     </div>
                   </div>
                 )}
 
-                <div className="mt-1 overflow-hidden rounded-xl border border-[#5a4824] bg-[#40351f]">
-                  <div className="flex items-center gap-3 px-4 py-3">
-                    <div className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-[#5a4824] text-[#ffc400]">
-                      <IndianRupee className="h-6 w-6" />
+                {!isFoodOnly && (
+                  <div className="flex items-start gap-2.5">
+                    <Clock3 className="mt-0.5 h-4 w-4 shrink-0 text-slate-400" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-medium text-slate-200">{dateLabel} · {startLabel} – {endLabel}</p>
+                      <div className="mt-1.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${booking.status === "checked_in" ? "bg-amber-500/15 text-amber-300" : "bg-slate-700/60 text-slate-300"}`}>
+                          {booking.status === "checked_in" && !booking.completed_at ? `${durationLabel} elapsed` : `${durationLabel}${booking.status === "confirmed" ? " booked" : ""}`}
+                        </span>
+                        {booking.status === "checked_in" && !booking.completed_at && booking.id && booking.checked_in_at && onPlannedEndSaved && (
+                          <QuickExtendTill
+                            bookingId={booking.id}
+                            checkedInAt={booking.checked_in_at}
+                            plannedEndAt={booking.walk_in_planned_end || null}
+                            billedOnActualTime={booking.billed_on_actual_time === true}
+                            onSaved={onPlannedEndSaved}
+                            showFinishTime={false}
+                            layout="stacked"
+                          />
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+                {isFoodOnly && (
+                  <div className="flex items-center gap-2.5 text-sm text-slate-300">
+                    <CalendarDays className="h-4 w-4 shrink-0 text-slate-400" />
+                    <span>{dateLabel} · {durationLabel}</span>
+                  </div>
+                )}
+
+                <div className="mb-3 overflow-hidden rounded-xl border border-[#4e442f] bg-[#30291e] shadow-[inset_0_1px_0_rgba(255,255,255,0.025)]">
+                  <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+                    <div className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-[#46391e] text-[#ffc400]">
+                      <IndianRupee className="h-4 w-4" />
                     </div>
                     <div className="min-w-0 flex-1">
-                      <p className="text-xs text-[#bfb49a]">Total Amount</p>
+                      <p className="text-xs font-semibold text-amber-100/80">Total</p>
                       <p className="text-[22px] font-black leading-tight text-[#ffc400]">₹{formatCurrency(displayedAmount)}</p>
                     </div>
                     <PaymentStatusBadge
@@ -277,139 +297,130 @@ export function BookingsGrid({
                         : booking.balance_due}
                     />
                   </div>
-                  <div className="grid grid-cols-3 border-t border-[#624f26] bg-[#3a321f]/80 py-2.5 text-sm">
-                    <div className="flex items-center justify-center gap-2 border-r border-[#68572d] text-white">
+                  <div className="grid grid-cols-3 border-t border-[#6b542a]/70 bg-[#2b2419] py-2.5 text-xs">
+                    <div className="flex flex-col items-center justify-center gap-1 border-r border-[#574820] px-1 text-white">
+                      <span className="text-[10px] font-medium text-amber-50/75">Table</span>
                       <Gamepad2 className="h-4 w-4 text-[#d4d4d8]" />
-                      <span>₹{formatCurrency(netDeviceAmount)}</span>
+                      <span className="text-xs font-semibold">₹{formatCurrency(netDeviceAmount)}</span>
                     </div>
-                    <div className="flex items-center justify-center gap-2 border-r border-[#68572d] text-white">
+                    <div className="flex flex-col items-center justify-center gap-1 border-r border-[#574820] px-1 text-white">
+                      <span className="text-[10px] font-medium text-amber-50/75">Food</span>
                       <UtensilsCrossed className="h-4 w-4 text-[#ffc400]" />
-                      <span>₹{formatCurrency(foodAmount)}</span>
+                      <span className="text-xs font-semibold">₹{formatCurrency(foodAmount)}</span>
                     </div>
-                    <div className="flex items-center justify-center gap-2 text-white">
+                    <div className="flex flex-col items-center justify-center gap-1 px-1 text-white">
+                      <span className="text-[10px] font-medium text-amber-50/75">Accessories</span>
                       <ShoppingBag className="h-4 w-4 text-violet-400" />
-                      <span>₹{formatCurrency(accessoriesAmount)}</span>
+                      <span className="text-xs font-semibold">₹{formatCurrency(accessoriesAmount)}</span>
                     </div>
                   </div>
                 </div>
               </div>
 
-              {/* Actions */}
-              <div className="p-3 bg-[var(--background)]/50 border-t border-[#27272a]/50 flex items-center justify-between gap-2">
-                <div className="flex gap-1">
-                  {/* Only show check-in/check-out for bookings with device slots */}
-                  {(awaitingCheckIn || (!isFoodOnly && !isSession && booking.status === "confirmed")) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onCheckIn(booking.id, booking.booking_number, booking)}
-                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
-                      className="h-8 w-8 p-0 text-green-400 hover:text-green-300 hover:bg-green-500/10 rounded-lg"
-                      title="Check In"
-                    >
-                      {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_in"
-                        ? <Loader2 className="h-4 w-4 animate-spin" />
-                        : <UserCheck className="h-4 w-4" />}
-                    </Button>
-                  )}
-                  {onMarkRefunded && needsRefund?.(booking) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onMarkRefunded(booking)}
-                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
-                      className="h-8 w-8 p-0 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-lg"
-                      title="Mark as refunded"
-                    >
-                      <Undo2 className="h-4 w-4" />
-                    </Button>
-                  )}
-                  {onCancel && canCancel?.(booking) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onCancel(booking)}
-                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
-                      className="h-8 w-8 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10 rounded-lg"
-                      title="Cancel Booking"
-                    >
-                      <Ban className="h-4 w-4" />
-                    </Button>
-                  )}
-                  {(isPlaying || (!isFoodOnly && !isSession && booking.status === "checked_in")) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onCheckOut(booking.id, booking.booking_number, booking)}
-                      disabled={isPending || busyBookingAction?.bookingId === booking.id}
-                      className="h-8 w-8 p-0 text-blue-400 hover:text-blue-300 hover:bg-blue-500/10 rounded-lg"
-                      title="Check Out"
-                    >
-                      {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_out"
-                        ? <Loader2 className="h-4 w-4 animate-spin" />
-                        : <LogOut className="h-4 w-4" />}
-                    </Button>
-                  )}
-                  {/* Keep billing edits available after checkout while money is
-                      still owed. Cancelled and fully settled bookings are closed. */}
-                  {canEditBilling &&
-                    (foodEnabled || accessoriesEnabled) &&
-                    (isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || booking.status === "completed") && (
-                    <>
-                      {accessoriesEnabled && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onAddAccessory(booking)}
-                          className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10 rounded-lg"
-                          title="Add Accessories"
-                        >
-                          <ShoppingBag className="h-4 w-4" />
-                        </Button>
-                      )}
-                      {foodEnabled && (
-                        <Button
-                          size="sm"
-                          variant="ghost"
-                          onClick={() => onAddFood(booking)}
-                          className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10 rounded-lg"
-                          title="Add Food"
-                        >
-                          <UtensilsCrossed className="h-4 w-4" />
-                        </Button>
-                      )}
-                    </>
-                  )}
-                  {/* Billing stays reachable while money is owed, whatever the status.
-                      A walk-in session is only priced at checkout, which moves it to
-                      `completed` - so gating this on the live statuses alone hid the
-                      one button that could collect the bill just calculated. */}
-                  {(isFoodOnly ||
-                    booking.status === "confirmed" ||
-                    booking.status === "checked_in" ||
-                    Number(booking.balance_due || 0) > 0.01) && (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      disabled={!canOpenCheckoutBilling(booking) || busyBookingAction?.bookingId === booking.id}
-                      onClick={() => onCheckoutBilling(booking.id)}
-                      className="h-8 w-8 p-0 text-amber-400 hover:text-amber-300 hover:bg-amber-500/10 rounded-lg disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-amber-400"
-                      title={canOpenCheckoutBilling(booking) ? "Checkout & Billing" : "Check out first before billing"}
-                    >
-                      {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "billing"
-                        ? <Loader2 className="h-4 w-4 animate-spin" />
-                        : <CreditCard className="h-4 w-4" />}
-                    </Button>
-                  )}
-                </div>
+              <div className="mt-auto flex items-center gap-2 border-t border-[#303136] px-4 py-3">
+                {showCheckOut && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onCheckOut(booking.id, booking.booking_number, booking)}
+                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
+                    className="h-9 flex-1 rounded-full border-[#555862] bg-transparent text-xs font-semibold text-slate-200 hover:border-blue-400 hover:bg-blue-500/10 hover:text-white"
+                  >
+                    {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_out"
+                      ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                      : <LogOut className="mr-1.5 h-4 w-4" />}
+                    Check out
+                  </Button>
+                )}
                 <Button
                   size="sm"
+                  variant="outline"
                   onClick={() => onBookingClick(booking)}
-                  className="h-8 px-3 bg-[var(--surface)] hover:bg-primary/10 border border-[#27272a] hover:border-primary/50 text-white hover:text-primary text-xs font-black uppercase rounded-lg transition-all"
+                  className="h-9 flex-1 rounded-full border-[#555862] bg-transparent text-xs font-semibold text-slate-200 hover:border-slate-300 hover:bg-white/5 hover:text-white"
                 >
-                  <Eye className="h-3.5 w-3.5 mr-1" />
-                  View
+                  <Eye className="mr-1.5 h-4 w-4" />
+                  View details
                 </Button>
+                {showCheckIn && (
+                  <Button
+                    size="sm"
+                    onClick={() => onCheckIn(booking.id, booking.booking_number, booking)}
+                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
+                    className="h-9 flex-1 rounded-full bg-emerald-600 text-xs font-semibold text-white hover:bg-emerald-500"
+                  >
+                    {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_in"
+                      ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                      : <UserCheck className="mr-1.5 h-4 w-4" />}
+                    Check in
+                  </Button>
+                )}
+                {showDirectBilling && (
+                  <Button
+                    size="sm"
+                    onClick={() => onCheckoutBilling(booking.id)}
+                    disabled={busyBookingAction?.bookingId === booking.id}
+                    className="h-9 flex-1 rounded-full border border-emerald-500/40 bg-emerald-500/10 text-xs font-semibold text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200"
+                  >
+                    {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "billing"
+                      ? <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                      : <CreditCard className="mr-1.5 h-4 w-4" />}
+                    Collect payment
+                  </Button>
+                )}
+                {hasMoreActions && (
+                  <DropdownMenu>
+                    <DropdownMenuTrigger asChild>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        aria-label={`More actions for ${booking.booking_number}`}
+                        className="h-9 w-9 shrink-0 rounded-full text-slate-300 hover:bg-white/10 hover:text-white"
+                      >
+                        <MoreVertical className="h-4 w-4" />
+                      </Button>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52 border-[#363840] bg-[#202126] text-slate-100">
+                      {showAddOns && accessoriesEnabled && (
+                        <DropdownMenuItem onSelect={() => onAddAccessory(booking)}>
+                          <ShoppingBag className="mr-2 h-4 w-4 text-violet-400" /> Add accessories
+                        </DropdownMenuItem>
+                      )}
+                      {showAddOns && foodEnabled && (
+                        <DropdownMenuItem onSelect={() => onAddFood(booking)}>
+                          <UtensilsCrossed className="mr-2 h-4 w-4 text-primary" /> Add food
+                        </DropdownMenuItem>
+                      )}
+                      {showAddOns && showBilling && !showDirectBilling && <DropdownMenuSeparator className="bg-[#363840]" />}
+                      {showBilling && !showDirectBilling && (
+                        <DropdownMenuItem
+                          disabled={!canOpenCheckoutBilling(booking) || busyBookingAction?.bookingId === booking.id}
+                          onSelect={() => onCheckoutBilling(booking.id)}
+                        >
+                          <CreditCard className="mr-2 h-4 w-4 text-amber-400" /> Checkout &amp; billing
+                        </DropdownMenuItem>
+                      )}
+                      {(showRefund || showCancel || showDelete) && (showAddOns || showBilling) && <DropdownMenuSeparator className="bg-[#363840]" />}
+                      {showRefund && (
+                        <DropdownMenuItem onSelect={() => onMarkRefunded?.(booking)}>
+                          <Undo2 className="mr-2 h-4 w-4 text-amber-400" /> Mark as refunded
+                        </DropdownMenuItem>
+                      )}
+                      {showCancel && (
+                        <DropdownMenuItem onSelect={() => onCancel?.(booking)}>
+                          <Ban className="mr-2 h-4 w-4 text-red-400" /> Cancel booking
+                        </DropdownMenuItem>
+                      )}
+                      {showDelete && (
+                        <DropdownMenuItem
+                          onSelect={() => onDelete?.(booking)}
+                          className="text-red-400 focus:bg-red-500/10 focus:text-red-300"
+                        >
+                          <Trash2 className="mr-2 h-4 w-4" /> Delete booking
+                        </DropdownMenuItem>
+                      )}
+                    </DropdownMenuContent>
+                  </DropdownMenu>
+                )}
               </div>
             </Card>
           );

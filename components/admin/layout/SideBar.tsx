@@ -236,7 +236,7 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
         <div className="p-3 border-t border-[#27272a] shrink-0 overflow-hidden">
           {isOpen && (
             <div className="mb-3">
-              <InstallAppButton />
+              <InstallAppButton compactOnMobile />
             </div>
           )}
           <button

@@ -428,8 +428,9 @@ export function resolvePlannedSession(
     return {
       ok: false,
       error:
-        `A session cannot be held for more than ${MAX_PLANNED_SESSION_HOURS} hours. ` +
-        `If they have already finished, check them out instead - and check the AM/PM.`,
+        `The planned end must be within ${MAX_PLANNED_SESSION_HOURS} hours of the session start. ` +
+        `A time earlier than the current time is treated as tomorrow, so it may exceed that limit. ` +
+        `If the customer has already finished, don't set a planned end; check them out using the actual finish time.`,
     }
   }
 
@@ -466,8 +467,9 @@ export function resolvePlannedSessionOnDate(
     return {
       ok: false,
       error:
-        `A session cannot be held for more than ${MAX_PLANNED_SESSION_HOURS} hours. ` +
-        `If they have already finished, check them out instead - and check the AM/PM.`,
+        `The planned end must be within ${MAX_PLANNED_SESSION_HOURS} hours of the session start. ` +
+        `A time earlier than the current time is treated as tomorrow, so it may exceed that limit. ` +
+        `If the customer has already finished, don't set a planned end; check them out using the actual finish time.`,
     }
   }
 

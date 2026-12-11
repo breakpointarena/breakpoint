@@ -886,35 +886,34 @@ export default function AdminBookingsPage() {
           text={isPending || busyBookingAction ? "Processing..." : "Loading Bookings..."}
         />
       )}
-      {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 sm:gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
-          <p className="text-xs sm:text-description font-medium mt-0.5 sm:mt-1">View and manage all customer bookings</p>
+      <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0">
+          <h1 className="text-[15px] font-bold uppercase tracking-wide text-white sm:text-base">Booking Management</h1>
+          <p className="mt-0.5 truncate text-[10px] font-medium text-slate-400 sm:text-[11px]">View and manage all real-time bookings</p>
         </div>
-        <div className="flex flex-wrap gap-2 w-full md:w-auto">
+        <div className="flex w-full flex-wrap gap-1.5 sm:w-auto sm:shrink-0 sm:gap-2">
           <Button
             onClick={() => setFreeSlotsOpen(true)}
             variant="outline"
-            className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
+            className="h-8 rounded-md border border-emerald-500/30 bg-[#102b28] px-2.5 text-[10px] font-semibold normal-case text-emerald-300 hover:border-emerald-400/50 hover:bg-[#143a33] hover:text-emerald-200 sm:px-3"
           >
-            <Clock className="h-4 w-4 mr-1.5 sm:mr-2" />
+            <span className="mr-2 h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
             Free Slots
           </Button>
           <Button
             onClick={handleRefresh}
             disabled={loading}
             variant="outline"
-            className="border-[#27272a] text-white hover:bg-[var(--surface)] font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
+            className="h-8 rounded-md border border-[#3f3f46] bg-[var(--background)] px-2.5 text-[10px] font-semibold text-slate-200 hover:border-[#52525b] hover:bg-[var(--surface)] hover:text-white sm:px-3"
           >
-            <RefreshCw className={`h-4 w-4 mr-1.5 sm:mr-2 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
           <Button
             onClick={() => router.push("/admin/bookings/walk-in")}
-            className="flex-1 sm:flex-initial bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-9 sm:h-10 px-4 sm:px-6"
+            className="h-8 flex-1 rounded-md bg-[#ffc21a] px-2.5 text-[10px] font-black uppercase text-[#17130a] hover:bg-[#ffd04a] sm:flex-initial sm:px-4"
           >
-            <PlusCircle className="h-4 w-4 mr-1.5 sm:mr-2 stroke-[3]" />
+            <PlusCircle className="mr-1.5 h-3.5 w-3.5 stroke-[3]" />
             Walk-In Booking
           </Button>
         </div>
@@ -1132,10 +1131,10 @@ export default function AdminBookingsPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => setQuickDateRange(preset.id)}
-                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[11px] sm:text-xs h-8 sm:h-9 px-3 ${
+                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[10px] sm:text-xs h-7 sm:h-9 px-2 sm:px-3 ${
                   activeQuickFilter === preset.id
-                    ? "bg-primary text-white border-primary glow-box-hover hover:bg-primary hover:text-white"
-                    : "text-primary"
+                    ? "bg-[var(--background)] text-white border-primary shadow-[0_0_0_1px_rgba(255,194,26,0.12)] hover:bg-[var(--background)] hover:text-white"
+                    : "border-[#27272a] bg-[var(--background)] text-primary hover:border-primary/50 hover:bg-[#19191c]"
                 }`}
               >
                 {preset.label}
@@ -1193,7 +1192,7 @@ export default function AdminBookingsPage() {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="w-full bg-[var(--background)] border border-zinc-900 h-10 sm:h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
+                    className="w-full bg-[var(--background)] border border-zinc-900 h-9 sm:h-12 rounded-lg sm:rounded-xl px-2.5 sm:px-4 text-[11px] sm:text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
                   >
                     <span className="truncate mr-2">{dateFrom ? format(new Date(dateFrom), "dd-MM-yyyy") : <span className="text-muted-content">dd-mm-yyyy</span>}</span>
                     <CalendarDays className="h-4 w-4 text-primary flex-shrink-0" />
@@ -1222,7 +1221,7 @@ export default function AdminBookingsPage() {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="w-full bg-[var(--background)] border border-zinc-900 h-10 sm:h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
+                    className="w-full bg-[var(--background)] border border-zinc-900 h-9 sm:h-12 rounded-lg sm:rounded-xl px-2.5 sm:px-4 text-[11px] sm:text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
                   >
                     <span className="truncate mr-2">{dateTo ? format(new Date(dateTo), "dd-MM-yyyy") : <span className="text-muted-content">dd-mm-yyyy</span>}</span>
                     <CalendarDays className="h-4 w-4 text-primary flex-shrink-0" />
@@ -1248,7 +1247,7 @@ export default function AdminBookingsPage() {
             <Button
               onClick={handleApplyFilters}
               disabled={!!dateRangeError || loading}
-              className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-10 sm:h-11 rounded-xl px-4 sm:px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-[10px] sm:text-xs h-9 sm:h-11 rounded-lg sm:rounded-xl px-2 sm:px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
               Apply Range
@@ -1256,7 +1255,7 @@ export default function AdminBookingsPage() {
             <Button
               onClick={() => setQuickDateRange("all")}
               variant="outline"
-              className="w-full md:w-auto font-bold uppercase text-xs h-10 sm:h-11 rounded-xl px-4 sm:px-6"
+              className="w-full md:w-auto font-bold uppercase text-[10px] sm:text-xs h-9 sm:h-11 rounded-lg sm:rounded-xl px-2 sm:px-6"
             >
               Clear Filters
             </Button>
@@ -1347,10 +1346,10 @@ export default function AdminBookingsPage() {
               <button
                 key={tab.id}
                 onClick={() => handleFilterChange(tab.id)}
-                className={`h-11 px-4 text-[13px] font-black uppercase border rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1.5 shrink-0 ${isActive
+                className={`h-9 sm:h-11 px-2.5 sm:px-4 text-[10px] sm:text-[13px] font-black uppercase border rounded-lg sm:rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1 sm:gap-1.5 shrink-0 ${isActive
                     ? isAlerting
                       ? "bg-amber-500 text-black border-transparent"
-                      : "bg-primary text-black border-transparent"
+                      : "bg-[#27272a] text-white border-[#52525b]"
                     : isAlerting
                       ? "bg-amber-500/10 border-amber-500/40 text-amber-300 hover:border-amber-500/70"
                       : "bg-[var(--surface)] border-[#27272a] text-secondary-content hover:border-zinc-700"
@@ -1358,7 +1357,7 @@ export default function AdminBookingsPage() {
               >
                 {isAlerting && <AlertTriangle className="h-3.5 w-3.5" />}
                 {tab.label}
-                <span className={isActive ? "text-black/70" : isAlerting ? "text-amber-300/70" : "text-secondary-content"}>
+                <span className={isActive ? (isAlerting ? "text-black/70" : "text-slate-300") : isAlerting ? "text-amber-300/70" : "text-secondary-content"}>
                   ({tab.count})
                 </span>
               </button>
@@ -1391,6 +1390,8 @@ export default function AdminBookingsPage() {
             setCancelTarget(booking);
           }}
           canCancel={canCancelBooking}
+          onDelete={isAdmin ? (booking) => setDeleteTarget(booking) : undefined}
+          canDelete={canDeleteBooking}
           onMarkRefunded={handleMarkRefunded}
           needsRefund={needsRefund}
           onAddFood={(booking) => {

@@ -1161,7 +1161,7 @@ export default function WalkInBookingPage() {
                           <Card className="border border-zinc-800 bg-[var(--surface)] p-4 text-sm text-muted-content">
                             No {deviceType.display_name} stations are configured.
                           </Card>
-                        ) : typeStations.map((station, stationIndex) => {
+                        ) : typeStations.map((station) => {
                           const stationCanPick = bookingNow ? !station.isOccupied : true;
                           return (
                             <Card
@@ -1176,9 +1176,8 @@ export default function WalkInBookingPage() {
                                 <div className="flex justify-between items-start gap-2">
                                   <div>
                                     <h3 className="font-black text-sm uppercase">
-                                      {stationDisplayLabel(deviceType.name, deviceType.display_name, stationIndex)}
+                                      {stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number)}
                                     </h3>
-                                    <p className="text-label mt-1">{station.station_number}</p>
                                   </div>
                                   <span className={`rounded px-2 py-1 text-xs font-black ${
                                     bookingNow

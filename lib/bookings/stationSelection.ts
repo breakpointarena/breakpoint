@@ -14,11 +14,14 @@ export function requiresIndividualStationSelection(
 export function stationDisplayLabel(
   deviceTypeName: string | null | undefined,
   deviceTypeDisplayName: string | null | undefined,
-  index: number
+  stationNumber: string | null | undefined
 ): string {
-  if (deviceTypeName === 'ps5') return `PS5 Station ${index + 1}`
-  if (deviceTypeName === 'medium_snooker') return `Medium Snooker Table ${index + 1}`
-  return `${deviceTypeDisplayName || 'Station'} ${index + 1}`
+  const rawStationNumber = String(stationNumber || '').trim()
+  const numericStationNumber = rawStationNumber.match(/(?:^|\D)(\d+)\s*$/)?.[1]
+  const label = numericStationNumber || rawStationNumber
+  if (deviceTypeName === 'ps5') return `PS5 Station ${label}`
+  if (deviceTypeName === 'medium_snooker') return `Medium Snooker Table ${label}`
+  return `${deviceTypeDisplayName || 'Station'} ${label}`
 }
 
 /** Compact label used inside the admin check-in station picker. */
