@@ -15,7 +15,7 @@ interface InstallPromptEvent extends Event {
   userChoice: Promise<{ outcome: "accepted" | "dismissed"; platform: string }>;
 }
 
-export function InstallAppButton() {
+export function InstallAppButton({ compactOnMobile = false }: { compactOnMobile?: boolean }) {
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [isIOS, setIsIOS] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -73,9 +73,9 @@ export function InstallAppButton() {
       <button
         type="button"
         onClick={() => void handleInstall()}
-        className="flex w-full items-center justify-center gap-2 rounded-xl border border-primary/50 bg-primary/10 py-3 text-sm font-black uppercase tracking-widest text-primary transition-colors hover:bg-primary/20"
+        className={`flex w-full items-center justify-center gap-2 rounded-xl border border-primary/50 bg-primary/10 py-3 text-sm font-black uppercase tracking-widest text-primary transition-colors hover:bg-primary/20 ${compactOnMobile ? "py-2.5 text-xs tracking-wider sm:py-3 sm:text-sm sm:tracking-widest" : ""}`}
       >
-        <Download className="h-4 w-4" />
+        <Download className={`h-4 w-4 ${compactOnMobile ? "h-3.5 w-3.5 sm:h-4 sm:w-4" : ""}`} />
         Install App
       </button>
 

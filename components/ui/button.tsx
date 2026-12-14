@@ -9,8 +9,8 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 
 export const buttonVariants = ({ variant = 'default', size = 'default' }: { variant?: string; size?: string } = {}) => {
   return cn(
-    'inline-flex items-center justify-center rounded-md text-sm font-medium transition-colors',
-    'focus-visible:outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
+    'inline-flex cursor-pointer select-none items-center justify-center rounded-md text-sm font-medium transition-colors',
+    'focus-visible:outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
     {
       'bg-primary text-primary-foreground hover:bg-primary/90': variant === 'default',
       'border border-input bg-background hover:bg-accent': variant === 'outline',
@@ -32,8 +32,8 @@ const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
     return (
       <Comp
         className={cn(
-          'inline-flex items-center justify-center rounded-xl text-sm font-bold transition-all duration-300 relative overflow-hidden group',
-          'focus-visible:outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:opacity-50',
+          'inline-flex cursor-pointer select-none items-center justify-center rounded-xl text-sm font-bold transition-all duration-300 relative overflow-hidden group',
+          'focus-visible:outline-none focus-visible:ring-2 disabled:pointer-events-none disabled:cursor-not-allowed disabled:opacity-50',
           {
             'bg-gradient-primary text-[var(--button-text)] font-black hover:glow-primary-hover hover:scale-[1.02] before:absolute before:inset-0 before:bg-gradient-to-r before:from-transparent before:via-white/20 before:to-transparent before:-translate-x-full hover:before:translate-x-full before:transition-transform before:duration-700': variant === 'default' || variant === 'gradient',
             'border-2 border-zinc-800 bg-gradient-to-br from-zinc-900 to-zinc-950 hover:border-primary/50 hover:from-primary/10 hover:to-primary/20 text-zinc-300 hover:text-white backdrop-blur-sm shadow-[0_0_8px_rgba(0,0,0,0.5)] hover:glow-box-hover': variant === 'outline',

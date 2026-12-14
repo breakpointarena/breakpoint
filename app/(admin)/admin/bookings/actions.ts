@@ -50,7 +50,7 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaClockTime, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
 import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
 import { MINUTES_PER_DAY, occupiedRangeFor, type DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import {
@@ -1350,7 +1350,13 @@ export async function setSharedPlayParticipants(
     }
     if (sitOutClock) {
       const ended = sitOutDate
-        ? resolveBackdatedStartOnDate(sitOutDate, sitOutClock)
+        ? (() => {
+            const instant = new Date(`${sitOutDate}T${sitOutClock}:00+05:30`);
+            return /^\d{4}-\d{2}-\d{2}$/.test(sitOutDate) && /^([01]\d|2[0-3]):[0-5]\d$/.test(sitOutClock) &&
+              Number.isFinite(instant.getTime()) && arenaDate(instant) === sitOutDate && arenaClockTime(instant).slice(0, 5) === sitOutClock
+              ? { ok: true as const }
+              : { ok: false as const, error: "Choose a valid sit-out date and time." };
+          })()
         : resolveBackdatedStart(sitOutClock, new Date(), null);
       if (!ended.ok) return { success: false, error: ended.error };
     }
@@ -2848,8 +2854,9 @@ export async function addFoodToBooking(
       return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
     }
 
-    // Keep the server guard in step with the UI: checked-out bookings remain
-    // editable until fully paid, while cancelled and settled bookings are closed.
+    // A fully prepaid booking may still receive add-ons while checked in or just
+    // completed. Preserve its original payment as amount_paid; the new order then
+    // opens a balance due for those add-ons. Cancelled/refunded bookings are closed.
     const { data: subject, error: subjectError } = await supabaseAdmin
       .from("bookings")
       .select("status, payment_status, amount_paid, total_amount, billed_on_actual_time, completed_at, shared_play_enabled")
@@ -2867,7 +2874,7 @@ export async function addFoodToBooking(
     );
     if (
       subject.status === "cancelled" ||
-      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      (subjectPaymentStatus === "paid" && !["checked_in", "completed"].includes(subject.status)) ||
       subjectPaymentStatus === "refunded"
     ) {
       return {
@@ -3681,7 +3688,7 @@ export async function addAccessoryToBooking(
     );
     if (
       subject.status === "cancelled" ||
-      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      (subjectPaymentStatus === "paid" && !["checked_in", "completed"].includes(subject.status)) ||
       subjectPaymentStatus === "refunded"
     ) {
       return {

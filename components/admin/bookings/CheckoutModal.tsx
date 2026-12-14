@@ -164,6 +164,14 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess, walletEna
   const handleCloseBooking = async () => {
     if (!bookingId) return;
 
+    // A checked-out booking is already complete. The billing dialog may still
+    // be open so staff can collect its balance; dismiss it instead of trying to
+    // close the booking a second time.
+    if (billing?.status === "completed") {
+      onClose();
+      return;
+    }
+
     if (billing?.payment_status !== "paid") {
       toast.error("Cannot Close", { description: "Payment must be settled before closing the booking" });
       return;
@@ -201,7 +209,8 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess, walletEna
    * not the customer turned up.
    */
   const awaitingCheckIn =
-    (billing?.booking_device_slots?.length ?? 0) > 0 && billing?.status !== "checked_in";
+    (billing?.booking_device_slots?.length ?? 0) > 0 && billing?.status === "confirmed";
+  const alreadyCompleted = billing?.status === "completed";
 
   /**
    * A walk-in session whose clock is still running. There is no bill to settle
@@ -458,7 +467,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess, walletEna
               )}
 
               <Button
-                onClick={handleCloseBooking}
+                onClick={alreadyCompleted ? onClose : handleCloseBooking}
                 disabled={isProcessing || !isPaid || awaitingCheckIn || awaitingSessionBill}
                 className={`w-full font-black uppercase text-sm h-12 rounded-xl ${isPaid && !awaitingCheckIn
                     ? 'bg-primary hover:bg-primary-hover text-black'
@@ -474,7 +483,9 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess, walletEna
                   ? 'Close Booking (Payment Required)'
                   : awaitingCheckIn
                     ? 'Close Booking (Check-In Required)'
-                    : 'Close Booking'}
+                    : alreadyCompleted
+                      ? 'Done'
+                      : 'Close Booking'}
               </Button>
 
               <Button

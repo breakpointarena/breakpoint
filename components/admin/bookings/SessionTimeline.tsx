@@ -15,6 +15,7 @@ export function QuickExtendTill({
   plannedEndAt,
   billedOnActualTime,
   onSaved,
+  showFinishTime = true,
   layout = "inline",
   showCheckoutIcon = false,
 }: {
@@ -23,6 +24,7 @@ export function QuickExtendTill({
   plannedEndAt?: string | null;
   billedOnActualTime: boolean;
   onSaved: () => void | Promise<void>;
+  showFinishTime?: boolean;
   layout?: "inline" | "stacked";
   showCheckoutIcon?: boolean;
 }) {
@@ -59,14 +61,16 @@ export function QuickExtendTill({
   if (!displayedEndAt) return null;
 
   return (
-    <span className={`inline-flex ${layout === "stacked" ? "flex-col items-start gap-2" : "flex-wrap items-center gap-x-2 gap-y-1"}`}>
-      <span className="inline-flex items-center gap-1">
-        {showCheckoutIcon && <LogOut className="h-3 w-3 shrink-0 text-[#ff8a8a]" />}
-        <span className={layout === "stacked" ? "text-sm font-black text-[#ff8a8a]" : "text-[#ff8a8a]"}>
-          {formatClockTime12h(displayedEndAt)}
+    <span className={`inline-flex ${layout === "stacked" ? "flex-col items-start gap-2" : "w-full min-w-0 flex-nowrap items-center justify-between gap-1"}`}>
+      {showFinishTime && (
+        <span className="inline-flex min-w-0 shrink-0 items-center gap-1">
+          {showCheckoutIcon && <LogOut className="h-3 w-3 shrink-0 text-[#ff5252]" />}
+          <span className={layout === "stacked" ? "text-sm font-black text-[#ff5252]" : "whitespace-nowrap text-[12px] font-black text-[#ff5252]"}>
+            {formatClockTime12h(displayedEndAt)}
+          </span>
         </span>
-      </span>
-      <span className="inline-flex items-center gap-1.5">
+      )}
+      <span className="inline-flex shrink-0 items-center gap-1">
         {[15, 30].map((minutes) => (
           <button
             key={minutes}
@@ -76,7 +80,7 @@ export function QuickExtendTill({
               void extend(minutes);
             }}
             disabled={saving}
-            className="rounded-md border border-[#20c77a]/40 bg-[#20c77a]/10 px-2 py-1 text-[10px] font-black text-[#20c77a] transition-colors hover:border-[#20c77a] hover:bg-[#20c77a]/20 hover:text-white disabled:opacity-50"
+            className="h-7 min-w-8 rounded-md border border-[#20c77a]/40 bg-[#20c77a]/10 px-2 text-[10px] font-black text-[#20c77a] transition-colors hover:border-[#20c77a] hover:bg-[#20c77a]/20 hover:text-white disabled:opacity-50"
             title={`Extend by ${minutes} minutes`}
           >
             +{minutes}
