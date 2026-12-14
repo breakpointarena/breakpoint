@@ -96,7 +96,7 @@ export function Topbar({ onToggleSidebar, onOpenSidebar }: TopbarProps) {
       {/* Global utilities and account actions live behind the avatar. */}
       <div className="flex shrink-0 items-center gap-2">
         <NotificationBell />
-        <DropdownMenu>
+        <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
             <button
               type="button"

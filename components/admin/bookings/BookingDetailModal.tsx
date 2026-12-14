@@ -68,6 +68,7 @@ interface BookingDetailModalProps {
   open: boolean;
   onClose: () => void;
   onUpdate?: () => void;
+  onCheckoutComplete?: () => void;
   openFoodModalDirectly?: boolean;
   openAccessoryModalDirectly?: boolean;
   foodEnabled?: boolean;
@@ -90,7 +91,7 @@ interface BookingDetailModalProps {
   headerSlot?: React.ReactNode;
 }
 
-export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled: foodEnabledProp, accessoriesEnabled: accessoriesEnabledProp, walletEnabled: walletEnabledProp, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
+export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheckoutComplete, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled: foodEnabledProp, accessoriesEnabled: accessoriesEnabledProp, walletEnabled: walletEnabledProp, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
   const [loadedArenaFlags, setLoadedArenaFlags] = useState({ foodEnabled: true, accessoriesEnabled: true, walletEnabled: true });
   const foodEnabled = foodEnabledProp ?? loadedArenaFlags.foodEnabled;
   const accessoriesEnabled = accessoriesEnabledProp ?? loadedArenaFlags.accessoriesEnabled;
@@ -428,7 +429,23 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   }, [foodEnabledProp, accessoriesEnabledProp, walletEnabledProp]);
 
   useEffect(() => {
-    if (open && bookingId) {
+    if (!open) {
+      setCheckInOpen(false);
+      setCheckOutOpen(false);
+      setDeleteBookingOpen(false);
+      setAddFoodModalOpen(false);
+      setAddAccessoryModalOpen(false);
+      setCheckoutAllOpen(false);
+      setParticipantCheckoutQuote(null);
+      setFrameResultSession(null);
+      setSitInDialogOpen(false);
+      setSitOutDialogOpen(false);
+      setAddPlayerCustomerOpen(false);
+      setFoodItemToRemove(null);
+      setAccessoryItemToRemove(null);
+      return;
+    }
+    if (bookingId) {
       // Reset so switching to a different booking shows the loader again rather
       // than the previous booking's details.
       setHasLoaded(false);
@@ -495,22 +512,27 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const loadBookingDetails = async () => {
     if (!bookingId) return;
     setLoading(true);
-    const result = await getBookingDetails(bookingId);
-    if (result.success) {
-      setBooking(result.booking);
-      const participants: SharedPlayParticipant[] = result.booking.shared_play_participants || [];
-      setSharedRoster(participants.map((participant) => participant.name));
-      setActivePlayers(participants
-        .filter((participant) => participant.shared_play_periods?.some((period) => !period.ended_at))
-        .map((participant) => participant.name));
-      setSelectedParticipants([]);
-    } else {
-      toast.error("Failed to load booking details", { description: result.error });
+    try {
+      const result = await getBookingDetails(bookingId);
+      if (result.success) {
+        setBooking(result.booking);
+        const participants: SharedPlayParticipant[] = result.booking.shared_play_participants || [];
+        setSharedRoster(participants.map((participant) => participant.name));
+        setActivePlayers(participants
+          .filter((participant) => participant.shared_play_periods?.some((period) => !period.ended_at))
+          .map((participant) => participant.name));
+        setSelectedParticipants([]);
+      } else {
+        toast.error("Failed to load booking details", { description: result.error });
+      }
+    } catch (error: any) {
+      toast.error("Failed to load booking details", { description: error?.message || "Please try again." });
+    } finally {
+      setLoading(false);
+      // Set on failure too, so a booking that cannot be fetched falls through to
+      // the empty state instead of spinning forever.
+      setHasLoaded(true);
     }
-    setLoading(false);
-    // Set on failure too, so a booking that cannot be fetched falls through to
-    // the empty state instead of spinning forever.
-    setHasLoaded(true);
   };
 
   const handleRefreshFinalSharedCharges = async () => {
@@ -705,83 +727,118 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
   const handleOpenCheckoutAll = async () => {
     if (!bookingId || participantCheckoutLoading) return;
-    const activeParticipants = (booking?.shared_play_participants || []).filter(
-      (participant: SharedPlayParticipant) =>
-        !participant.checked_out_at && participant.shared_play_periods?.some((period) => !period.ended_at)
-    ) as SharedPlayParticipant[];
-    if (activeParticipants.length > 0) {
+    try {
+      const activeParticipants = (booking?.shared_play_participants || []).filter(
+        (participant: SharedPlayParticipant) =>
+          !participant.checked_out_at && participant.shared_play_periods?.some((period) => !period.ended_at)
+      ) as SharedPlayParticipant[];
+      if (activeParticipants.length > 0) {
+        setParticipantCheckoutLoading(true);
+        const saved = await handleSetSelectedParticipantsPlaying(
+          false,
+          null,
+          arenaClockTime(new Date()).slice(0, 5),
+          activeParticipants.map((participant) => participant.name)
+        );
+        if (!saved) return;
+      }
       setParticipantCheckoutLoading(true);
-      const saved = await handleSetSelectedParticipantsPlaying(
-        false,
-        null,
-        arenaClockTime(new Date()).slice(0, 5),
-        activeParticipants.map((participant) => participant.name)
-      );
-      if (!saved) {
-        setParticipantCheckoutLoading(false);
+      const result = await getSharedPlayCheckoutAllQuotes(bookingId);
+      if (!result.success) {
+        toast.error("Could not calculate group bill", { description: result.error });
         return;
       }
+      setCheckoutAllQuotes(result.quotes);
+      setCheckoutAllWalletIds([]);
+      setCheckoutAllPaymentMethods(Object.fromEntries(
+        result.quotes.map((quote: any) => [quote.participantId, "upi"])
+      ));
+      setCheckoutAllDiscountKind("value");
+      setCheckoutAllDiscountValue("");
+      const due = result.quotes.reduce((sum: number, quote: any) => sum + Number(quote.totalAmount || 0), 0);
+      setCheckoutAllCashAmount("0");
+      setCheckoutAllUpiAmount(due.toFixed(2));
+      setCheckoutAllCardAmount("0");
+      setCheckoutAllKey(crypto.randomUUID());
+      setCheckoutAllOpen(true);
+    } catch (error) {
+      toast.error("Could not prepare group checkout", {
+        description: error instanceof Error ? error.message : "Please try again."
+      });
+    } finally {
+      setParticipantCheckoutLoading(false);
     }
-    setParticipantCheckoutLoading(true);
-    const result = await getSharedPlayCheckoutAllQuotes(bookingId);
-    setParticipantCheckoutLoading(false);
-    if (!result.success) {
-      toast.error("Could not calculate group bill", { description: result.error });
-      return;
-    }
-    setCheckoutAllQuotes(result.quotes);
-    setCheckoutAllWalletIds([]);
-    setCheckoutAllPaymentMethods(Object.fromEntries(
-      result.quotes.map((quote: any) => [quote.participantId, "upi"])
-    ));
-    setCheckoutAllDiscountKind("value");
-    setCheckoutAllDiscountValue("");
-    const due = result.quotes.reduce((sum: number, quote: any) => sum + Number(quote.totalAmount || 0), 0);
-    setCheckoutAllCashAmount("0");
-    setCheckoutAllUpiAmount(due.toFixed(2));
-    setCheckoutAllCardAmount("0");
-    setCheckoutAllKey(crypto.randomUUID());
-    setCheckoutAllOpen(true);
   };
 
   const handleConfirmCheckoutAll = async () => {
     if (!bookingId || checkoutAllQuotes.length === 0) return;
     setParticipantCheckoutLoading(true);
-    const result = await checkOutAllSharedPlayParticipants({
-      bookingId,
-      useWalletFor: checkoutAllWalletIds,
-      cashAmount: Number(checkoutAllCashAmount),
-      upiAmount: Number(checkoutAllUpiAmount),
-      cardAmount: Number(checkoutAllCardAmount),
-      idempotencyKey: checkoutAllKey,
-      discountKind: checkoutAllDiscountKind,
-      discountValue: checkoutAllDiscountNumber
-    });
-    setParticipantCheckoutLoading(false);
-    if (!result.success) {
+    try {
+      const result = await checkOutAllSharedPlayParticipants({
+        bookingId,
+        useWalletFor: checkoutAllWalletIds,
+        cashAmount: Number(checkoutAllCashAmount),
+        upiAmount: Number(checkoutAllUpiAmount),
+        cardAmount: Number(checkoutAllCardAmount),
+        idempotencyKey: checkoutAllKey,
+        discountKind: checkoutAllDiscountKind,
+        discountValue: checkoutAllDiscountNumber
+      });
+      if (!result.success) {
+        setCheckoutAllOpen(false);
+        toast.error(result.settledParticipants.length
+          ? `Checked out ${result.settledParticipants.length} participant${result.settledParticipants.length === 1 ? "" : "s"}; the rest are still active`
+          : "Checkout all failed", { description: result.error });
+        if (variant === "modal") {
+          onClose();
+          return;
+        }
+        await loadBookingDetails();
+        onUpdate?.();
+        return;
+      }
+
       setCheckoutAllOpen(false);
-      toast.error(result.settledParticipants.length
-        ? `Checked out ${result.settledParticipants.length} participant${result.settledParticipants.length === 1 ? "" : "s"}; the rest are still active`
-        : "Checkout all failed", { description: result.error });
+      setCheckoutAllQuotes([]);
+      let bookingClosed = false;
+      try {
+        const closeResult = booking?.billed_on_actual_time
+          ? await checkOutWalkInSession(bookingId)
+          : await checkOutBooking(bookingId);
+        if (!closeResult.success) {
+          toast.error("Everyone paid, but the booking could not be closed", { description: closeResult.error });
+        } else {
+          toast.success("Everyone checked out", {
+            description: `${result.settledParticipants.length} participants settled.`
+          });
+          bookingClosed = true;
+        }
+      } catch (error) {
+        toast.error("Everyone paid, but the booking could not be closed", {
+          description: error instanceof Error ? error.message : "Please check the booking status."
+        });
+      }
+      if (variant === "modal") {
+        if (bookingClosed) onCheckoutComplete?.();
+        onClose();
+        return;
+      }
       await loadBookingDetails();
       onUpdate?.();
-      return;
-    }
-
-    setCheckoutAllOpen(false);
-    setCheckoutAllQuotes([]);
-    const closeResult = booking?.billed_on_actual_time
-      ? await checkOutWalkInSession(bookingId)
-      : await checkOutBooking(bookingId);
-    if (!closeResult.success) {
-      toast.error("Everyone paid, but the booking could not be closed", { description: closeResult.error });
-    } else {
-      toast.success("Everyone checked out", {
-        description: `${result.settledParticipants.length} participants settled.`
+    } catch (error) {
+      toast.error("Checkout all failed", {
+        description: error instanceof Error ? error.message : "The result could not be confirmed. Check the booking before retrying."
       });
+      setCheckoutAllOpen(false);
+      if (variant === "modal") {
+        onClose();
+      } else {
+        await loadBookingDetails();
+        onUpdate?.();
+      }
+    } finally {
+      setParticipantCheckoutLoading(false);
     }
-    await loadBookingDetails();
-    onUpdate?.();
   };
 
   const handleMarkCheckoutAllParticipantPaid = async (quote: any) => {
@@ -984,38 +1041,57 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (!bookingId) return;
     if (checkOutMode === "edit" && !statedEnd) return;
     setActionLoading(true);
-
-    const result = checkOutMode === "edit"
-      ? await editWalkInCheckoutTime(bookingId, statedEnd!)
-      : isFixedOnline
-        ? await checkOutOnlineBookingAtTime(bookingId, statedEnd)
-        : await checkOutWalkInSession(bookingId, statedEnd);
-    if (result.success) {
-      setCheckOutOpen(false);
-      if (checkOutMode === "edit") {
-        toast.success("Checkout time updated", {
-          description: `Recalculated bill: ₹${Number(result.totalAmount).toFixed(2)}.`
-        });
-        loadBookingDetails();
+    try {
+      const result = checkOutMode === "edit"
+        ? await editWalkInCheckoutTime(bookingId, statedEnd!)
+        : isFixedOnline
+          ? await checkOutOnlineBookingAtTime(bookingId, statedEnd)
+          : await checkOutWalkInSession(bookingId, statedEnd);
+      if (result.success) {
+        setCheckOutOpen(false);
+        if (checkOutMode === "edit") {
+          toast.success("Checkout time updated", {
+            description: `Recalculated bill: ₹${Number(result.totalAmount).toFixed(2)}.`
+          });
+          void loadBookingDetails();
+          onUpdate?.();
+          return;
+        }
+        if (isFixedOnline) {
+          toast.success("Booking checked out", {
+            description: `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
+          });
+        } else {
+          toast.success(`Checked out — ${result.durationLabel} played`, {
+            description: `₹${Number(result.totalAmount).toFixed(2)} is due. Payment was not recorded.`
+          });
+        }
+        if (variant === "modal") {
+          onCheckoutComplete?.();
+          onClose();
+          return;
+        }
+        void loadBookingDetails();
         onUpdate?.();
-        setActionLoading(false);
-        return;
-      }
-      if (isFixedOnline) {
-        toast.success("Booking checked out", {
-          description: `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
-        });
       } else {
-        toast.success(`Checked out — ${result.durationLabel} played`, {
-          description: `₹${Number(result.totalAmount).toFixed(2)} is due. Payment was not recorded.`
-        });
+        toast.error("Check-out failed", { description: result.error });
       }
-      loadBookingDetails();
-      onUpdate?.();
-    } else {
-      toast.error("Check-out failed", { description: result.error });
+    } catch (error) {
+      toast.error("Check-out could not be confirmed", {
+        description: error instanceof Error ? error.message : "Please check the booking status before retrying."
+      });
+      if (checkOutMode === "checkout") {
+        setCheckOutOpen(false);
+        if (variant === "modal") {
+          onClose();
+        } else {
+          void loadBookingDetails();
+          onUpdate?.();
+        }
+      }
+    } finally {
+      setActionLoading(false);
     }
-    setActionLoading(false);
   };
 
   const handleCheckIn = () => {
@@ -1181,19 +1257,36 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     const roster = rosterOverride ?? sharedRoster;
     const active = activeOverride ?? activePlayers;
     setSavingSharedPlay(true);
-    const result = await setSharedPlayParticipants(
-      bookingId,
-      enabled,
-      roster,
-      active,
-      rosterCustomers,
-      sitInClock,
-      sitOutClock,
-      sitInDate,
-      sitOutDate,
-      discardInitialPeriod
-    );
-    setSavingSharedPlay(false);
+    let result: Awaited<ReturnType<typeof setSharedPlayParticipants>> | null = null;
+    let actionFailed = false;
+    let actionError: unknown;
+    try {
+      result = await setSharedPlayParticipants(
+        bookingId,
+        enabled,
+        roster,
+        active,
+        rosterCustomers,
+        sitInClock,
+        sitOutClock,
+        sitInDate,
+        sitOutDate,
+        discardInitialPeriod
+      );
+    } catch (error: any) {
+      actionFailed = true;
+      actionError = error;
+    } finally {
+      setSavingSharedPlay(false);
+    }
+    if (actionFailed) {
+      toast.error("Could not update shared play", {
+        description: actionError instanceof Error ? actionError.message : "Please try again."
+      });
+      await loadBookingDetails();
+      return false;
+    }
+    if (!result) return false;
     if (!result.success) {
       toast.error("Could not update shared play", { description: result.error });
       await loadBookingDetails();
@@ -3861,7 +3954,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
           {detailBody}
         </div>
       ) : (
-        <Dialog open={open && !openFoodModalDirectly} onOpenChange={onClose}>
+        <Dialog open={open && !openFoodModalDirectly && !openAccessoryModalDirectly} onOpenChange={onClose}>
           <DialogContent className="flex h-[100dvh] max-h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none border-[#27272a] bg-[var(--surface)] p-0 text-white sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100%-2rem)] sm:max-w-[1248px] sm:rounded-lg">
             <DialogHeader className="shrink-0 border-b border-[#27272a] px-3 pb-3 pt-3 sm:px-6">
               <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">

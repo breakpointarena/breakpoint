@@ -42,7 +42,7 @@ import {
   type PaymentSplit,
 } from "@/lib/bookings/paymentSplit";
 import { getBookingsOverview, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking } from "./actions";
-import { BreakpointLoader, BreakpointLoaderFullScreen } from "@/components/shared/BreakpointLoader";
+import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { Search, Filter, Calendar, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
@@ -367,7 +367,7 @@ export default function AdminBookingsPage() {
         toast.error("Failed to load bookings", { description: error?.message });
       }
     } finally {
-      if (requestId === overviewRequestIdRef.current && !silent) {
+      if (requestId === overviewRequestIdRef.current) {
         setLoading(false);
         setStatsLoading(false);
       }
@@ -865,27 +865,8 @@ export default function AdminBookingsPage() {
     });
   };
 
-  const hasOpenModal = Boolean(
-    selectedBooking ||
-      openCheckoutModal ||
-      checkInTarget ||
-      checkOutTarget ||
-      pendingPaymentModal.open ||
-      cancelTarget ||
-      deleteTarget ||
-      freeSlotsOpen
-  );
-  const showFullPageLoader =
-    !hasOpenModal &&
-    (loading || statsLoading || isPending || busyBookingAction !== null);
-
   return (
     <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
-      {showFullPageLoader && (
-        <BreakpointLoaderFullScreen
-          text={isPending || busyBookingAction ? "Processing..." : "Loading Bookings..."}
-        />
-      )}
       <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
         <div className="min-w-0">
           <h1 className="text-[15px] font-bold uppercase tracking-wide text-white sm:text-base">Booking Management</h1>
@@ -1367,7 +1348,7 @@ export default function AdminBookingsPage() {
       </div>
 
       {/* Bookings List/Grid */}
-      {loading ? (
+      {loading && stats === null ? (
         <div className="h-96 flex items-center justify-center">
           <BreakpointLoader size="lg" text="Loading Bookings..." />
         </div>
@@ -1990,6 +1971,7 @@ export default function AdminBookingsPage() {
         onUpdate={() => {
           refreshAll();
         }}
+        onCheckoutComplete={() => setActiveStatusFilter("completed")}
         openFoodModalDirectly={openFoodModal}
         openAccessoryModalDirectly={openAccessoryModal}
         foodEnabled={foodEnabled}

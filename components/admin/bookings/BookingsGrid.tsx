@@ -194,7 +194,12 @@ export function BookingsGrid({
           return (
             <Card
               key={booking.id}
-              className="flex h-full select-none flex-col overflow-hidden rounded-2xl border border-[#303136] bg-[#191a1f] shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
+              onClick={(event) => {
+                const target = event.target;
+                if (target instanceof Element && target.closest("a, button, input, select, textarea, [role='menu'], [role='menuitem']")) return;
+                onBookingClick(booking);
+              }}
+              className="flex h-full cursor-pointer select-none flex-col overflow-hidden rounded-2xl border border-[#303136] bg-[#191a1f] shadow-[0_14px_34px_rgba(0,0,0,0.28)] transition-colors hover:border-[#555862]"
             >
               <div className="space-y-3.5 p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -370,7 +375,7 @@ export function BookingsGrid({
                   </Button>
                 )}
                 {hasMoreActions && (
-                  <DropdownMenu>
+                  <DropdownMenu modal={false}>
                     <DropdownMenuTrigger asChild>
                       <Button
                         size="icon"
@@ -381,7 +386,11 @@ export function BookingsGrid({
                         <MoreVertical className="h-4 w-4" />
                       </Button>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52 border-[#363840] bg-[#202126] text-slate-100">
+                    <DropdownMenuContent
+                      align="end"
+                      onClick={(event) => event.stopPropagation()}
+                      className="w-52 border-[#363840] bg-[#202126] text-slate-100"
+                    >
                       <DropdownMenuItem onSelect={() => onBookingClick(booking)}>
                         <Eye className="mr-2 h-4 w-4" /> View details
                       </DropdownMenuItem>

@@ -48,7 +48,7 @@ export function SoundSettings() {
   };
 
   return (
-    <DropdownMenu>
+    <DropdownMenu modal={false}>
       <DropdownMenuTrigger asChild>
         <button
           className="p-2 hover:text-white transition-colors duration-300 relative"
