@@ -189,7 +189,7 @@ export function BookingsGrid({
             (isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || booking.status === "completed");
           const showBilling = isFoodOnly || booking.status === "confirmed" || booking.status === "checked_in" || Number(booking.balance_due || 0) > 0.01;
           const showDirectBilling = showBilling && canOpenCheckoutBilling(booking) && Number(booking.balance_due || 0) > 0.01;
-          const hasMoreActions = showRefund || showCancel || showDelete || showAddOns || (showBilling && !showDirectBilling);
+          const hasMoreActions = true;
 
           return (
             <Card
@@ -318,6 +318,17 @@ export function BookingsGrid({
               </div>
 
               <div className="mt-auto flex items-center gap-2 border-t border-[#303136] px-4 py-3">
+                {showAddOns && foodEnabled && (
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onAddFood(booking)}
+                    className="h-9 flex-1 rounded-full border-[#555862] bg-transparent text-xs font-semibold text-slate-200 hover:border-slate-300 hover:bg-white/5 hover:text-white"
+                  >
+                    <UtensilsCrossed className="mr-1.5 h-4 w-4 text-primary" />
+                    Add food
+                  </Button>
+                )}
                 {showCheckOut && (
                   <Button
                     size="sm"
@@ -332,15 +343,6 @@ export function BookingsGrid({
                     Check out
                   </Button>
                 )}
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => onBookingClick(booking)}
-                  className="h-9 flex-1 rounded-full border-[#555862] bg-transparent text-xs font-semibold text-slate-200 hover:border-slate-300 hover:bg-white/5 hover:text-white"
-                >
-                  <Eye className="mr-1.5 h-4 w-4" />
-                  View details
-                </Button>
                 {showCheckIn && (
                   <Button
                     size="sm"
@@ -380,14 +382,15 @@ export function BookingsGrid({
                       </Button>
                     </DropdownMenuTrigger>
                     <DropdownMenuContent align="end" className="w-52 border-[#363840] bg-[#202126] text-slate-100">
+                      <DropdownMenuItem onSelect={() => onBookingClick(booking)}>
+                        <Eye className="mr-2 h-4 w-4" /> View details
+                      </DropdownMenuItem>
+                      {(showAddOns && (accessoriesEnabled || foodEnabled) || showBilling && !showDirectBilling) && (
+                        <DropdownMenuSeparator className="bg-[#363840]" />
+                      )}
                       {showAddOns && accessoriesEnabled && (
                         <DropdownMenuItem onSelect={() => onAddAccessory(booking)}>
                           <ShoppingBag className="mr-2 h-4 w-4 text-violet-400" /> Add accessories
-                        </DropdownMenuItem>
-                      )}
-                      {showAddOns && foodEnabled && (
-                        <DropdownMenuItem onSelect={() => onAddFood(booking)}>
-                          <UtensilsCrossed className="mr-2 h-4 w-4 text-primary" /> Add food
                         </DropdownMenuItem>
                       )}
                       {showAddOns && showBilling && !showDirectBilling && <DropdownMenuSeparator className="bg-[#363840]" />}
