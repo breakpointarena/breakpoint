@@ -14,6 +14,7 @@ export interface SharedPlayParticipant {
   charge_amount?: number | null;
   checked_out_at?: string | null;
   settled_amount?: number | null;
+  prepaid_credit_applied?: number | null;
   wallet_amount?: number | null;
   manual_discount_amount?: number | null;
   shared_play_periods: Array<{

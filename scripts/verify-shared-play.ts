@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import {
   calculateSharedPlayShares,
   canLinkSharedPlayParticipantCustomer,
+  computeSharedPlayPrepaidAllocation,
+  computeSharedPlayPrepaidAvailable,
+  formatSharedPlayWalletSurplusNote,
   getSharedPlayParticipantChargeAmount,
   getFoodAssignableParticipants,
   getSharedPlaySessions,
+  resolveSharedPlayOwnerParticipantId,
 } from '../lib/bookings/sharedPlay'
 import { liveSessionEstimate } from '../lib/bookings/liveSessionAmount'
 
@@ -160,5 +164,104 @@ assert.deepEqual(
   getFoodAssignableParticipants('completed', foodParticipants).map((p) => p.id),
   ['p-1', 'p-2']
 )
+
+// Advance / online booking with Shared Play still estimates live play cost.
+const advanceSharedEstimate = liveSessionEstimate(
+  {
+    billed_on_actual_time: false,
+    shared_play_enabled: true,
+    status: 'checked_in',
+    checked_in_at: start,
+    food_subtotal: 40,
+    booking_device_slots: [{
+      hourly_rate: 60,
+      player_count: 1,
+      included_players: 1,
+      extra_player_charge: 0,
+    }],
+    shared_play_participants: [{
+      id: 'a',
+      shared_play_periods: [
+        { id: 'a-1', participant_id: 'a', started_at: start, ended_at: '2026-10-11T10:15:00.000Z' },
+      ],
+    }],
+  },
+  new Date('2026-10-11T10:30:00.000Z')
+)
+assert.equal(advanceSharedEstimate?.playedMinutes, 15)
+assert.equal(advanceSharedEstimate?.deviceSubtotal, 15)
+assert.equal(advanceSharedEstimate?.totalAmount, 55)
+
+// Booking owner participant resolution prefers customer_id match, then customer_name match.
+assert.equal(
+  resolveSharedPlayOwnerParticipantId(
+    { customer_id: 'cust-owner', customer_name: 'Manoj' },
+    [
+      { id: 'p-1', name: 'Manoj Kumar', customer_id: 'cust-owner' },
+      { id: 'p-2', name: 'Manoj', customer_id: 'cust-other' },
+    ]
+  ),
+  'p-1'
+)
+assert.equal(
+  resolveSharedPlayOwnerParticipantId(
+    { customer_id: null, customer_name: 'Manoj' },
+    [
+      { id: 'p-1', name: 'Alex', customer_id: null },
+      { id: 'p-2', name: ' manoj ', customer_id: null },
+    ]
+  ),
+  'p-2'
+)
+
+// Pre-paid online credit tracking ignores money already collected at participant checkouts.
+assert.equal(
+  computeSharedPlayPrepaidAvailable({
+    bookingAmountPaid: 650,
+    settledPaymentEventsTotal: 150,
+    prepaidAllocatedTotal: 200,
+  }),
+  300
+)
+assert.equal(
+  computeSharedPlayPrepaidAvailable({
+    bookingAmountPaid: 100,
+    settledPaymentEventsTotal: 150,
+    prepaidAllocatedTotal: 0,
+  }),
+  0
+)
+
+assert.deepEqual(
+  computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: 500,
+    participantDue: 300,
+    applyToParticipant: true,
+  }),
+  { applied: 300, remainingParticipantDue: 0, surplusToOwnerWallet: 200 }
+)
+assert.deepEqual(
+  computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: 200,
+    participantDue: 350,
+    applyToParticipant: true,
+  }),
+  { applied: 200, remainingParticipantDue: 150, surplusToOwnerWallet: 0 }
+)
+assert.deepEqual(
+  computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: 500,
+    participantDue: 300,
+    applyToParticipant: false,
+  }),
+  { applied: 0, remainingParticipantDue: 300, surplusToOwnerWallet: 0 }
+)
+
+const walletSurplusNote = formatSharedPlayWalletSurplusNote({
+  sessionDate: '2026-12-15',
+  appliedAmount: 300,
+  bookingNumber: 'BP-1234',
+})
+assert.equal(walletSurplusNote, 'Remaining from 15 Dec 2026 after ₹300.00 (BP-1234)')
 
 console.log('Shared-play time split and extra-player charges passed.')

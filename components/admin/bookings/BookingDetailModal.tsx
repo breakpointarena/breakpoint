@@ -21,7 +21,7 @@ import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl
 import { EditCustomerButton } from "@/components/admin/customers/EditCustomerButton";
 import { CheckInSessionDialog } from "@/components/admin/bookings/CheckInSessionDialog";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, setSharedPlayOnlineCreditParticipant, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -52,10 +52,13 @@ import { formatPlayedDuration, isSingleFixedOnlineBooking, playedMinutes, priceS
 import {
   calculateSharedPlayShares,
   canLinkSharedPlayParticipantCustomer,
+  computeSharedPlayPrepaidAllocation,
+  formatSharedPlayWalletSurplusNote,
   getSharedPlayParticipantChargeAmount,
   getFoodAssignableParticipants,
   getSharedPlayFrames,
   getSharedPlaySessions,
+  resolveSharedPlayOwnerParticipantId,
   type SharedPlayFrame,
 } from "@/lib/bookings/sharedPlay";
 import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
@@ -128,6 +131,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
   const [accessoryItemToRemove, setAccessoryItemToRemove] = useState<any>(null);
   const [removingAccessoryItem, setRemovingAccessoryItem] = useState(false);
   const [participantCheckoutQuote, setParticipantCheckoutQuote] = useState<any>(null);
+  const [participantOnlineCreditTargetId, setParticipantOnlineCreditTargetId] = useState<string | null>(null);
+  const [savingOnlineCreditRecipient, setSavingOnlineCreditRecipient] = useState(false);
   const [participantCheckoutCashAmount, setParticipantCheckoutCashAmount] = useState("0");
   const [participantCheckoutUpiAmount, setParticipantCheckoutUpiAmount] = useState("0");
   const [participantCheckoutCardAmount, setParticipantCheckoutCardAmount] = useState("0");
@@ -145,23 +150,41 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     (participantDiscountKind !== "percentage" || participantDiscountNumber <= 100) &&
     participantDiscountAmount <= participantRawTotal;
   const participantDiscountedTotal = participantDiscountValid ? Math.max(0, roundToTwo(participantRawTotal - participantDiscountAmount)) : participantRawTotal;
+  const participantPrepaidAvailable = roundToTwo(Number(participantCheckoutQuote?.prepaidAvailable || 0));
+  const isCurrentParticipantOnlineCreditTarget =
+    participantPrepaidAvailable > 0 &&
+    Boolean(participantCheckoutQuote?.participantId) &&
+    participantOnlineCreditTargetId === participantCheckoutQuote?.participantId;
+  const participantPrepaidAllocation = computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: participantPrepaidAvailable,
+    participantDue: participantDiscountedTotal,
+    applyToParticipant: isCurrentParticipantOnlineCreditTarget,
+  });
+  const participantPrepaidApplied = participantPrepaidAllocation.applied;
+  const participantAfterPrepaidDue = participantPrepaidAllocation.remainingParticipantDue;
+  const participantWalletAmount = participantCheckoutUseWallet
+    ? Math.min(participantAfterPrepaidDue, Number(participantCheckoutQuote?.walletBalance || 0))
+    : 0;
   const participantExternalDue = participantCheckoutQuote
-    ? participantDiscountedTotal - (participantCheckoutUseWallet
-      ? Math.min(participantDiscountedTotal, Number(participantCheckoutQuote.walletBalance))
-      : 0)
+    ? roundToTwo(Math.max(0, participantAfterPrepaidDue - participantWalletAmount))
     : 0;
   const participantSplitTotal = Number(participantCheckoutCashAmount || 0) + Number(participantCheckoutUpiAmount || 0) + Number(participantCheckoutCardAmount || 0);
-  const participantWalletAmount = participantCheckoutUseWallet
-    ? Math.min(participantDiscountedTotal, Number(participantCheckoutQuote?.walletBalance || 0))
-    : 0;
-  const participantPaymentAmount = roundToTwo(Math.min(participantDiscountedTotal, participantSplitTotal + participantWalletAmount));
+  const participantPaymentAmount = roundToTwo(Math.min(participantDiscountedTotal, participantPrepaidApplied + participantSplitTotal + participantWalletAmount));
   const participantBalanceAfterPayment = roundToTwo(Math.max(0, participantDiscountedTotal - participantPaymentAmount));
   const participantSplitValid = Number.isFinite(participantSplitTotal) && participantSplitTotal >= 0 &&
     participantSplitTotal <= participantExternalDue + 0.005 &&
-    (participantExternalDue < 0.005 || participantSplitTotal > 0);
+    (participantExternalDue < 0.005 ? participantSplitTotal <= 0.005 : participantSplitTotal > 0);
+  const participantSurplusNote = participantCheckoutQuote && isCurrentParticipantOnlineCreditTarget
+    ? formatSharedPlayWalletSurplusNote({
+        sessionDate: participantCheckoutQuote.sessionDate,
+        appliedAmount: participantPrepaidApplied,
+        bookingNumber: participantCheckoutQuote.bookingNumber,
+      })
+    : "";
   const [checkoutAllQuotes, setCheckoutAllQuotes] = useState<any[]>([]);
   const [checkoutAllOpen, setCheckoutAllOpen] = useState(false);
   const [checkoutAllWalletIds, setCheckoutAllWalletIds] = useState<string[]>([]);
+  const [checkoutAllOnlineCreditParticipantId, setCheckoutAllOnlineCreditParticipantId] = useState<string | null>(null);
   const [checkoutAllPaymentMethods, setCheckoutAllPaymentMethods] = useState<Record<string, "cash" | "upi" | "card">>({});
   const [checkoutAllCashAmount, setCheckoutAllCashAmount] = useState("0");
   const [checkoutAllUpiAmount, setCheckoutAllUpiAmount] = useState("0");
@@ -188,12 +211,33 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     checkoutAllGrossLeft = roundToTwo(checkoutAllGrossLeft - gross);
     return { ...quote, totalAmount: roundToTwo(gross - discount), manualDiscount: discount };
   });
-  const checkoutAllRemaining = checkoutAllDiscountedQuotes.reduce((sum, quote) => {
+  const checkoutAllPrepaidAvailable = roundToTwo(Number(checkoutAllQuotes[0]?.prepaidAvailable || 0));
+  const checkoutAllPrepaidRecipientQuote = checkoutAllDiscountedQuotes.find(
+    (quote: any) => quote.participantId === checkoutAllOnlineCreditParticipantId
+  ) || null;
+  const checkoutAllPrepaidAllocation = computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: checkoutAllPrepaidAvailable,
+    participantDue: Number(checkoutAllPrepaidRecipientQuote?.totalAmount || 0),
+    applyToParticipant: checkoutAllPrepaidAvailable > 0 && Boolean(checkoutAllPrepaidRecipientQuote),
+  });
+  const checkoutAllSurplusNote = checkoutAllQuotes[0]
+    ? formatSharedPlayWalletSurplusNote({
+        sessionDate: checkoutAllQuotes[0].sessionDate,
+        appliedAmount: checkoutAllPrepaidAllocation.applied,
+        bookingNumber: checkoutAllQuotes[0].bookingNumber,
+      })
+    : "";
+  const checkoutAllRemaining = roundToTwo(checkoutAllDiscountedQuotes.reduce((sum, quote) => {
+    const prepaid = computeSharedPlayPrepaidAllocation({
+      prepaidAvailable: checkoutAllPrepaidAvailable,
+      participantDue: Number(quote.totalAmount || 0),
+      applyToParticipant: checkoutAllPrepaidAvailable > 0 && quote.participantId === checkoutAllOnlineCreditParticipantId,
+    });
     const wallet = checkoutAllWalletIds.includes(quote.participantId)
-                      ? Math.min(Number(quote.totalAmount || 0), Number(quote.walletBalance || 0))
+      ? Math.min(prepaid.remainingParticipantDue, Number(quote.walletBalance || 0))
       : 0;
-    return sum + Math.max(0, Number(quote.totalAmount || 0) - wallet);
-  }, 0);
+    return sum + Math.max(0, roundToTwo(prepaid.remainingParticipantDue - wallet));
+  }, 0));
   const checkoutAllSplitTotal = Number(checkoutAllCashAmount || 0) + Number(checkoutAllUpiAmount || 0) + Number(checkoutAllCardAmount || 0);
   const checkoutAllSplitValid = checkoutAllDiscountValid && Number.isFinite(checkoutAllSplitTotal) && Math.abs(checkoutAllSplitTotal - checkoutAllRemaining) < 0.005;
 
@@ -470,10 +514,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
   }, [open, bookingId, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled, accessoriesEnabled]);
 
   useEffect(() => {
-    if (!open || booking?.billed_on_actual_time !== true || booking.status !== "checked_in") return;
+    if (!open || (!booking?.billed_on_actual_time && !booking?.shared_play_enabled) || booking.status !== "checked_in") return;
     const timer = window.setInterval(() => setSharedPlayNow(new Date()), 10_000);
     return () => window.clearInterval(timer);
-  }, [open, booking?.billed_on_actual_time, booking?.status]);
+  }, [open, booking?.billed_on_actual_time, booking?.shared_play_enabled, booking?.status]);
 
   const foodEligibleParticipants = useMemo(
     () => getFoodAssignableParticipants(booking?.status, booking?.shared_play_participants),
@@ -715,12 +759,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       toast.error("Could not calculate participant bill", { description: result.error });
       return;
     }
+    const initialCreditTargetId = result.quote.selectedCreditParticipantId || result.quote.ownerParticipantId || null;
+    const initialPrepaidAvailable = roundToTwo(Number(result.quote.prepaidAvailable || 0));
+    const initialPrepaidApplied =
+      initialPrepaidAvailable > 0 && initialCreditTargetId === result.quote.participantId
+        ? Math.min(Number(result.quote.totalAmount || 0), initialPrepaidAvailable)
+        : 0;
     setParticipantCheckoutQuote(result.quote);
+    setParticipantOnlineCreditTargetId(initialCreditTargetId);
     setParticipantCheckoutUseWallet(false);
     setParticipantDiscountKind("value");
     setParticipantDiscountValue("");
     setParticipantCheckoutCashAmount("0");
-    setParticipantCheckoutUpiAmount(Number(result.quote.totalAmount).toFixed(2));
+    setParticipantCheckoutUpiAmount(Math.max(0, Number(result.quote.totalAmount) - initialPrepaidApplied).toFixed(2));
     setParticipantCheckoutCardAmount("0");
     setParticipantCheckoutKey(crypto.randomUUID());
   };
@@ -733,14 +784,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
           !participant.checked_out_at && participant.shared_play_periods?.some((period) => !period.ended_at)
       ) as SharedPlayParticipant[];
       if (activeParticipants.length > 0) {
-        setParticipantCheckoutLoading(true);
-        const saved = await handleSetSelectedParticipantsPlaying(
-          false,
-          null,
-          arenaClockTime(new Date()).slice(0, 5),
-          activeParticipants.map((participant) => participant.name)
-        );
-        if (!saved) return;
+        toast.error("Sit out all active players before checking out.");
+        return;
       }
       setParticipantCheckoutLoading(true);
       const result = await getSharedPlayCheckoutAllQuotes(bookingId);
@@ -748,14 +793,27 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
         toast.error("Could not calculate group bill", { description: result.error });
         return;
       }
+      const preferredCreditId = result.quotes[0]?.selectedCreditParticipantId || result.quotes[0]?.ownerParticipantId || null;
+      const defaultCreditRecipientId = result.quotes.some((quote: any) => quote.participantId === preferredCreditId)
+        ? preferredCreditId
+        : (result.quotes[0]?.participantId || null);
+      const prepaidAvailable = roundToTwo(Number(result.quotes[0]?.prepaidAvailable || 0));
+      const recipientQuote = result.quotes.find((quote: any) => quote.participantId === defaultCreditRecipientId);
+      const prepaidApplied = prepaidAvailable > 0 && recipientQuote
+        ? Math.min(Number(recipientQuote.totalAmount || 0), prepaidAvailable)
+        : 0;
       setCheckoutAllQuotes(result.quotes);
       setCheckoutAllWalletIds([]);
+      setCheckoutAllOnlineCreditParticipantId(defaultCreditRecipientId);
       setCheckoutAllPaymentMethods(Object.fromEntries(
         result.quotes.map((quote: any) => [quote.participantId, "upi"])
       ));
       setCheckoutAllDiscountKind("value");
       setCheckoutAllDiscountValue("");
-      const due = result.quotes.reduce((sum: number, quote: any) => sum + Number(quote.totalAmount || 0), 0);
+      const due = Math.max(
+        0,
+        result.quotes.reduce((sum: number, quote: any) => sum + Number(quote.totalAmount || 0), 0) - prepaidApplied
+      );
       setCheckoutAllCashAmount("0");
       setCheckoutAllUpiAmount(due.toFixed(2));
       setCheckoutAllCardAmount("0");
@@ -782,7 +840,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
         cardAmount: Number(checkoutAllCardAmount),
         idempotencyKey: checkoutAllKey,
         discountKind: checkoutAllDiscountKind,
-        discountValue: checkoutAllDiscountNumber
+        discountValue: checkoutAllDiscountNumber,
+        onlineCreditParticipantId: checkoutAllOnlineCreditParticipantId,
       });
       if (!result.success) {
         setCheckoutAllOpen(false);
@@ -808,8 +867,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
         if (!closeResult.success) {
           toast.error("Everyone paid, but the booking could not be closed", { description: closeResult.error });
         } else {
+          const surplusNote = Number((result as any).surplusCreditedToWallet || 0) > 0
+            ? ` ₹${Number((result as any).surplusCreditedToWallet).toFixed(2)} credited to owner wallet.`
+            : "";
           toast.success("Everyone checked out", {
-            description: `${result.settledParticipants.length} participants settled.`
+            description: `${result.settledParticipants.length} participants settled.${surplusNote}`
           });
           bookingClosed = true;
         }
@@ -975,7 +1037,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       cardAmount: Number(participantCheckoutCardAmount),
       idempotencyKey: participantCheckoutKey,
       discountKind: participantDiscountKind,
-      discountValue: participantDiscountNumber
+      discountValue: participantDiscountNumber,
+      onlineCreditParticipantId: participantOnlineCreditTargetId,
     });
     setParticipantCheckoutLoading(false);
     if (!result.success) {
@@ -984,8 +1047,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     }
     const remainingDue = Number(result.remainingDue || 0);
     const paidAmount = Number(result.paidAmount || 0);
+    const prepaidApplied = Number((result as any).prepaidCreditApplied || 0);
+    const surplusCredited = Number((result as any).surplusCreditedToWallet || 0);
+    const creditParts = [
+      prepaidApplied > 0 ? `₹${prepaidApplied.toFixed(2)} from online credit` : "",
+      surplusCredited > 0 ? `₹${surplusCredited.toFixed(2)} surplus credited to owner wallet` : "",
+    ].filter(Boolean);
     toast.success(remainingDue >= 0.01 ? "Partial payment recorded" : `${participantCheckoutQuote.participantName} checked out`, {
-      description: `${participantCheckoutQuote.participantName} paid ₹${paidAmount.toFixed(2)}${remainingDue >= 0.01 ? `; ₹${remainingDue.toFixed(2)} remains due` : "."}`
+      description: `${participantCheckoutQuote.participantName} paid ₹${paidAmount.toFixed(2)}${creditParts.length ? ` (${creditParts.join(", ")})` : ""}${remainingDue >= 0.01 ? `; ₹${remainingDue.toFixed(2)} remains due` : "."}`
     });
     setParticipantCheckoutQuote(null);
     const remainingParticipants = (booking.shared_play_participants || []).filter(
@@ -1028,6 +1097,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
    */
   const handleSessionCheckOut = () => {
     if (!bookingId) return;
+    if (booking?.shared_play_enabled && activePlayers.length > 0) {
+      toast.error("Sit out all active players before checking out.");
+      return;
+    }
     setCheckOutMode("checkout");
     setCheckOutOpen(true);
   };
@@ -1758,7 +1831,47 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       )?.amount
     : undefined;
   const isLiveActualSession =
-    booking?.billed_on_actual_time === true && booking.status === "checked_in";
+    (booking?.billed_on_actual_time === true || booking?.shared_play_enabled === true) &&
+    booking?.status === "checked_in";
+  const sharedPlayOwnerParticipantId = useMemo(
+    () =>
+      booking?.shared_play_participants
+        ? resolveSharedPlayOwnerParticipantId(
+            { customer_id: booking.customer_id, customer_name: booking.customer_name },
+            booking.shared_play_participants
+          )
+        : null,
+    [booking?.customer_id, booking?.customer_name, booking?.shared_play_participants]
+  );
+  const sharedPlayPrepaidAvailable = roundToTwo(
+    Number(booking?.shared_play_prepaid_available || 0)
+  );
+  const effectiveOnlineCreditParticipantId = useMemo(() => {
+    const participants = (booking?.shared_play_participants || []) as SharedPlayParticipant[];
+    if (
+      booking?.shared_play_online_credit_participant_id &&
+      participants.some((participant) => participant.id === booking.shared_play_online_credit_participant_id)
+    ) {
+      return booking.shared_play_online_credit_participant_id as string;
+    }
+    return sharedPlayOwnerParticipantId;
+  }, [booking?.shared_play_online_credit_participant_id, booking?.shared_play_participants, sharedPlayOwnerParticipantId]);
+  const handleChangeOnlineCreditParticipant = async (participantId: string) => {
+    if (!bookingId || savingOnlineCreditRecipient) return;
+    setSavingOnlineCreditRecipient(true);
+    try {
+      const result = await setSharedPlayOnlineCreditParticipant(bookingId, participantId || null);
+      if (!result.success) {
+        toast.error("Could not update online credit recipient", { description: result.error });
+        return;
+      }
+      toast.success("Online payment credit updated");
+      await loadBookingDetails();
+      onUpdate?.();
+    } finally {
+      setSavingOnlineCreditRecipient(false);
+    }
+  };
   const sharedParticipantShares = useMemo(
     () => new Map((sharedPlayCalculation?.shares || []).map((share) => [share.participantId, share.amount])),
     [sharedPlayCalculation]
@@ -2031,13 +2144,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       )
     ) : null;
 
+  const hasActiveSharedPlayPlayers = Boolean(booking?.shared_play_enabled && activePlayers.length > 0);
+
   const actionFooter = booking && !loading && !(bookingId && !hasLoaded) ? (
     <div className={`flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-3 ${variant === "modal"
       ? "border-t border-[#27272a] bg-[var(--surface)] px-3 py-2 sm:items-center sm:px-6 sm:py-3"
       : "border-t-2 border-[#27272a] pt-6"}`}>
       {variant === "modal" && (
         <p className="hidden flex-1 items-center text-sm text-secondary-content sm:flex">
-          Includes device charges and add-ons. Unpaid balance until checkout.
+          {hasActiveSharedPlayPlayers
+            ? "Players are still active. Tap Sit out all before checking out everyone."
+            : "Includes device charges and add-ons. Unpaid balance until checkout."}
         </p>
       )}
       {variant === "modal" && (
@@ -2062,8 +2179,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       {isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
         <Button
           onClick={handleSessionCheckOut}
-          disabled={actionLoading || (booking.shared_play_enabled && participantCheckoutLoading)}
-          className="flex h-9 w-full items-center justify-center gap-2 bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 sm:w-auto"
+          disabled={actionLoading || (booking.shared_play_enabled && (participantCheckoutLoading || hasActiveSharedPlayPlayers))}
+          title={hasActiveSharedPlayPlayers ? "Sit out all active players before checking out" : undefined}
+          className="flex h-9 w-full items-center justify-center gap-2 bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
         >
           {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
           {booking.shared_play_enabled ? "Check Out All & Pay Later" : "Check Out & Calculate Bill"}
@@ -2082,11 +2200,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       {!isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
         <Button
           onClick={handleCheckOut}
-          disabled={actionLoading || (booking.shared_play_enabled && participantCheckoutLoading) || (!isFixedOnline && !booking.shared_play_enabled && Number(booking.balance_due || 0) > 0 && booking.payment_status !== 'paid')}
+          disabled={actionLoading || (booking.shared_play_enabled && (participantCheckoutLoading || hasActiveSharedPlayPlayers)) || (!isFixedOnline && !booking.shared_play_enabled && Number(booking.balance_due || 0) > 0 && booking.payment_status !== 'paid')}
+          title={hasActiveSharedPlayPlayers ? "Sit out all active players before checking out" : undefined}
           className="flex h-9 w-full items-center justify-center gap-2 bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
         >
           {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
-          {booking.shared_play_enabled ? "Sit out all & Check out" : "Check Out Customer"}
+          {booking.shared_play_enabled ? "Check Out All" : "Check Out Customer"}
         </Button>
       )}
       {variant === "page" && (
@@ -2754,7 +2873,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                 </Card>
               )}
 
-              {booking.billed_on_actual_time === true && (supportsSharedPlay || booking.shared_play_enabled) &&
+              {(supportsSharedPlay || booking.shared_play_enabled) &&
                 !isFiSimulator &&
                 booking.booking_device_slots?.length === 1 &&
                 (booking.status === "checked_in" || (booking.status === "completed" && booking.shared_play_enabled)) && (
@@ -2792,6 +2911,37 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                         <p className="text-xs font-semibold text-secondary-content">
                           End the frame by sitting out everyone, then select players for the next frame.
                         </p>
+                      )}
+                      {booking.status === "checked_in" && sharedPlayPrepaidAvailable > 0 && (booking.shared_play_participants || []).length > 0 && (
+                        <div className="flex flex-col gap-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-sky-200">
+                              Online / pre-paid credit: ₹{sharedPlayPrepaidAvailable.toFixed(2)} available
+                            </p>
+                            <p className="text-[11px] text-secondary-content">
+                              Deducted from the selected player first; any remaining amount is credited to the owner&apos;s wallet on checkout.
+                            </p>
+                          </div>
+                          <div className="w-full sm:w-56">
+                            <Select
+                              value={effectiveOnlineCreditParticipantId || ""}
+                              disabled={savingOnlineCreditRecipient}
+                              onValueChange={(value) => void handleChangeOnlineCreditParticipant(value)}
+                            >
+                              <SelectTrigger className="h-9 border-sky-500/30 bg-[var(--surface)] text-xs text-white">
+                                <SelectValue placeholder="Choose player" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(booking.shared_play_participants || []).map((participant: SharedPlayParticipant) => (
+                                  <SelectItem key={participant.id} value={participant.id}>
+                                    {participant.name}
+                                    {participant.id === sharedPlayOwnerParticipantId ? " (Owner)" : ""}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
                       )}
                       <div className="flex flex-wrap items-center gap-2">
                         <h4 className="text-sm font-semibold text-secondary-content" title="Select players to manage their current frame">
@@ -3642,7 +3792,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                      */
                     const isLiveSharedSession =
                       booking.shared_play_enabled === true &&
-                      booking.billed_on_actual_time === true &&
                       booking.status === "checked_in";
                     const isLiveStandardSession =
                       standardLivePricing !== null &&
@@ -4831,6 +4980,44 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
             <p className="mt-2 text-xs text-secondary-content">{checkoutAllDiscountAmount > 0 && checkoutAllDiscountValid ? `Discount applied across participants: ₹${checkoutAllDiscountAmount.toFixed(2)}` : checkoutAllDiscountKind === "percentage" ? "Enter a percentage from 0 to 100." : "Discount is shared proportionally across play and assigned food."}</p>
             {!checkoutAllDiscountValid && <p className="mt-1 text-xs text-red-400">Discount cannot exceed the group bill of ₹{checkoutAllGrossTotal.toFixed(2)}.</p>}
           </div>}
+          {!isFinalizedSharedPlayBilling && checkoutAllPrepaidAvailable > 0 && checkoutAllDiscountedQuotes.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-xs font-bold uppercase text-sky-200">
+                    Online payment credit · ₹{checkoutAllPrepaidAvailable.toFixed(2)}
+                  </p>
+                  <p className="text-xs text-secondary-content">
+                    Defaults to booking owner. Any unused remainder credits to the owner&apos;s wallet.
+                  </p>
+                </div>
+                <div className="w-full sm:w-56">
+                  <Select
+                    value={checkoutAllOnlineCreditParticipantId || ""}
+                    disabled={participantCheckoutLoading}
+                    onValueChange={(value) => setCheckoutAllOnlineCreditParticipantId(value || null)}
+                  >
+                    <SelectTrigger className="h-9 border-sky-500/30 bg-[var(--surface)] text-xs text-white">
+                      <SelectValue placeholder="Choose participant" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {checkoutAllDiscountedQuotes.map((quote: any) => (
+                        <SelectItem key={quote.participantId} value={quote.participantId}>
+                          {quote.participantName}
+                          {quote.participantId === checkoutAllQuotes[0]?.ownerParticipantId ? " (Owner)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {checkoutAllPrepaidAllocation.surplusToOwnerWallet > 0 && (
+                <p className="text-xs text-emerald-300">
+                  Surplus ₹{checkoutAllPrepaidAllocation.surplusToOwnerWallet.toFixed(2)} will be credited to owner&apos;s wallet · &ldquo;{checkoutAllSurplusNote}&rdquo;
+                </p>
+              )}
+            </div>
+          )}
           <div className="space-y-3">
             {isFinalizedSharedPlayBilling && checkoutAllQuotes.length === 0 && (
               <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm font-semibold text-emerald-300">
@@ -4838,9 +5025,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
               </p>
             )}
             {checkoutAllDiscountedQuotes.map((quote: any) => {
+              const prepaid = computeSharedPlayPrepaidAllocation({
+                prepaidAvailable: checkoutAllPrepaidAvailable,
+                participantDue: Number(quote.totalAmount || 0),
+                applyToParticipant:
+                  !isFinalizedSharedPlayBilling &&
+                  checkoutAllPrepaidAvailable > 0 &&
+                  quote.participantId === checkoutAllOnlineCreditParticipantId,
+              });
               const useWallet = checkoutAllWalletIds.includes(quote.participantId);
-              const walletUsed = useWallet ? Math.min(Number(quote.totalAmount), Number(quote.walletBalance)) : 0;
-              const remaining = Math.max(0, Number(quote.totalAmount) - walletUsed);
+              const walletUsed = useWallet ? Math.min(prepaid.remainingParticipantDue, Number(quote.walletBalance)) : 0;
+              const remaining = Math.max(0, roundToTwo(prepaid.remainingParticipantDue - walletUsed));
               return (
                 <div key={quote.participantId} className="rounded-lg border border-[#27272a] bg-[var(--background)] p-4">
                   <div className="mb-3 flex items-start justify-between gap-3">
@@ -4858,6 +5053,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                     <span className="shrink-0 text-sm font-black text-primary">₹{Number(quote.totalAmount).toFixed(2)}</span>
                   </div>
                   {quote.manualDiscount > 0 && <div className="mb-2 flex justify-between text-xs text-green-300"><span>Discount</span><span>−₹{Number(quote.manualDiscount).toFixed(2)}</span></div>}
+                  {prepaid.applied > 0 && <div className="mb-2 flex justify-between text-xs text-sky-300"><span>Online payment credit</span><span>−₹{prepaid.applied.toFixed(2)}</span></div>}
                   <div className="flex justify-between text-xs text-secondary-content">
                     <span>Assigned food</span><span>₹{Number(quote.foodAmount).toFixed(2)}</span>
                   </div>
@@ -4948,19 +5144,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                           ? [...checkoutAllWalletIds, quote.participantId]
                           : checkoutAllWalletIds.filter((id) => id !== quote.participantId);
                         setCheckoutAllWalletIds(nextWalletIds);
-                        const nextDue = checkoutAllDiscountedQuotes.reduce((sum, row) => {
-                          const wallet = nextWalletIds.includes(row.participantId)
-                            ? Math.min(Number(row.totalAmount || 0), Number(row.walletBalance || 0))
-                            : 0;
-                          return sum + Math.max(0, Number(row.totalAmount || 0) - wallet);
-                        }, 0);
-                        setCheckoutAllUpiAmount(Math.max(0, nextDue - Number(checkoutAllCashAmount || 0) - Number(checkoutAllCardAmount || 0)).toFixed(2));
                       }}
                       className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
                     />
                     <span className="min-w-0 flex-1 break-words text-xs text-secondary-content">
                       Use {quote.participantName}’s wallet · available ₹{Number(quote.walletBalance).toFixed(2)}
-                      <span className="ml-2 font-semibold text-white">Due after wallet ₹{remaining.toFixed(2)}</span>
+                      <span className="ml-2 font-semibold text-white">Due after credit/wallet ₹{remaining.toFixed(2)}</span>
                     </span>
                   </label>}
                 </div>
@@ -4970,10 +5159,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
 
           {!isFinalizedSharedPlayBilling && (() => {
             const total = checkoutAllDiscountedQuotes.reduce((sum, quote) => sum + Number(quote.totalAmount || 0), 0);
-            const walletTotal = checkoutAllDiscountedQuotes.reduce((sum, quote) => checkoutAllWalletIds.includes(quote.participantId)
-              ? sum + Math.min(Number(quote.totalAmount || 0), Number(quote.walletBalance || 0))
-              : sum, 0);
-            const remaining = Math.max(0, total - walletTotal);
+            const prepaidTotal = checkoutAllPrepaidAllocation.applied;
+            const surplusToWallet = checkoutAllPrepaidAllocation.surplusToOwnerWallet;
+            const walletTotal = checkoutAllDiscountedQuotes.reduce((sum, quote) => {
+              const prepaid = computeSharedPlayPrepaidAllocation({
+                prepaidAvailable: checkoutAllPrepaidAvailable,
+                participantDue: Number(quote.totalAmount || 0),
+                applyToParticipant: checkoutAllPrepaidAvailable > 0 && quote.participantId === checkoutAllOnlineCreditParticipantId,
+              });
+              return checkoutAllWalletIds.includes(quote.participantId)
+                ? sum + Math.min(prepaid.remainingParticipantDue, Number(quote.walletBalance || 0))
+                : sum;
+            }, 0);
+            const remaining = checkoutAllRemaining;
             return (
               <div className="space-y-3 rounded-lg border border-primary/30 bg-[var(--background)] p-4">
                 <div className="flex justify-between text-xs text-secondary-content">
@@ -4983,6 +5181,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                 <div className="flex justify-between border-t border-[#27272a] pt-3 text-base font-black">
                   <span>Total after discount</span><span className="text-primary">₹{total.toFixed(2)}</span>
                 </div>
+                {prepaidTotal > 0 && <div className="flex justify-between text-xs text-sky-300"><span>Online payment credit</span><span>−₹{prepaidTotal.toFixed(2)}</span></div>}
+                {surplusToWallet > 0 && <div className="flex justify-between text-xs text-emerald-300"><span>Remaining to owner wallet</span><span>₹{surplusToWallet.toFixed(2)}</span></div>}
                 {walletTotal > 0 && <div className="flex justify-between text-xs text-emerald-300"><span>Wallet credits</span><span>−₹{walletTotal.toFixed(2)}</span></div>}
                 <div className="flex justify-between border-t border-[#27272a] pt-3 text-sm font-bold">
                   <span>Collect now</span><span>₹{remaining.toFixed(2)}</span>
@@ -5042,9 +5242,48 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                   <span>Total due</span><span className="text-primary">₹{participantDiscountedTotal.toFixed(2)}</span>
                 </div>
                 {participantDiscountAmount > 0 && participantDiscountValid && <div className="mt-2 flex justify-between text-xs text-green-300"><span>Manual discount</span><span>−₹{participantDiscountAmount.toFixed(2)}</span></div>}
+                {participantPrepaidApplied > 0 && <div className="mt-2 flex justify-between text-xs text-sky-300"><span>Online payment credit</span><span>−₹{participantPrepaidApplied.toFixed(2)}</span></div>}
+                {participantPrepaidAllocation.surplusToOwnerWallet > 0 && <div className="mt-1 flex justify-between text-xs text-emerald-300"><span>Surplus to owner wallet</span><span>₹{participantPrepaidAllocation.surplusToOwnerWallet.toFixed(2)}</span></div>}
                 <div className="mt-2 flex justify-between text-xs text-secondary-content"><span>Payment now</span><span>₹{participantPaymentAmount.toFixed(2)}</span></div>
                 <div className="mt-1 flex justify-between text-xs font-bold text-amber-300"><span>Remaining after payment</span><span>₹{participantBalanceAfterPayment.toFixed(2)}</span></div>
               </div>
+
+              {participantPrepaidAvailable > 0 && (
+                <label className="flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-sky-500/30 bg-sky-500/5 p-3">
+                  <input
+                    type="checkbox"
+                    checked={isCurrentParticipantOnlineCreditTarget}
+                    onChange={(event) => {
+                      if (event.target.checked) {
+                        setParticipantOnlineCreditTargetId(participantCheckoutQuote.participantId);
+                      } else {
+                        const fallback =
+                          participantCheckoutQuote.ownerParticipantId &&
+                          participantCheckoutQuote.ownerParticipantId !== participantCheckoutQuote.participantId
+                            ? participantCheckoutQuote.ownerParticipantId
+                            : null;
+                        setParticipantOnlineCreditTargetId(fallback);
+                      }
+                    }}
+                    className="mt-1 h-4 w-4 shrink-0 accent-sky-400"
+                  />
+                  <span className="min-w-0 flex-1 break-words">
+                    <span className="block text-sm font-bold text-sky-200">
+                      Apply online payment credit (₹{participantPrepaidAvailable.toFixed(2)} available)
+                    </span>
+                    <span className="block text-xs text-secondary-content">
+                      {isCurrentParticipantOnlineCreditTarget
+                        ? participantPrepaidAllocation.surplusToOwnerWallet > 0
+                          ? `Covers ₹${participantPrepaidApplied.toFixed(2)}. Remaining ₹${participantPrepaidAllocation.surplusToOwnerWallet.toFixed(2)} goes to booking owner's wallet (“${participantSurplusNote}”).`
+                          : `Covers ₹${participantPrepaidApplied.toFixed(2)} from the pre-paid booking amount.`
+                        : participantCheckoutQuote.ownerParticipantId &&
+                            participantCheckoutQuote.ownerParticipantId !== participantCheckoutQuote.participantId
+                          ? "Reserved for booking owner by default. Check to apply to this player instead."
+                          : "Unchecked: leaves pre-paid credit for checkout all or another player."}
+                    </span>
+                  </span>
+                </label>
+              )}
 
               <div className="rounded-lg border border-[#27272a] p-3">
                 <Label htmlFor="participant-checkout-discount" className="mb-2 block text-xs font-bold uppercase text-secondary-content">Discount</Label>
@@ -5062,12 +5301,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                   checked={participantCheckoutUseWallet}
                   disabled={!participantCheckoutQuote.customerId || participantCheckoutQuote.walletBalance <= 0}
                   onChange={(event) => {
-                    const useWallet = event.target.checked;
-                    setParticipantCheckoutUseWallet(useWallet);
-                    const due = participantDiscountedTotal - (useWallet
-                      ? Math.min(participantDiscountedTotal, Number(participantCheckoutQuote.walletBalance))
-                      : 0);
-                    setParticipantCheckoutUpiAmount(Math.max(0, due - Number(participantCheckoutCashAmount || 0) - Number(participantCheckoutCardAmount || 0)).toFixed(2));
+                    setParticipantCheckoutUseWallet(event.target.checked);
                   }}
                   className="mt-1 h-4 w-4 shrink-0 accent-emerald-500"
                 />

@@ -93,9 +93,10 @@ export function CheckInSessionDialog({
     "medium snooker table",
     "american pool table",
   ]);
-  const canChooseSharedPlay = isSession && [
+  const canChooseSharedPlay = [
     target?.walk_in_device_type_name,
     firstSlot?.device_type,
+    deviceTypeName,
   ].some((typeName) => sharedPlayDeviceTypes.has(String(typeName || "").trim().toLowerCase()));
   const todayStr = useMemo(() => arenaToday(new Date()), [open]);
   const yesterdayStr = useMemo(() => arenaDateOffset(-1), [open]);
@@ -188,6 +189,31 @@ export function CheckInSessionDialog({
 
     setSubmitting(true);
     try {
+      const enableSharedPlayAfterCheckIn = async (stationDetail?: string) => {
+        const participantName = target.customer_name?.trim() || "Player 1";
+        const sharedPlayResult = await setSharedPlayParticipants(
+          target.id,
+          true,
+          [participantName],
+          [],
+          [],
+          null,
+          null,
+          null,
+          null,
+          true
+        );
+        if (!sharedPlayResult.success) {
+          toast.error("Checked in, but Shared Play could not be enabled", {
+            description: sharedPlayResult.error
+          });
+        } else {
+          toast.success("Checked in — Shared Play ready", {
+            description: `${stationDetail ? `${stationDetail} · ` : ""}select players and tap Sit in when the frame starts`
+          });
+        }
+      };
+
       if (isSession) {
         const result = await checkInWalkInSession(
           target.id,
@@ -201,28 +227,7 @@ export function CheckInSessionDialog({
           return;
         }
         if (playMode === "shared") {
-          const participantName = target.customer_name?.trim() || "Player 1";
-          const sharedPlayResult = await setSharedPlayParticipants(
-            target.id,
-            true,
-            [participantName],
-            [],
-            [],
-            null,
-            null,
-            null,
-            null,
-            true
-          );
-          if (!sharedPlayResult.success) {
-            toast.error("Checked in, but Shared Play could not be enabled", {
-              description: sharedPlayResult.error
-            });
-          } else {
-            toast.success("Checked in — Shared Play ready", {
-              description: `Station ${result.stationNumber} · select players and tap Sit in when the frame starts`
-            });
-          }
+          await enableSharedPlayAfterCheckIn(`Station ${result.stationNumber}`);
         } else {
           toast.success("Checked in — playing now", {
             description:
@@ -248,22 +253,30 @@ export function CheckInSessionDialog({
             toast.error("Check-in failed", { description: result.error });
             return;
           }
-          toast.success("Customer checked in", {
-            description:
-              `Booking ${target.booking_number || ""} · Station ${result.stationNumber}` +
-              (result.checkedInAt ? ` · starts ${formatClockTime12h(result.checkedInAt)}` : ""),
-          });
+          if (playMode === "shared") {
+            await enableSharedPlayAfterCheckIn(`Station ${result.stationNumber}`);
+          } else {
+            toast.success("Customer checked in", {
+              description:
+                `Booking ${target.booking_number || ""} · Station ${result.stationNumber}` +
+                (result.checkedInAt ? ` · starts ${formatClockTime12h(result.checkedInAt)}` : ""),
+            });
+          }
         } else {
           const result = await checkInBooking(target.id, startedAtInput);
           if (!result.success) {
             toast.error("Check-in failed", { description: result.error });
             return;
           }
-          toast.success("Customer checked in", {
-            description:
-              `Booking ${target.booking_number || ""}` +
-              (result.checkedInAt ? ` · play time starts ${formatClockTime12h(result.checkedInAt)}` : ""),
-          });
+          if (playMode === "shared") {
+            await enableSharedPlayAfterCheckIn(target.booking_number ? `Booking ${target.booking_number}` : undefined);
+          } else {
+            toast.success("Customer checked in", {
+              description:
+                `Booking ${target.booking_number || ""}` +
+                (result.checkedInAt ? ` · play time starts ${formatClockTime12h(result.checkedInAt)}` : ""),
+            });
+          }
         }
       }
 

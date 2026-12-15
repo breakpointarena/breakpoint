@@ -145,17 +145,17 @@ export function BookingsGrid({
           const defaultEndAt = booking.checked_in_at
             ? new Date(new Date(booking.checked_in_at).getTime() + 60 * 60 * 1000)
             : null;
-          const endLabel = isSession
-            ? (booking.completed_at
-              ? formatClockTime12h(booking.completed_at)
-              : booking.walk_in_planned_end
-                ? formatClockTime12h(booking.walk_in_planned_end)
-                : defaultEndAt ? formatClockTime12h(defaultEndAt) : "Playing")
-            : (booking.completed_at
-              ? formatClockTime12h(booking.completed_at)
-              : booking.status === "checked_in" && defaultEndAt
-                ? formatClockTime12h(defaultEndAt)
-                : formatDbTime(deviceSlot?.slot_end_time));
+          const endLabel = booking.completed_at
+            ? formatClockTime12h(booking.completed_at)
+            : booking.walk_in_planned_end
+              ? formatClockTime12h(booking.walk_in_planned_end)
+              : isSession
+                ? (defaultEndAt ? formatClockTime12h(defaultEndAt) : "Playing")
+                : deviceSlot?.slot_end_time
+                  ? formatDbTime(deviceSlot.slot_end_time)
+                  : defaultEndAt
+                    ? formatClockTime12h(defaultEndAt)
+                    : "Playing";
           const durationLabel = isSession && booking.checked_in_at
             ? (() => {
                 const end = booking.completed_at ? new Date(booking.completed_at).getTime() : liveNow;

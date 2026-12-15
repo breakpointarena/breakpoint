@@ -46,7 +46,7 @@ export async function getOccupancyByDevice(): Promise<Map<string, DeviceOccupanc
       `device_id, slot_date, slot_start_time, slot_end_time,
        bookings!inner(id, booking_number, customer_name, status, checked_in_at, walk_in_planned_end,
          shared_play_enabled,
-         shared_play_participants(checked_out_at, shared_play_periods(ended_at)))`
+         shared_play_participants!shared_play_participants_booking_id_fkey(checked_out_at, shared_play_periods(ended_at)))`
     )
     .eq('bookings.status', 'checked_in')
 

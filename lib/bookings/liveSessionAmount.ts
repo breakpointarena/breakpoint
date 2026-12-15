@@ -129,7 +129,7 @@ export function liveSessionEstimate(
   now: Date = new Date()
 ): LiveSessionEstimate | null {
   if (
-    !booking.billed_on_actual_time ||
+    (!booking.billed_on_actual_time && !booking.shared_play_enabled) ||
     booking.status !== "checked_in" ||
     booking.completed_at ||
     !booking.checked_in_at

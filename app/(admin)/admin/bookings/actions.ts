@@ -16,8 +16,12 @@ import { isBillableBooking, settlementStatus } from "@/lib/payments/paymentStatu
 import { roundToTwo } from "@/lib/currency";
 import {
   calculateSharedPlayShares,
+  computeSharedPlayPrepaidAllocation,
+  computeSharedPlayPrepaidAvailable,
+  formatSharedPlayWalletSurplusNote,
   getSharedPlayParticipantChargeAmount,
   getSharedPlaySessions,
+  resolveSharedPlayOwnerParticipantId,
 } from "@/lib/bookings/sharedPlay";
 import {
   getActiveBusinessDate,
@@ -193,6 +197,8 @@ const BOOKING_LIST_SELECT = `
         lock_expires_at,
         billed_on_actual_time,
         shared_play_enabled,
+        shared_play_online_credit_participant_id,
+        shared_play_prepaid_surplus_credited,
         walk_in_device_type_id,
         walk_in_preferred_device_id,
         walk_in_pending_start_time,
@@ -286,7 +292,7 @@ async function attachSharedPlayPeriods(bookings: any[]) {
 
   const { data: participants, error } = await supabaseAdmin
     .from("shared_play_participants")
-    .select("id, booking_id, name, customer_id, customer:customers(id, name, phone, email), shared_play_periods(id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
+    .select("id, booking_id, name, customer_id, prepaid_credit_applied, customer:customers(id, name, phone, email), shared_play_periods(id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
     .in("booking_id", sharedBookingIds);
   if (error) throw error;
 
@@ -554,15 +560,36 @@ export async function getBookingDetails(bookingId: string) {
     if (error) throw error;
 
     let latestSharedPlayChange: { id: string; action_label: string; created_at: string } | null = null;
+    let sharedPlayPrepaidAvailable = 0;
     if (data.shared_play_enabled || data.status === "checked_in") {
       const { data: participants, error: participantError } = await supabaseAdmin
         .from("shared_play_participants")
-        .select("id, name, customer_id, customer:customers(id, name, phone, email, date_of_birth), billed_amount, charge_amount, checked_out_at, settled_amount, wallet_amount, manual_discount_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players, frame_result)")
+        .select("id, name, customer_id, customer:customers(id, name, phone, email, date_of_birth), billed_amount, charge_amount, prepaid_credit_applied, checked_out_at, settled_amount, wallet_amount, manual_discount_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players, frame_result)")
         .eq("booking_id", bookingId)
         .order("created_at", { ascending: true });
       if (participantError) throw participantError;
       data.shared_play_participants = participants || [];
-      if (data.status === "checked_in" && data.billed_on_actual_time === true) {
+      if (data.shared_play_enabled) {
+        const { data: paymentEvents, error: paymentEventsError } = await supabaseAdmin
+          .from("shared_play_payment_events")
+          .select("paid_amount")
+          .eq("booking_id", bookingId);
+        if (paymentEventsError) throw paymentEventsError;
+        const settledEventsTotal = (paymentEvents || []).reduce(
+          (sum: number, row: any) => sum + Number(row.paid_amount || 0),
+          0
+        );
+        const prepaidAllocatedTotal = (participants || []).reduce(
+          (sum: number, row: any) => sum + Number(row.prepaid_credit_applied || 0),
+          0
+        );
+        sharedPlayPrepaidAvailable = computeSharedPlayPrepaidAvailable({
+          bookingAmountPaid: data.amount_paid,
+          settledPaymentEventsTotal: settledEventsTotal,
+          prepaidAllocatedTotal,
+        });
+      }
+      if (data.status === "checked_in" && (data.billed_on_actual_time === true || data.shared_play_enabled === true)) {
         const { data: latestChange, error: historyError } = await supabaseAdmin
           .from("shared_play_change_history")
           .select("id, action_label, created_at")
@@ -645,6 +672,7 @@ export async function getBookingDetails(bookingId: string) {
       booking: {
         ...data,
         latest_shared_play_change: latestSharedPlayChange,
+        shared_play_prepaid_available: sharedPlayPrepaidAvailable,
         total_amount: correctTotal, // Override with calculated value
         // Flags the food/accessories an admin added and nobody has paid for yet, which is
         // the only items the UI may offer to remove.
@@ -1219,15 +1247,43 @@ async function resolveCheckoutStatus(bookingId: string): Promise<CheckoutDecisio
   });
 }
 
+async function ensureNoActiveSharedPlayPlayers(bookingId: string): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: booking, error: bookingError } = await supabaseAdmin
+    .from("bookings")
+    .select("shared_play_enabled")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (bookingError) throw bookingError;
+  if (!booking?.shared_play_enabled) return { ok: true };
+
+  const { data: participants, error: participantsError } = await supabaseAdmin
+    .from("shared_play_participants")
+    .select("id, shared_play_periods(ended_at)")
+    .eq("booking_id", bookingId);
+  if (participantsError) throw participantsError;
+
+  const hasOpenPeriod = (participants || []).some((participant: any) =>
+    (participant.shared_play_periods || []).some((period: any) => !period.ended_at)
+  );
+  if (hasOpenPeriod) {
+    return { ok: false, error: "Sit out all active players before checking out." };
+  }
+  return { ok: true };
+}
+
 export async function checkOutBooking(bookingId: string) {
   await requireStaff();
 
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false, error: activeCheck.error };
+
     const allowed = await resolveCheckoutStatus(bookingId);
     if (!allowed.ok) return { success: false, error: allowed.error };
 
     const now = new Date().toISOString();
     await saveSharedPlayShares(bookingId, new Date(now));
+    await creditRemainingSharedPlayPrepaidSurplus(bookingId, new Date(now));
 
     // Re-asserting the status in the WHERE clause closes the gap between the read
     // above and this write, so two staff checking the same booking out at once
@@ -1322,7 +1378,7 @@ export async function setSharedPlayParticipants(
     let bookingCustomerName = "";
     const { data: booking, error: bookingError } = await supabaseAdmin
       .from("bookings")
-      .select("shared_play_enabled, customer_name, walk_in_device_type_id, booking_device_slots(devices(device_type:device_types(name)))")
+      .select("status, shared_play_enabled, customer_id, customer_name, customer_phone, walk_in_device_type_id, booking_device_slots(devices(device_type:device_types(name)))")
       .eq("id", bookingId)
       .maybeSingle();
     if (bookingError) throw bookingError;
@@ -1428,13 +1484,7 @@ export async function setSharedPlayParticipants(
     const shouldTrackUndo = Boolean(sitInClock || sitOutClock || discardInitialPeriod);
     let historyId: string | null = null;
     if (shouldTrackUndo) {
-      const { data: booking, error: bookingError } = await supabaseAdmin
-        .from("bookings")
-        .select("status, billed_on_actual_time, shared_play_enabled")
-        .eq("id", bookingId)
-        .maybeSingle();
-      if (bookingError) throw bookingError;
-      if (!booking || booking.status !== "checked_in" || booking.billed_on_actual_time !== true) {
+      if (booking.status !== "checked_in") {
         return { success: false, error: "Undo history is available only for an active play session." };
       }
 
@@ -1481,12 +1531,12 @@ export async function setSharedPlayParticipants(
     }
 
     // Food ordered before Shared Play was enabled belongs to the booking
-    // customer. Attach those unassigned lines to their participant so their
-    // food appears in their individual amount and checkout breakdown.
+    // customer. Attach those unassigned lines (and link the owner customer_id)
+    // to their participant so their food and online-payment credit follow them.
     if (enabled && !wasSharedPlayEnabled && bookingCustomerName) {
       const { data: participants, error: participantsError } = await supabaseAdmin
         .from("shared_play_participants")
-        .select("id, name")
+        .select("id, name, customer_id")
         .eq("booking_id", bookingId);
       if (participantsError) throw participantsError;
       const customerParticipant = (participants || []).find((participant: any) =>
@@ -1499,6 +1549,30 @@ export async function setSharedPlayParticipants(
           .eq("booking_id", bookingId)
           .is("participant_id", null);
         if (foodAssignmentError) throw foodAssignmentError;
+
+        if (!customerParticipant.customer_id) {
+          let ownerCustomerId = booking.customer_id as string | null;
+          if (!ownerCustomerId && booking.customer_phone) {
+            const normalizedPhone = String(booking.customer_phone).replace(/\D/g, "").slice(-10);
+            if (normalizedPhone.length === 10) {
+              const { data: matchedCustomer, error: customerLookupError } = await supabaseAdmin
+                .from("customers")
+                .select("id")
+                .eq("phone", normalizedPhone)
+                .maybeSingle();
+              if (customerLookupError) throw customerLookupError;
+              ownerCustomerId = matchedCustomer?.id || null;
+            }
+          }
+          if (ownerCustomerId) {
+            const { error: ownerLinkError } = await supabaseAdmin
+              .from("shared_play_participants")
+              .update({ customer_id: ownerCustomerId })
+              .eq("id", customerParticipant.id)
+              .eq("booking_id", bookingId);
+            if (ownerLinkError) throw ownerLinkError;
+          }
+        }
       }
     }
 
@@ -1599,7 +1673,7 @@ export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: 
       .eq("id", bookingId)
       .maybeSingle();
     if (bookingError) throw bookingError;
-    if (!booking || booking.status !== "checked_in" || booking.completed_at || booking.billed_on_actual_time !== true || booking.shared_play_enabled !== true) {
+    if (!booking || booking.status !== "checked_in" || booking.completed_at || booking.shared_play_enabled !== true) {
       return { success: false as const, error: "This shared-play session is no longer active." };
     }
 
@@ -1647,6 +1721,73 @@ export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: 
   }
 }
 
+async function creditRemainingSharedPlayPrepaidSurplus(
+  bookingId: string,
+  fallbackDate: Date = new Date()
+): Promise<number> {
+  const { data: booking, error: bookingError } = await supabaseAdmin
+    .from("bookings")
+    .select("shared_play_enabled, amount_paid, shared_play_prepaid_surplus_credited, booking_number, checked_in_at, created_at, booking_device_slots(slot_date)")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (bookingError) throw bookingError;
+  if (!booking || !booking.shared_play_enabled || Number(booking.shared_play_prepaid_surplus_credited || 0) > 0) {
+    return 0;
+  }
+
+  const [{ data: participants, error: participantsError }, { data: paymentEvents, error: eventsError }] =
+    await Promise.all([
+      supabaseAdmin
+        .from("shared_play_participants")
+        .select("prepaid_credit_applied")
+        .eq("booking_id", bookingId),
+      supabaseAdmin
+        .from("shared_play_payment_events")
+        .select("paid_amount")
+        .eq("booking_id", bookingId),
+    ]);
+  if (participantsError) throw participantsError;
+  if (eventsError) throw eventsError;
+
+  const settledEventsTotal = (paymentEvents || []).reduce(
+    (sum: number, row: any) => sum + Number(row.paid_amount || 0),
+    0
+  );
+  const prepaidAllocatedTotal = roundToTwo(
+    (participants || []).reduce(
+      (sum: number, row: any) => sum + Number(row.prepaid_credit_applied || 0),
+      0
+    )
+  );
+  const prepaidAvailable = computeSharedPlayPrepaidAvailable({
+    bookingAmountPaid: booking.amount_paid,
+    settledPaymentEventsTotal: settledEventsTotal,
+    prepaidAllocatedTotal,
+  });
+  if (prepaidAvailable <= 0) return 0;
+
+  const sessionDate =
+    booking.booking_device_slots?.[0]?.slot_date ||
+    booking.checked_in_at ||
+    booking.created_at ||
+    fallbackDate;
+  const note = formatSharedPlayWalletSurplusNote({
+    sessionDate,
+    appliedAmount: prepaidAllocatedTotal,
+    bookingNumber: booking.booking_number,
+  });
+
+  const { data: surplusData, error: surplusError } = await supabaseAdmin.rpc(
+    "credit_shared_play_prepaid_surplus_to_owner_wallet",
+    {
+      p_booking_id: bookingId,
+      p_description: note,
+    }
+  );
+  if (surplusError) throw surplusError;
+  return roundToTwo(Number((surplusData as any)?.credited_amount || 0));
+}
+
 async function sharedPlayParticipantCheckoutQuote(
   bookingId: string,
   participantId: string,
@@ -1654,13 +1795,19 @@ async function sharedPlayParticipantCheckoutQuote(
 ) {
   const { data: booking, error: bookingError } = await supabaseAdmin
     .from("bookings")
-    .select("id, status, shared_play_enabled, device_subtotal, subscription_discount, promo_discount, happy_hour_discount, booking_device_slots(hourly_rate, included_players, extra_player_charge), shared_play_participants(id, name, customer_id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result))")
+    .select("id, status, shared_play_enabled, billed_on_actual_time, customer_id, customer_name, booking_number, amount_paid, checked_in_at, created_at, shared_play_online_credit_participant_id, shared_play_prepaid_surplus_credited, device_subtotal, subscription_discount, promo_discount, happy_hour_discount, booking_device_slots(slot_date, hourly_rate, included_players, extra_player_charge), shared_play_participants!shared_play_participants_booking_id_fkey(id, name, customer_id, prepaid_credit_applied, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result))")
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError) throw bookingError;
   if (!booking || booking.status !== "checked_in" || !booking.shared_play_enabled) {
     throw new Error("This shared-play booking is no longer active.");
   }
+
+  const { data: paymentEvents, error: paymentEventsError } = await supabaseAdmin
+    .from("shared_play_payment_events")
+    .select("paid_amount")
+    .eq("booking_id", bookingId);
+  if (paymentEventsError) throw paymentEventsError;
 
   const participant = (booking.shared_play_participants || []).find((row: any) => row.id === participantId);
   if (!participant) throw new Error("Participant not found in this booking.");
@@ -1723,6 +1870,37 @@ async function sharedPlayParticipantCheckoutQuote(
     walletBalance = Math.max(0, Number(wallet.balance || 0));
   }
 
+  const allParticipants = (booking.shared_play_participants || []) as Array<{
+    id: string;
+    name: string;
+    customer_id?: string | null;
+    prepaid_credit_applied?: number | null;
+  }>;
+  const ownerParticipantId = resolveSharedPlayOwnerParticipantId(
+    { customer_id: booking.customer_id, customer_name: booking.customer_name },
+    allParticipants
+  );
+  const participantIds = new Set(allParticipants.map((row) => row.id));
+  const selectedCreditParticipantId =
+    booking.shared_play_online_credit_participant_id && participantIds.has(booking.shared_play_online_credit_participant_id)
+      ? booking.shared_play_online_credit_participant_id
+      : ownerParticipantId;
+
+  const settledEventsTotal = (paymentEvents || []).reduce(
+    (sum: number, event: any) => sum + Number(event.paid_amount || 0),
+    0
+  );
+  const prepaidAllocatedTotal = allParticipants.reduce(
+    (sum: number, row) => sum + Number(row.prepaid_credit_applied || 0),
+    0
+  );
+  const prepaidAvailable = computeSharedPlayPrepaidAvailable({
+    bookingAmountPaid: booking.amount_paid,
+    settledPaymentEventsTotal: settledEventsTotal,
+    prepaidAllocatedTotal,
+  });
+  const sessionDate = String(slot.slot_date || booking.checked_in_at || booking.created_at || now.toISOString());
+
   return {
     participantId,
     participantName: participant.name,
@@ -1735,8 +1913,48 @@ async function sharedPlayParticipantCheckoutQuote(
     totalAmount: roundToTwo(deviceAmount + foodAmount + accessoriesAmount),
     walletBalance,
     foodItems: foodItems || [],
-    accessoryItems: accessoryItems || []
+    accessoryItems: accessoryItems || [],
+    prepaidAvailable,
+    ownerParticipantId,
+    selectedCreditParticipantId,
+    isOnlineCreditRecipient: selectedCreditParticipantId === participantId,
+    sessionDate,
+    bookingNumber: booking.booking_number || null,
   };
+}
+
+/** Choose which Shared Play participant receives the online/pre-paid booking credit. */
+export async function setSharedPlayOnlineCreditParticipant(bookingId: string, participantId: string | null) {
+  await requireStaff();
+  try {
+    if (participantId) {
+      const { data: participant, error: participantError } = await supabaseAdmin
+        .from("shared_play_participants")
+        .select("id")
+        .eq("id", participantId)
+        .eq("booking_id", bookingId)
+        .maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) {
+        return { success: false as const, error: "Selected participant was not found in this session." };
+      }
+    }
+
+    const { error } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        shared_play_online_credit_participant_id: participantId || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bookingId);
+    if (error) throw error;
+
+    revalidatePath("/admin/bookings");
+    return { success: true as const };
+  } catch (error: any) {
+    console.error("Set shared-play online credit participant error:", error);
+    return { success: false as const, error: error.message || "Could not update online credit recipient." };
+  }
 }
 
 export async function getSharedPlayParticipantCheckoutQuote(bookingId: string, participantId: string) {
@@ -1752,6 +1970,9 @@ export async function getSharedPlayParticipantCheckoutQuote(bookingId: string, p
 export async function getSharedPlayCheckoutAllQuotes(bookingId: string) {
   await requireStaff();
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) throw new Error(activeCheck.error);
+
     const { data: participants, error } = await supabaseAdmin
       .from("shared_play_participants")
       .select("id, checked_out_at")
@@ -1782,7 +2003,7 @@ export async function refreshUnpaidSharedPlayCharges(bookingId: string) {
       .eq("id", bookingId)
       .maybeSingle();
     if (bookingError) throw bookingError;
-    if (!booking || booking.status !== "completed" || booking.billed_on_actual_time !== true || booking.shared_play_enabled !== true || !booking.completed_at) {
+    if (!booking || booking.status !== "completed" || booking.shared_play_enabled !== true || !booking.completed_at) {
       throw new Error("Only completed Shared Play sessions can be refreshed.");
     }
 
@@ -1857,6 +2078,7 @@ export async function checkOutAllSharedPlayParticipants(input: {
   idempotencyKey: string;
   discountKind: "value" | "percentage";
   discountValue: number;
+  onlineCreditParticipantId?: string | null;
 }) {
   await requireStaff();
   const settledParticipants: string[] = [];
@@ -1866,6 +2088,21 @@ export async function checkOutAllSharedPlayParticipants(input: {
     }
     if (!Array.isArray(input.useWalletFor)) {
       throw new Error("Choose a valid wallet selection.");
+    }
+
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(input.bookingId);
+    if (!activeCheck.ok) {
+      throw new Error(activeCheck.error);
+    }
+
+    if (input.onlineCreditParticipantId !== undefined) {
+      const assignResult = await setSharedPlayOnlineCreditParticipant(
+        input.bookingId,
+        input.onlineCreditParticipantId
+      );
+      if (!assignResult.success) {
+        throw new Error(assignResult.error);
+      }
     }
 
     const { data: participants, error } = await supabaseAdmin
@@ -1905,6 +2142,17 @@ export async function checkOutAllSharedPlayParticipants(input: {
       return { ...quote, totalAmount: roundToTwo(gross - discount), manualDiscount: discount };
     });
 
+    const prepaidAvailable = roundToTwo(Number(quotes[0]?.prepaidAvailable || 0));
+    const preferredCreditParticipantId =
+      input.onlineCreditParticipantId !== undefined
+        ? input.onlineCreditParticipantId
+        : (quotes[0]?.selectedCreditParticipantId || quotes[0]?.ownerParticipantId || null);
+    const activeCreditRecipientId =
+      prepaidAvailable > 0 && preferredCreditParticipantId &&
+      discountedQuotes.some((quote) => quote.participantId === preferredCreditParticipantId)
+        ? preferredCreditParticipantId
+        : (prepaidAvailable > 0 ? (discountedQuotes[0]?.participantId || null) : null);
+
     let cashRemaining = roundToTwo(Number(input.cashAmount));
     let upiRemaining = roundToTwo(Number(input.upiAmount));
     let cardRemaining = roundToTwo(Number(input.cardAmount));
@@ -1912,19 +2160,33 @@ export async function checkOutAllSharedPlayParticipants(input: {
       throw new Error("Enter valid cash, UPI, and card amounts.");
     }
     const totalExternalDue = roundToTwo(discountedQuotes.reduce((sum, quote) => {
+      const applyPrepaid = quote.participantId === activeCreditRecipientId;
+      const prepaid = computeSharedPlayPrepaidAllocation({
+        prepaidAvailable,
+        participantDue: quote.totalAmount,
+        applyToParticipant: applyPrepaid,
+      });
       const wallet = input.useWalletFor.includes(quote.participantId)
-        ? Math.min(quote.totalAmount, quote.walletBalance)
+        ? Math.min(prepaid.remainingParticipantDue, quote.walletBalance)
         : 0;
-      return sum + roundToTwo(quote.totalAmount - wallet);
+      return sum + roundToTwo(prepaid.remainingParticipantDue - wallet);
     }, 0));
     if (roundToTwo(cashRemaining + upiRemaining + cardRemaining) !== totalExternalDue) {
       throw new Error(`Cash, UPI, and card must add up to the remaining amount of ₹${totalExternalDue.toFixed(2)}.`);
     }
 
+    let prepaidCreditApplied = 0;
+    let surplusCreditedToWallet = 0;
     for (const quote of discountedQuotes) {
+      const applyPrepaid = quote.participantId === activeCreditRecipientId && prepaidAvailable > 0;
+      const prepaid = computeSharedPlayPrepaidAllocation({
+        prepaidAvailable,
+        participantDue: quote.totalAmount,
+        applyToParticipant: applyPrepaid,
+      });
       const useWallet = input.useWalletFor.includes(quote.participantId);
-      const walletAmount = useWallet ? Math.min(quote.totalAmount, quote.walletBalance) : 0;
-      const externalAmount = roundToTwo(quote.totalAmount - walletAmount);
+      const walletAmount = useWallet ? Math.min(prepaid.remainingParticipantDue, quote.walletBalance) : 0;
+      const externalAmount = roundToTwo(prepaid.remainingParticipantDue - walletAmount);
       const cashAmount = roundToTwo(Math.min(cashRemaining, externalAmount));
       cashRemaining = roundToTwo(cashRemaining - cashAmount);
       const upiAmount = roundToTwo(Math.min(upiRemaining, externalAmount - cashAmount));
@@ -1932,6 +2194,13 @@ export async function checkOutAllSharedPlayParticipants(input: {
       const cardAmount = roundToTwo(externalAmount - cashAmount - upiAmount);
       if (cardAmount > cardRemaining + 0.005) throw new Error("The payment split could not be allocated.");
       cardRemaining = roundToTwo(cardRemaining - cardAmount);
+      const surplusNote = applyPrepaid
+        ? formatSharedPlayWalletSurplusNote({
+            sessionDate: quote.sessionDate,
+            appliedAmount: prepaid.applied,
+            bookingNumber: quote.bookingNumber,
+          })
+        : null;
       const { data: settlement, error: settleError } = await supabaseAdmin.rpc("wallet_settle_shared_play_participant", {
         p_booking_id: input.bookingId,
         p_participant_id: quote.participantId,
@@ -1941,16 +2210,32 @@ export async function checkOutAllSharedPlayParticipants(input: {
         p_upi_amount: upiAmount,
         p_use_wallet: useWallet,
         p_checkout_at: checkoutAt.toISOString(),
-        p_idempotency_key: `${input.idempotencyKey}:${quote.participantId}`
+        p_idempotency_key: `${input.idempotencyKey}:${quote.participantId}`,
+        p_apply_prepaid_credit: applyPrepaid,
+        p_credit_surplus_to_owner_wallet: applyPrepaid,
+        p_surplus_description: surplusNote,
       });
       if (settleError) throw settleError;
+      prepaidCreditApplied = roundToTwo(prepaidCreditApplied + Number((settlement as any)?.prepaid_credit_applied || 0));
+      surplusCreditedToWallet = roundToTwo(surplusCreditedToWallet + Number((settlement as any)?.surplus_credited_to_wallet || 0));
       if (!settlement?.already_processed) {
         await addSharedPlayManualDiscount(input.bookingId, quote.manualDiscount, input.discountKind, quote.participantId);
       }
       settledParticipants.push(quote.participantName);
     }
 
-    return { success: true as const, settledParticipants };
+    if (prepaidAvailable > 0 && !activeCreditRecipientId) {
+      surplusCreditedToWallet = roundToTwo(
+        surplusCreditedToWallet + (await creditRemainingSharedPlayPrepaidSurplus(input.bookingId, checkoutAt))
+      );
+    }
+
+    return {
+      success: true as const,
+      settledParticipants,
+      prepaidCreditApplied,
+      surplusCreditedToWallet,
+    };
   } catch (error: any) {
     console.error("Shared-play checkout-all error:", error);
     return {
@@ -2022,11 +2307,21 @@ export async function checkOutSharedPlayParticipant(input: {
   idempotencyKey: string;
   discountKind: "value" | "percentage";
   discountValue: number;
+  onlineCreditParticipantId?: string | null;
 }) {
   await requireStaff();
   try {
     if (!input.idempotencyKey || input.idempotencyKey.length < 12) {
       throw new Error("Checkout request expired. Reopen the participant checkout.");
+    }
+    if (input.onlineCreditParticipantId !== undefined) {
+      const assignResult = await setSharedPlayOnlineCreditParticipant(
+        input.bookingId,
+        input.onlineCreditParticipantId
+      );
+      if (!assignResult.success) {
+        throw new Error(assignResult.error);
+      }
     }
     const quote = await sharedPlayParticipantCheckoutQuote(input.bookingId, input.participantId);
     if ((input.discountKind !== "value" && input.discountKind !== "percentage") || !Number.isFinite(input.discountValue) || input.discountValue < 0 ||
@@ -2038,8 +2333,19 @@ export async function checkOutSharedPlayParticipant(input: {
       : input.discountValue);
     if (manualDiscount > quote.totalAmount) throw new Error("Discount cannot exceed this participant's bill.");
     const discountedTotal = roundToTwo(quote.totalAmount - manualDiscount);
-    const walletAmount = input.useWallet ? Math.min(discountedTotal, quote.walletBalance) : 0;
-    const externalAmount = roundToTwo(discountedTotal - walletAmount);
+    const effectiveCreditParticipantId =
+      input.onlineCreditParticipantId !== undefined
+        ? input.onlineCreditParticipantId
+        : quote.selectedCreditParticipantId;
+    const applyPrepaidCredit =
+      quote.prepaidAvailable > 0 && effectiveCreditParticipantId === input.participantId;
+    const prepaid = computeSharedPlayPrepaidAllocation({
+      prepaidAvailable: quote.prepaidAvailable,
+      participantDue: discountedTotal,
+      applyToParticipant: applyPrepaidCredit,
+    });
+    const walletAmount = input.useWallet ? Math.min(prepaid.remainingParticipantDue, quote.walletBalance) : 0;
+    const externalAmount = roundToTwo(prepaid.remainingParticipantDue - walletAmount);
     const cashAmount = roundToTwo(Number(input.cashAmount));
     const upiAmount = roundToTwo(Number(input.upiAmount));
     const cardAmount = roundToTwo(Number(input.cardAmount));
@@ -2050,9 +2356,16 @@ export async function checkOutSharedPlayParticipant(input: {
     if (externalPaid > externalAmount + 0.01) {
       throw new Error(`Payment cannot exceed the remaining amount of ₹${externalAmount.toFixed(2)}.`);
     }
-    if (externalPaid + walletAmount <= 0 && discountedTotal > 0) {
+    if (externalPaid + walletAmount <= 0 && prepaid.remainingParticipantDue > 0) {
       throw new Error("Enter a payment greater than zero.");
     }
+    const surplusNote = applyPrepaidCredit
+      ? formatSharedPlayWalletSurplusNote({
+          sessionDate: quote.sessionDate,
+          appliedAmount: prepaid.applied,
+          bookingNumber: quote.bookingNumber,
+        })
+      : null;
     const { data, error } = await supabaseAdmin.rpc("wallet_settle_shared_play_participant", {
       p_booking_id: input.bookingId,
       p_participant_id: input.participantId,
@@ -2062,7 +2375,10 @@ export async function checkOutSharedPlayParticipant(input: {
       p_upi_amount: upiAmount,
       p_use_wallet: input.useWallet,
       p_checkout_at: quote.checkoutAt,
-      p_idempotency_key: input.idempotencyKey
+      p_idempotency_key: input.idempotencyKey,
+      p_apply_prepaid_credit: applyPrepaidCredit,
+      p_credit_surplus_to_owner_wallet: applyPrepaidCredit,
+      p_surplus_description: surplusNote,
     });
     if (error) throw error;
     if (!data?.already_processed) {
@@ -2073,6 +2389,8 @@ export async function checkOutSharedPlayParticipant(input: {
       quote: { ...quote, totalAmount: discountedTotal, manualDiscount },
       payment: data,
       paidAmount: Number(data?.paid_amount || 0),
+      prepaidCreditApplied: Number(data?.prepaid_credit_applied || 0),
+      surplusCreditedToWallet: Number(data?.surplus_credited_to_wallet || 0),
       remainingDue: Number(data?.remaining_due || 0),
     };
   } catch (error: any) {
@@ -5221,6 +5539,9 @@ export async function checkOutWalkInSession(
   await requireStaff();
 
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false, error: activeCheck.error };
+
     if (statedEnd) {
       // Checked here as well as in the database, because this is a public
       // endpoint and `statedEnd` is whatever the caller sent. The database
@@ -5971,11 +6292,15 @@ export async function closeBooking(bookingId: string) {
   await requireStaff();
 
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false, error: activeCheck.error };
+
     const allowed = await resolveCheckoutStatus(bookingId);
     if (!allowed.ok) return { success: false, error: allowed.error };
 
     const now = new Date().toISOString();
     await saveSharedPlayShares(bookingId, new Date(now));
+    await creditRemainingSharedPlayPrepaidSurplus(bookingId, new Date(now));
 
     const { data, error } = await supabaseAdmin
       .from("bookings")
@@ -6028,7 +6353,7 @@ export async function getBookingBillingDetails(bookingId: string) {
         shared_play_enabled,
         completed_at,
         billed_on_actual_time,
-        shared_play_participants(id, checked_out_at, charge_amount, settled_amount),
+        shared_play_participants!shared_play_participants_booking_id_fkey(id, checked_out_at, charge_amount, settled_amount),
         booking_device_slots(
           id,
           duration_hours,
@@ -6148,7 +6473,7 @@ export async function getOutstandingPayments() {
   try {
     const { data, error } = await supabaseAdmin
       .from("bookings")
-      .select("id, booking_number, customer_id, customer_name, customer_phone, total_amount, amount_paid, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, payment_status, status, shared_play_enabled, created_at, updated_at, shared_play_participants(id, name, customer_id, checked_out_at, charge_amount, settled_amount, customer:customers(name, phone))")
+      .select("id, booking_number, customer_id, customer_name, customer_phone, total_amount, amount_paid, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, payment_status, status, shared_play_enabled, created_at, updated_at, shared_play_participants!shared_play_participants_booking_id_fkey(id, name, customer_id, checked_out_at, charge_amount, settled_amount, customer:customers(name, phone))")
       .neq("payment_status", "refunded")
       .order("updated_at", { ascending: false });
     if (error) throw error;

@@ -1326,19 +1326,21 @@ export default function AdminBookingsPage() {
             return (
               <button
                 key={tab.id}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => handleFilterChange(tab.id)}
                 className={`h-9 sm:h-11 px-2.5 sm:px-4 text-[10px] sm:text-[13px] font-black uppercase border rounded-lg sm:rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1 sm:gap-1.5 shrink-0 ${isActive
                     ? isAlerting
                       ? "bg-amber-500 text-black border-transparent"
-                      : "bg-[#27272a] text-white border-[#52525b]"
-                    : isAlerting
-                      ? "bg-amber-500/10 border-amber-500/40 text-amber-300 hover:border-amber-500/70"
-                      : "bg-[var(--surface)] border-[#27272a] text-secondary-content hover:border-zinc-700"
+                      : "bg-primary text-black border-transparent"
+                    : "bg-[var(--surface)] border-[#27272a] text-secondary-content hover:border-zinc-700 hover:text-white"
                   }`}
               >
-                {isAlerting && <AlertTriangle className="h-3.5 w-3.5" />}
+                {isAlerting && (
+                  <AlertTriangle className={`h-3.5 w-3.5 ${isActive ? "text-black" : "text-amber-400"}`} />
+                )}
                 {tab.label}
-                <span className={isActive ? (isAlerting ? "text-black/70" : "text-slate-300") : isAlerting ? "text-amber-300/70" : "text-secondary-content"}>
+                <span className={isActive ? "text-black/70" : isAlerting ? "text-amber-400" : "text-secondary-content"}>
                   ({tab.count})
                 </span>
               </button>

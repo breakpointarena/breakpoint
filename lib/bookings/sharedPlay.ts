@@ -295,3 +295,97 @@ export function getFoodAssignableParticipants<
   }
   return list.filter((participant) => !participant.checked_out_at);
 }
+
+/**
+ * Resolves the participant representing the person who booked the session
+ * (preferring an explicit customer_id match, then case-insensitive name match).
+ */
+export function resolveSharedPlayOwnerParticipantId<
+  T extends { id: string; name: string; customer_id?: string | null }
+>(
+  booking: { customer_id?: string | null; customer_name?: string | null } | null | undefined,
+  participants: T[] | null | undefined
+): string | null {
+  const list = participants || [];
+  if (list.length === 0) return null;
+
+  if (booking?.customer_id) {
+    const byCustomer = list.find((p) => p.customer_id === booking.customer_id);
+    if (byCustomer) return byCustomer.id;
+  }
+
+  const ownerName = String(booking?.customer_name || "").trim().toLowerCase();
+  if (ownerName) {
+    const byName = list.find((p) => p.name.trim().toLowerCase() === ownerName);
+    if (byName) return byName.id;
+  }
+
+  return list[0]?.id ?? null;
+}
+
+/**
+ * Unallocated pre-paid online/advance booking credit remaining before
+ * participant settlements.
+ */
+export function computeSharedPlayPrepaidAvailable(input: {
+  bookingAmountPaid?: number | string | null;
+  settledPaymentEventsTotal?: number | string | null;
+  prepaidAllocatedTotal?: number | string | null;
+}): number {
+  const paid = Number(input.bookingAmountPaid || 0);
+  const events = Number(input.settledPaymentEventsTotal || 0);
+  const allocated = Number(input.prepaidAllocatedTotal || 0);
+  return Math.max(0, round2(paid - events - allocated));
+}
+
+/**
+ * Splits available pre-paid credit against a participant's net bill and
+ * returns any leftover surplus to credit to the booking owner's wallet.
+ */
+export function computeSharedPlayPrepaidAllocation(input: {
+  prepaidAvailable: number;
+  participantDue: number;
+  applyToParticipant: boolean;
+}): {
+  applied: number;
+  remainingParticipantDue: number;
+  surplusToOwnerWallet: number;
+} {
+  const available = Math.max(0, round2(input.prepaidAvailable));
+  const due = Math.max(0, round2(input.participantDue));
+  if (!input.applyToParticipant || available <= 0) {
+    return {
+      applied: 0,
+      remainingParticipantDue: due,
+      surplusToOwnerWallet: 0,
+    };
+  }
+  const applied = Math.min(due, available);
+  return {
+    applied: round2(applied),
+    remainingParticipantDue: round2(Math.max(0, due - applied)),
+    surplusToOwnerWallet: round2(Math.max(0, available - applied)),
+  };
+}
+
+/**
+ * Wallet transaction note for any unused online/advance pre-payment credited
+ * back to the booking owner's wallet after Shared Play settlement.
+ */
+export function formatSharedPlayWalletSurplusNote(input: {
+  sessionDate?: string | Date | null;
+  appliedAmount: number;
+  bookingNumber?: string | null;
+}): string {
+  const dateObj = input.sessionDate ? new Date(input.sessionDate) : new Date();
+  const safeDate = Number.isFinite(dateObj.getTime()) ? dateObj : new Date();
+  const dayLabel = safeDate.toLocaleDateString("en-IN", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: "Asia/Kolkata",
+  });
+  const appliedText = round2(Math.max(0, input.appliedAmount)).toFixed(2);
+  const ref = input.bookingNumber ? ` (${input.bookingNumber})` : "";
+  return `Remaining from ${dayLabel} after ₹${appliedText}${ref}`;
+}
