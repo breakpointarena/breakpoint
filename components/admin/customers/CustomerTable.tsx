@@ -266,8 +266,12 @@ export function CustomerTable({
                 <Card key={row.id} className="rounded-2xl border-zinc-800/80 bg-zinc-950/70 p-4 shadow-none">
                   <div className="flex items-start justify-between gap-3">
                     <div className="flex min-w-0 items-start gap-3">
-                      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-zinc-800 bg-zinc-900 text-primary">
-                        <User className="h-4 w-4" />
+                      <div className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-zinc-900 text-primary">
+                        {row.photo_url ? (
+                          <img src={row.photo_url} alt={row.name} className="h-full w-full object-cover" />
+                        ) : (
+                          <User className="h-4 w-4" />
+                        )}
                       </div>
                       <div className="min-w-0">
                         <h3 className="break-words text-sm font-black text-white">{row.name}</h3>
@@ -387,8 +391,12 @@ export function CustomerTable({
                   {/* flex lives on an inner div: `display:flex` on a <td> drops it out of the
                       table's column layout, so it stops honouring the fixed column width */}
                   <div className="flex items-start gap-3 min-w-0">
-                    <div className="h-9 w-9 rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-muted-content group-hover:border-primary/50 group-hover:bg-primary/5 transition-all duration-200 shadow-inner flex-shrink-0">
-                      <User className="h-4 w-4 text-primary transition-colors" />
+                    <div className="h-9 w-9 overflow-hidden rounded-xl bg-zinc-900 border border-zinc-800 flex items-center justify-center text-muted-content group-hover:border-primary/50 group-hover:bg-primary/5 transition-all duration-200 shadow-inner flex-shrink-0">
+                      {row.photo_url ? (
+                        <img src={row.photo_url} alt={row.name} className="h-full w-full object-cover" />
+                      ) : (
+                        <User className="h-4 w-4 text-primary transition-colors" />
+                      )}
                     </div>
                     <div className="min-w-0 space-y-1">
                       <p
