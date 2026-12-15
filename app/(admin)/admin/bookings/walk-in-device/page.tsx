@@ -10,7 +10,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
   ArrowLeft,
+  CalendarDays,
+  Check,
   ChevronRight,
+  Info,
+  Gamepad2,
+  Hourglass,
+  Layers3,
   Loader2,
   Users,
   Plus,
@@ -22,7 +28,13 @@ import {
   RefreshCw,
   Cake,
   Clock,
-  AlertCircle
+  Trophy,
+  PersonStanding,
+  CheckCircle2,
+  AlertCircle,
+  LayoutGrid,
+  List,
+  Zap
 } from "lucide-react";
 import { getDeviceTypesWithAvailability } from "@/app/(customer)/booking/actions";
 import { toast } from "sonner";
@@ -100,6 +112,11 @@ export default function WalkInBookingPage() {
   }>>>({});
   const [selectedWalkInStationId, setSelectedWalkInStationId] = useState("");
   const [loadingWalkInStations, setLoadingWalkInStations] = useState(false);
+  const [deviceViewMode, setDeviceViewMode] = useState<"grid" | "list">("grid");
+  const [pendingDeviceSelection, setPendingDeviceSelection] = useState<{
+    deviceType: any;
+    stationId?: string;
+  } | null>(null);
 
   // Slot selection
   const [selectedDate, setSelectedDate] = useState<Date>(new Date());
@@ -1000,700 +1017,899 @@ export default function WalkInBookingPage() {
     return duration?.label || "";
   }, [selectedDuration, allDurations]);
 
+  const modalSteps = mode === "session"
+    ? [
+        { num: 1, label: "Device" },
+        { num: 3, label: "Customer" },
+        { num: 4, label: "Confirm" }
+      ]
+    : [
+        { num: 1, label: "Device" },
+        { num: 2, label: "Slot" },
+        { num: 3, label: "Customer" },
+        { num: 4, label: "Confirm" }
+      ];
+
   return (
     <div className="min-h-screen bg-[var(--background)] text-white p-4 md:p-8">
-      <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="flex items-center justify-between mb-8">
-          <div className="flex items-center gap-4">
-            <Button
-              size="sm"
-              onClick={() => {
-                if (step === 4) {
-                  setStep(3);
-                } else if (step === 3 && mode === "session") {
-                  setStep(1); // There is no slot step in a walk-in session.
-                } else if (step > 1) {
-                  setStep(step - 1);
-                } else {
-                  router.push("/admin/bookings");
-                }
-              }}
-              className="bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black"
-            >
-              <ArrowLeft className="h-4 w-4 mr-2" />
-              {step > 1 ? "Back" : "Cancel"}
-            </Button>
-            <h1 className="text-2xl font-black uppercase tracking-tight">
-              {mode === "session" ? "New Walk-In" : "Advance Counter Booking"}
-            </h1>
-          </div>
-        </div>
+      <div className="max-w-6xl mx-auto space-y-5">
+        {/* Top Bar: Cancel / Back + Progress Stepper */}
+        <div className="relative flex flex-wrap items-center justify-between gap-4">
+          <Button
+            size="sm"
+            onClick={() => {
+              if (step === 4) {
+                setStep(3);
+              } else if (step === 3 && mode === "session") {
+                setStep(1);
+              } else if (step > 1) {
+                setStep(step - 1);
+              } else {
+                router.push("/admin/bookings");
+              }
+            }}
+            className="bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black"
+          >
+            <ArrowLeft className="h-4 w-4 mr-2" />
+            {step > 1 ? "Back" : "Cancel"}
+          </Button>
 
-        {/* What kind of booking this is. Only offered on the first step: once a
-            device is chosen the two flows diverge, and switching underneath would
-            leave half-entered times behind. */}
-        {step === 1 && (
-          <div className="mb-8 max-w-2xl mx-auto">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {([
-                {
-                  value: "session" as const,
-                  title: "Walk-in now",
-                  detail: "No times chosen. The customer is checked in when they arrive and billed for the time they actually play."
-                },
-                {
-                  value: "advance" as const,
-                  title: "Advance booking",
-                  detail: "A fixed slot later today or this week. Date, start time and duration are chosen now, and the price is known up front."
-                }
-              ]).map((option) => {
-                const isSelected = mode === option.value;
-                return (
-                  <button
-                    key={option.value}
-                    type="button"
-                    onClick={() => setMode(option.value)}
-                    className={`text-left p-4 rounded-xl border-2 transition-all ${isSelected
-                      ? "border-primary bg-primary/5"
-                      : "border-zinc-900 bg-[var(--surface)] hover:border-zinc-700"
+          <div className="flex flex-1 items-center justify-center gap-2 select-none sm:absolute sm:left-1/2 sm:w-max sm:-translate-x-1/2 sm:gap-3">
+            {modalSteps.map((s, idx) => {
+              const isCompleted = step > s.num;
+              const isActive = step === s.num;
+              return (
+                <div key={s.num} className="flex items-center gap-2 sm:gap-3">
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`grid h-7 w-7 shrink-0 place-items-center rounded-full text-xs font-black transition-colors ${
+                        isCompleted || isActive
+                          ? "bg-primary text-black"
+                          : "border border-zinc-700 bg-[#151619] text-zinc-400"
                       }`}
-                  >
-                    <p className={`text-sm font-black uppercase tracking-wide ${isSelected ? "text-primary" : "text-white"}`}>
-                      {option.title}
-                    </p>
-                    <p className="text-xs text-muted-content mt-1 leading-relaxed">{option.detail}</p>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        )}
-
-        {/* Progress Steps HUD Track */}
-        <div className="flex items-center justify-between mb-8 max-w-2xl mx-auto select-none">
-          {(mode === "session"
-            ? [
-                { num: 1, label: "Device" },
-                { num: 3, label: "Customer" },
-                { num: 4, label: "Confirm" }
-              ]
-            : [
-                { num: 1, label: "Device" },
-                { num: 2, label: "Slot" },
-                { num: 3, label: "Customer" },
-                { num: 4, label: "Confirm" }
-              ]
-          ).map((s, idx, steps) => (
-            <div key={s.num} className="flex items-center flex-1">
-              <div className="flex flex-col items-center gap-1 flex-1">
-                <div
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-xs font-black ${step >= s.num
-                    ? "bg-primary text-black"
-                    : "bg-zinc-900 text-muted-content border border-zinc-800"
-                    }`}
-                >
-                  {s.num}
+                    >
+                      {isCompleted ? <Check className="h-3.5 w-3.5 stroke-[3]" /> : idx + 1}
+                    </span>
+                    <span
+                      className={`text-xs font-bold sm:text-sm ${
+                        isActive ? "text-primary" : isCompleted ? "text-zinc-200" : "text-zinc-500"
+                      }`}
+                    >
+                      {s.label}
+                    </span>
+                  </div>
+                  {idx < modalSteps.length - 1 && (
+                    <span className={`h-px w-6 sm:w-10 ${step > s.num ? "bg-primary" : "bg-zinc-800"}`} />
+                  )}
                 </div>
-                <span className={`text-[11px] font-black uppercase tracking-wider ${step >= s.num ? "text-primary" : "text-muted-content"
-                  }`}>
-                  {s.label}
-                </span>
-              </div>
-              {idx < steps.length - 1 && (
-                <div className={`h-0.5 flex-1 mx-2 ${step > s.num ? "bg-primary" : "bg-zinc-900"}`} />
-              )}
-            </div>
-          ))}
+              );
+            })}
+          </div>
         </div>
 
-        {/* Step 1: Device Selection */}
-        {step === 1 && (
-          <div className="space-y-6">
-            <h2 className="text-xl font-black uppercase text-muted-content">Select Device Type</h2>
-            {loadingDevices ? (
-              <div className="flex items-center justify-center h-64">
-                <BreakpointLoader size="lg" />
-              </div>
-            ) : deviceLoadError ? (
-              <div className="rounded-lg border border-red-500/30 bg-red-500/5 p-6 text-center">
-                <p className="font-bold text-red-400">Could not load device types</p>
-                <p className="mt-2 text-sm text-muted-content">{deviceLoadError}</p>
-                <Button type="button" variant="outline" className="mt-4" onClick={loadDeviceTypes}>
-                  <RefreshCw className="mr-2 h-4 w-4" /> Try again
-                </Button>
-              </div>
-            ) : deviceTypes.length === 0 ? (
-              <div className="rounded-lg border border-zinc-800 bg-[var(--surface)] p-6 text-center">
-                <p className="font-bold text-muted-content">No active device types available</p>
-                <p className="mt-2 text-sm text-muted-content">Activate a device type in Device Configuration, then try again.</p>
-                <Button type="button" variant="outline" className="mt-4" onClick={loadDeviceTypes}>
-                  <RefreshCw className="mr-2 h-4 w-4" /> Refresh
-                </Button>
-              </div>
-            ) : (
-              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                {[...deviceTypes]
-                  .sort((a, b) => String(a.display_name || a.name || "").localeCompare(
-                    String(b.display_name || b.name || ""),
-                    undefined,
-                    { sensitivity: "base", numeric: true }
-                  ))
-                  .map((deviceType) => {
-                  const bookingNow = mode === "session";
-                  /**
-                   * How many of these the customer can actually have, which is a
-                   * different question in each mode.
-                   *
-                   * Seating somebody now needs a station free now. An Advance
-                   * Counter Booking is for a window later on, where a station in
-                   * use this minute is as available as any other - so counting
-                   * the busy one out showed "0 AVAILABLE" in red for a device
-                   * type the floor has all evening to honour, and the desk read
-                   * it as "this cannot be booked". Which station is free at the
-                   * hour they choose is the slot picker's question on the next
-                   * step.
-                   */
-                  const availableCount = bookingNow
-                    ? deviceType.available_devices_count || 0
-                    : deviceType.total_devices_count ?? deviceType.available_devices_count ?? 0;
-                  const isAvailable = availableCount > 0;
-                  const canPick = isAvailable || !bookingNow;
-
-                  if (requiresIndividualStationSelection(deviceType.name)) {
-                    const typeStations = stationsByType[deviceType.id] || [];
-                    return (
-                      <Fragment key={`stations-${deviceType.id}`}>
-                        {loadingWalkInStations ? (
-                          <Card className="border border-zinc-800 bg-[var(--surface)] p-4 text-sm text-muted-content">
-                            Loading {deviceType.display_name} stations…
-                          </Card>
-                        ) : typeStations.length === 0 ? (
-                          <Card className="border border-zinc-800 bg-[var(--surface)] p-4 text-sm text-muted-content">
-                            No {deviceType.display_name} stations are configured.
-                          </Card>
-                        ) : typeStations.map((station) => {
-                          const stationCanPick = bookingNow ? !station.isOccupied : true;
-                          return (
-                            <Card
-                              key={station.id}
-                              className={`bg-[var(--surface)] border p-4 transition-all ${stationCanPick
-                                ? "cursor-pointer border-zinc-900 hover:border-primary"
-                                : "cursor-not-allowed border-zinc-900 opacity-50"
-                                }`}
-                              onClick={() => stationCanPick && handleSelectDeviceType(deviceType, station.id)}
-                            >
-                              <div className="space-y-3">
-                                <div className="flex justify-between items-start gap-2">
-                                  <div>
-                                    <h3 className="font-black text-sm uppercase">
-                                      {stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number)}
-                                    </h3>
-                                  </div>
-                                  <span className={`rounded px-2 py-1 text-xs font-black ${
-                                    bookingNow
-                                      ? stationCanPick
-                                        ? "bg-green-500/10 text-green-400"
-                                        : "bg-red-500/10 text-red-400"
-                                      : station.isOccupied
-                                        ? "bg-amber-500/10 text-amber-400"
-                                        : "bg-green-500/10 text-green-400"
-                                  }`}>
-                                    {bookingNow
-                                      ? (station.isOccupied ? "IN USE" : "SELECT")
-                                      : (station.isOccupied ? "IN USE NOW" : "AVAILABLE")}
-                                  </span>
-                                </div>
-                                <div className="flex justify-between items-center">
-                                  <span className="text-lg font-black text-primary">₹{Number(deviceType.regular_hourly_rate)}</span>
-                                  <span className="text-xs text-muted-content">/hour</span>
-                                </div>
-                              </div>
-                            </Card>
-                          );
-                        })}
-                      </Fragment>
-                    );
-                  }
-
-                  return (
-                    <Card
-                      key={deviceType.id}
-                      className={`bg-[var(--surface)] border p-4 cursor-pointer transition-all ${canPick
-                        ? "border-zinc-900 hover:border-primary"
-                        : "border-zinc-900 opacity-50 cursor-not-allowed"
-                        }`}
-                      onClick={() => canPick && handleSelectDeviceType(deviceType)}
-                    >
-                      <div className="space-y-3">
-                        <div className="flex justify-between items-start">
-                          <div>
-                            <h3 className="font-black text-sm uppercase">{deviceType.display_name}</h3>
-                            <p className="text-label flex items-center gap-1 mt-1">
-                              <Users className="h-3 w-3" />
-                              {deviceType.included_players} included • Max {deviceType.max_players}
-                            </p>
-                          </div>
-                          <span className={`text-xs font-black px-2 py-1 rounded ${isAvailable ? "bg-green-500/10 text-green-400" : "bg-red-500/10 text-red-400"
-                            }`}>
-                            {availableCount} AVAILABLE
-                          </span>
-                        </div>
-                        <div className="flex justify-between items-center">
-                          <span className="text-lg font-black text-primary">₹{Number(deviceType.regular_hourly_rate)}</span>
-                          <span className="text-xs text-muted-content">/hour</span>
-                        </div>
-                      </div>
-                    </Card>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Step 2: Slot Selection */}
-        {step === 2 && selectedDeviceType && (
-          <div className="space-y-6">
-            <div>
-              <h2 className="text-xl font-black uppercase text-muted-content">Select Date & Time</h2>
-              <p className="text-sm text-muted-content mt-1">
-                Selected Device: <span className="text-white font-bold">{selectedDeviceType.display_name}</span>
-                {requiresIndividualStationSelection(selectedDeviceType.name) && selectedWalkInStationId && (
-                  <> · <span className="text-primary font-bold">
-                    {(stationsByType[selectedDeviceType.id] || []).find((station) => station.id === selectedWalkInStationId)?.station_number}
-                  </span></>
-                )}
-              </p>
-            </div>
-
-            {/* Date Selection - today + next 6 days */}
-            <div className="space-y-3">
-              <h3 className="text-xs font-black text-secondary-content uppercase tracking-widest pl-1">📅 Select Date</h3>
-              <DateSelector selected={selectedDate} onSelect={setSelectedDate} />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
-              {/* Duration Selection */}
-              <div className="space-y-3">
-                <h3 className="text-xs font-black text-secondary-content uppercase tracking-widest pl-1">⏱️ Duration</h3>
-                <div className="space-y-1.5 max-h-96 overflow-y-auto pr-1">
-                  {filteredDurations.map((duration) => {
-                    const isSelected = selectedDuration === duration.value;
-                    const price = calculatePrice(hourlyRateForPlayerCount(selectedDeviceType.name, Number(selectedDeviceType.regular_hourly_rate) || 0, selectedDeviceType.single_player_hourly_rate, playerCount), duration.value);
-                    return (
-                      <button
-                        key={duration.value}
-                        onClick={() => setSelectedDuration(duration.value)}
-                        className={`w-full p-3 border text-left rounded-xl transition-all duration-300 ${isSelected
-                          ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
-                          : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
-                          }`}
-                      >
-                        <div className="flex justify-between items-center">
-                          <span className="text-sm font-bold">{duration.label}</span>
-                          <span className={`text-xs font-black ${isSelected ? "text-black" : "text-primary"}`}>
-                            ₹{price}
-                          </span>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Start Time Selection */}
-              <div className="space-y-3">
-                <h3 className="text-xs font-black text-secondary-content uppercase tracking-widest pl-1">🕒 Start Time</h3>
-                {loadingSlots ? (
-                  <div className="h-96 flex flex-col items-center justify-center">
-                    <BreakpointLoader size="md" text="Checking availability..." />
-                  </div>
-                ) : availableStartTimesForDate.length === 0 ? (
-                  <div className="h-96 flex flex-col items-center justify-center gap-2 text-center px-4">
-                    <Clock className="h-8 w-8 text-zinc-700" />
-                    <p className="text-sm text-muted-content font-bold">No time slots available</p>
-                    <p className="text-xs text-muted-content">Try selecting a different date or duration</p>
-                  </div>
-                ) : (
-                  <div
-                    className="space-y-1.5 max-h-96 overflow-y-auto pr-1"
-                    onMouseLeave={() => setHoveredStartTime(null)}
-                  >
-                    {availableStartTimesForDate.map((time) => {
-                      const isAvailable = availableStartTimes.has(time);
-                      const isHalfHourFree = availableHalfHourTimes.has(time);
-                      const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
-                      const isHoveredRange = !isSelected && hoveredStartTime
-                        ? isTimeSlotWithinRange(time, hoveredStartTime, selectedDuration)
-                        : false;
-
-                      // Check if this slot has happy hour
-                      const happyHourCheck = checkSlotHasHappyHour(time);
-                      const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
-
+        {step !== 4 && (
+          <div className="flex flex-col overflow-hidden rounded-2xl border border-zinc-800 bg-[#0d0e10] text-white">
+            <div className="space-y-5 px-5 py-5 sm:px-7 sm:py-6">
+                {/* Mode Toggle on Step 1 */}
+                {step === 1 && (
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    {([
+                      {
+                        value: "session" as const,
+                        icon: Zap,
+                        title: "Walk-In Now",
+                        detail: "No time slot needed. The customer is checked in now and billed based on actual play time."
+                      },
+                      {
+                        value: "advance" as const,
+                        icon: CalendarDays,
+                        title: "Advance Booking",
+                        detail: "Book a slot for later. Choose a date, time and duration, and the price is known upfront."
+                      }
+                    ]).map((option) => {
+                      const isSelected = mode === option.value;
+                      const IconComp = option.icon;
                       return (
                         <button
-                          key={time}
-                          disabled={!isAvailable}
-                          onMouseEnter={() => {
-                            if (isAvailable) setHoveredStartTime(time);
-                            else setHoveredStartTime(null);
-                          }}
+                          key={option.value}
+                          type="button"
                           onClick={() => {
-                            setSelectedStartTime(time);
-                            setTimeout(() => {
-                              proceedButtonRef.current?.scrollIntoView({
-                                behavior: "smooth",
-                                block: "end"
-                              });
-                            }, 100);
+                            setMode(option.value);
+                            setPendingDeviceSelection(null);
                           }}
-                          className={`w-full p-3 border text-left rounded-xl transition-all duration-300 text-sm font-bold ${isSelected
-                            ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
-                            : isHoveredRange
-                              ? "bg-primary/15 border-primary/70 text-primary shadow-[0_0_15px_rgba(255,193,7,0.2)]"
-                              : !isAvailable
-                                ? isHalfHourFree
-                                  ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-400 cursor-not-allowed"
-                                  : "bg-zinc-950/20 border-zinc-950 text-zinc-700 cursor-not-allowed"
-                                : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
-                            }`}
+                          className={`flex items-start gap-3.5 rounded-xl border-2 p-4 text-left transition-all ${
+                            isSelected
+                              ? "border-primary bg-primary/[0.07] shadow-[0_0_24px_rgba(245,184,0,0.12)]"
+                              : "border-zinc-800 bg-[#141518] hover:border-zinc-700"
+                          }`}
                         >
-                          <div className="flex items-center justify-between gap-2">
-                            <span>{time} - {calculateEndTime(time, 30)}</span>
-                            <div className="flex items-center gap-2">
-                              {isAvailable && fullEndTime && !isSelected && (
-                                <span className="text-[11px] font-bold text-zinc-400">
-                                  → {fullEndTime}
-                                </span>
-                              )}
-                              {!isAvailable && !isSelected && (
-                                <span className={`text-[10px] uppercase tracking-wider font-bold ${isHalfHourFree ? "text-zinc-500" : "text-zinc-700"}`}>
-                                  {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
-                                </span>
-                              )}
-                              {happyHourCheck.hasHappyHour && !isSelected && (
-                                <span className="text-xs bg-yellow-400/20 text-yellow-400 px-2 py-0.5 rounded-full border border-yellow-400/30 font-black">
-                                  {happyHourCheck.discount}% OFF
-                                </span>
-                              )}
-                            </div>
+                          <span className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl border ${
+                            isSelected ? "border-primary/40 bg-primary/15 text-primary" : "border-zinc-800 bg-[#0d0e10] text-zinc-400"
+                          }`}>
+                            <IconComp className="h-5 w-5" />
+                          </span>
+                          <div className="min-w-0 flex-1">
+                            <p className={`text-sm font-black tracking-tight ${isSelected ? "text-primary" : "text-white"}`}>
+                              {option.title}
+                            </p>
+                            <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">{option.detail}</p>
                           </div>
+                          {isSelected && (
+                            <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-primary text-black">
+                              <Check className="h-3.5 w-3.5 stroke-[3]" />
+                            </span>
+                          )}
                         </button>
                       );
                     })}
                   </div>
                 )}
-              </div>
-            </div>
 
-            <div ref={proceedButtonRef} className="flex flex-col items-end mt-8 gap-2">
-              {!selectedStartTime && (
-                <p className="text-xs font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 p-2.5 rounded-xl max-w-sm text-right">
-                  ⚠️ Please select a start time to proceed.
-                </p>
-              )}
-              <Button
-                disabled={!selectedDate || !selectedStartTime || loadingSlots}
-                onClick={() => {
-                  setStep(3);
-                  setShowFullRegistrationFields(false);
-                }}
-                className="px-8 bg-primary hover:bg-primary-hover text-black font-black uppercase text-xs h-12 rounded-xl flex items-center justify-center gap-1.5 shadow-xl transition-all active:scale-[0.99]"
-              >
-                Proceed to Customer Details <ChevronRight className="h-4 w-4 stroke-[3]" />
-              </Button>
-            </div>
-          </div>
-        )}
-
-        {/* Step 3: Progressive Customer Profile Form */}
-        {step === 3 && selectedDeviceType && (mode === "session" || selectedStartTime) && (
-          <div className="space-y-6 max-w-xl mx-auto">
-
-            {/* Phase 1: Primary Mobile Verification */}
-            {!showFullRegistrationFields ? (
-              <Card className="bg-[var(--surface)] border border-zinc-900 p-6 space-y-6 rounded-2xl shadow-2xl animate-in fade-in duration-200">
-                <div className="border-b border-zinc-900 pb-4 space-y-1">
-                  <h3 className="text-lg font-black uppercase text-white tracking-tight">WALK-IN PROFILE IDENTIFICATION</h3>
-                  <p className="text-xs text-secondary-content font-medium">Find the customer by name, or verify their mobile number, to load their profile automatically.</p>
-                </div>
-
-                {/*
-                  * Deliberately outside the form below.
-                  *
-                  * Inside it, an Enter with no row highlighted would submit the
-                  * phone lookup - so searching for a name and pressing Enter
-                  * would run a lookup on whatever was in the *other* field.
-                  * Out here Enter has nothing to submit, and the hook handles
-                  * the case where a row is highlighted.
-                  */}
-                <div className="space-y-2">
-                  <Label htmlFor="name-search" className="text-xs font-black text-muted-content uppercase tracking-wider flex items-center gap-1.5">
-                    <User className="h-3.5 w-3.5 text-muted-content" /> Find by name
-                    <span className="text-[10px] font-bold text-zinc-700 normal-case tracking-normal">for customers who have been before</span>
-                  </Label>
-                  <Input
-                    id="name-search"
-                    type="text"
-                    placeholder={`Type ${CUSTOMER_NAME_MIN_CHARS} letters or more`}
-                    value={nameSearch}
-                    onChange={(e) => setNameSearch(e.target.value)}
-                    {...nameSuggestions.inputProps}
-                    className="bg-[var(--background)] border-zinc-900 h-12 px-3 text-sm text-white focus-visible:ring-primary rounded-xl"
-                  />
-
-                  <CustomerSuggestions state={nameSuggestions} typedName={nameSearch} />
-                </div>
-
-                <div className="flex items-center gap-3 select-none">
-                  <span className="h-px flex-1 bg-zinc-900" />
-                  <span className="text-[10px] font-black uppercase tracking-widest text-zinc-700">or use the number</span>
-                  <span className="h-px flex-1 bg-zinc-900" />
-                </div>
-
-                <form onSubmit={handleCustomerPhoneLookup} className="space-y-4">
-                  <div className="space-y-2">
-                    <Label htmlFor="phone" className="text-xs font-black text-muted-content uppercase tracking-wider flex items-center gap-1.5">
-                      <Phone className="h-3.5 w-3.5 text-muted-content" /> Mobile Number <span className="text-red-500">*</span>
-                    </Label>
-                    <div className="relative">
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-black text-muted-content border-r border-zinc-900 pr-2">+91</span>
-                      <Input
-                        id="phone"
-                        type="tel"
-                        required
-                        maxLength={10}
-                        placeholder="Enter 10-digit number"
-                        value={customerPhone}
-                        onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, ""))}
-                        {...phoneSuggestions.inputProps}
-                        className="bg-[var(--background)] border-zinc-900 h-12 pl-12 text-sm text-white font-mono tracking-wider focus-visible:ring-primary rounded-xl"
-                      />
-
+                {/* Step 1: Device Selection */}
+                {step === 1 && (
+                  <div className="space-y-4">
+                    <div className="flex items-center justify-between gap-3">
+                      <h2 className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                        <Layers3 className="h-4 w-4 text-primary" />
+                        Select Device Type
+                      </h2>
+                      <div className="inline-flex items-center gap-1 rounded-lg border border-zinc-800 bg-[#141518] p-1">
+                        <button
+                          type="button"
+                          aria-label="Grid view"
+                          onClick={() => setDeviceViewMode("grid")}
+                          className={`grid h-7 w-7 place-items-center rounded-md transition-colors ${
+                            deviceViewMode === "grid" ? "bg-primary text-black" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          <LayoutGrid className="h-4 w-4" />
+                        </button>
+                        <button
+                          type="button"
+                          aria-label="List view"
+                          onClick={() => setDeviceViewMode("list")}
+                          className={`grid h-7 w-7 place-items-center rounded-md transition-colors ${
+                            deviceViewMode === "list" ? "bg-primary text-black" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          <List className="h-4 w-4" />
+                        </button>
+                      </div>
                     </div>
 
-                    <CustomerSuggestions state={phoneSuggestions} typedPhone={customerPhone} />
-                  </div>
+                    {loadingDevices ? (
+                      <div className="flex h-64 items-center justify-center">
+                        <BreakpointLoader size="lg" />
+                      </div>
+                    ) : deviceLoadError ? (
+                      <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-6 text-center">
+                        <p className="font-bold text-red-400">Could not load device types</p>
+                        <p className="mt-2 text-sm text-muted-content">{deviceLoadError}</p>
+                        <Button type="button" variant="outline" className="mt-4" onClick={loadDeviceTypes}>
+                          <RefreshCw className="mr-2 h-4 w-4" /> Try again
+                        </Button>
+                      </div>
+                    ) : deviceTypes.length === 0 ? (
+                      <div className="rounded-xl border border-zinc-800 bg-[#151619] p-6 text-center">
+                        <p className="font-bold text-muted-content">No active device types available</p>
+                        <p className="mt-2 text-sm text-muted-content">Activate a device type in Device Configuration, then try again.</p>
+                        <Button type="button" variant="outline" className="mt-4" onClick={loadDeviceTypes}>
+                          <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className={deviceViewMode === "grid" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" : "space-y-2.5"}>
+                        {[...deviceTypes]
+                          .sort((a, b) => String(a.display_name || a.name || "").localeCompare(
+                            String(b.display_name || b.name || ""),
+                            undefined,
+                            { sensitivity: "base", numeric: true }
+                          ))
+                          .map((deviceType) => {
+                            const bookingNow = mode === "session";
+                            const availableCount = bookingNow
+                              ? deviceType.available_devices_count || 0
+                              : deviceType.total_devices_count ?? deviceType.available_devices_count ?? 0;
+                            const isAvailable = availableCount > 0;
+                            const canPick = isAvailable || !bookingNow;
+                            const isSnookerOrPool = /(snooker|pool)/i.test(String(deviceType.name || deviceType.display_name || ""));
 
-                  <Button type="submit" disabled={checkingProfile || !phoneComplete} className="w-full bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-12 rounded-xl flex items-center justify-center gap-1.5 shadow-xl disabled:opacity-50 disabled:pointer-events-none">
-                    {checkingProfile ? <Loader2 className="h-4 w-4 animate-spin text-black" /> : "VERIFY CUSTOMER PROFILE"} <ChevronRight className="h-4 w-4 stroke-[3]" />
-                  </Button>
-                </form>
+                            const renderThumbnail = () => (
+                              <div className="flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-zinc-800 bg-[#0d0e10]">
+                                {deviceType.image_url ? (
+                                  <img src={deviceType.image_url} alt={deviceType.display_name} className="h-full w-full object-cover" />
+                                ) : isSnookerOrPool ? (
+                                  <img src="/snooker-accessory-icon.png" alt="" className="h-8 w-8 object-contain" />
+                                ) : (
+                                  <Gamepad2 className="h-6 w-6 text-primary/80" />
+                                )}
+                              </div>
+                            );
 
-                <div className="pt-2 flex gap-2 items-center text-xs text-muted-content justify-center border-t border-zinc-950">
-                  <ShieldCheck className="h-4 w-4 text-zinc-700" /><span>Instant index lookup map layers running safely.</span>
-                </div>
-              </Card>
-            ) : (
-              /* Phase 2: Supplemental Registration Form (Triggered for new entries) */
-              <Card className="bg-[var(--surface)] border border-zinc-900 p-6 space-y-6 rounded-2xl shadow-2xl animate-in zoom-in-95 duration-200">
-                <div className="border-b border-zinc-900 pb-4 space-y-1">
-                  <h3 className="text-lg font-black uppercase text-white tracking-tight">WALK-IN ACCOUNT SIGNUP</h3>
-                  <p className="text-xs text-secondary-content font-medium">Please generate contact tokens to instantiate profile logs.</p>
-                </div>
+                            if (requiresIndividualStationSelection(deviceType.name)) {
+                              const typeStations = [...(stationsByType[deviceType.id] || [])].sort((a, b) =>
+                                stationDisplayLabel(deviceType.name, deviceType.display_name, a.station_number).localeCompare(
+                                  stationDisplayLabel(deviceType.name, deviceType.display_name, b.station_number),
+                                  undefined,
+                                  { sensitivity: "base", numeric: true }
+                                )
+                              );
+                              return (
+                                <Fragment key={`stations-${deviceType.id}`}>
+                                  {loadingWalkInStations ? (
+                                    <div className="rounded-xl border border-zinc-800 bg-[#151619] p-4 text-sm text-zinc-400">
+                                      Loading {deviceType.display_name} stations…
+                                    </div>
+                                  ) : typeStations.length === 0 ? (
+                                    <div className="rounded-xl border border-zinc-800 bg-[#151619] p-4 text-sm text-zinc-400">
+                                      No {deviceType.display_name} stations are configured.
+                                    </div>
+                                  ) : typeStations.map((station) => {
+                                    const stationCanPick = bookingNow ? !station.isOccupied : true;
+                                    const isSelected =
+                                      (pendingDeviceSelection?.deviceType?.id === deviceType.id && pendingDeviceSelection?.stationId === station.id) ||
+                                      (!pendingDeviceSelection && selectedDeviceType?.id === deviceType.id && selectedWalkInStationId === station.id);
+                                    return (
+                                      <button
+                                        key={station.id}
+                                        type="button"
+                                        disabled={!stationCanPick}
+                                        onClick={() => stationCanPick && setPendingDeviceSelection({ deviceType, stationId: station.id })}
+                                        onDoubleClick={() => stationCanPick && handleSelectDeviceType(deviceType, station.id)}
+                                        className={`flex w-full items-center gap-3.5 rounded-xl border p-3.5 text-left transition-all ${
+                                          !stationCanPick
+                                            ? "cursor-not-allowed border-zinc-800/60 bg-[#121316] opacity-45"
+                                            : isSelected
+                                              ? "border-primary bg-primary/[0.07] shadow-[0_0_20px_rgba(245,184,0,0.12)]"
+                                              : "border-zinc-800 bg-[#151619] hover:border-zinc-600"
+                                        }`}
+                                      >
+                                        {renderThumbnail()}
+                                        <div className="min-w-0 flex-1">
+                                          <div className="flex items-start justify-between gap-2">
+                                            <p className="truncate text-sm font-black text-white">
+                                              {stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number)}
+                                            </p>
+                                            <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
+                                              isSelected ? "border-primary bg-primary text-black" : "border-zinc-600"
+                                            }`}>
+                                              {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                                            </span>
+                                          </div>
+                                          <div className="mt-1 flex flex-wrap items-center gap-2">
+                                            <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                                              stationCanPick
+                                                ? "bg-emerald-500/15 text-emerald-300"
+                                                : "bg-red-500/15 text-red-400"
+                                            }`}>
+                                              {bookingNow ? (station.isOccupied ? "In Use" : "1 Available") : (station.isOccupied ? "In Use Now" : "Available")}
+                                            </span>
+                                          </div>
+                                          <p className="mt-1.5 text-xs text-zinc-400">
+                                            <span className="text-base font-black text-primary">₹{Number(deviceType.regular_hourly_rate)}</span> / hour
+                                          </p>
+                                        </div>
+                                      </button>
+                                    );
+                                  })}
+                                </Fragment>
+                              );
+                            }
 
-                <div className="bg-[var(--background)] p-3.5 border border-zinc-900 rounded-xl flex items-center justify-between gap-4 text-xs select-none">
-                  <div className="space-y-0.5">
-                    <span className="text-[11px] font-black text-muted-content uppercase tracking-widest block">Customer Phone Number:</span>
-                    <span className="text-primary font-mono font-black tracking-wider">+91 {customerPhone}</span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowFullRegistrationFields(false);
-                      setActiveSubscription(null);
-                    }}
-                    className="px-3 h-8 bg-zinc-900 hover:bg-zinc-800 border border-zinc-800 text-xs font-black uppercase text-muted-content hover:text-primary rounded-lg tracking-wider flex items-center gap-1.5 transition-colors"
-                  >
-                    <RefreshCw className="h-3 w-3" /> Change Number
-                  </button>
-                </div>
+                            const isSelected =
+                              (pendingDeviceSelection?.deviceType?.id === deviceType.id && !pendingDeviceSelection?.stationId) ||
+                              (!pendingDeviceSelection && selectedDeviceType?.id === deviceType.id && !selectedWalkInStationId);
 
-                {/* noValidate so these messages are the only ones staff see - the
-                    browser's own bubbles would fire first on the required fields
-                    and say less. */}
-                <form onSubmit={handleManualRegistrationSubmit} className="space-y-4" noValidate>
-                  <div className="space-y-2">
-                    <Label htmlFor="name" className="text-xs font-black text-muted-content uppercase tracking-wider flex items-center gap-1.5">
-                      <User className="h-3.5 w-3.5 text-muted-content" /> Customer Name *
-                    </Label>
-                    <Input
-                      id="name"
-                      required
-                      type="text"
-                      value={customerName}
-                      onChange={(e) => setCustomerName(e.target.value)}
-                      placeholder="Enter customer's full name"
-                      aria-invalid={!!nameError}
-                      aria-describedby={nameError ? "name-error" : undefined}
-                      className={`bg-[var(--background)] h-12 text-sm text-white focus-visible:ring-primary rounded-xl ${nameError ? "border-red-500/70" : "border-zinc-900"}`}
-                    />
-                    {nameError && (
-                      <p id="name-error" className="text-xs font-bold text-red-400">{nameError}</p>
+                            return (
+                              <button
+                                key={deviceType.id}
+                                type="button"
+                                disabled={!canPick}
+                                onClick={() => canPick && setPendingDeviceSelection({ deviceType })}
+                                onDoubleClick={() => canPick && handleSelectDeviceType(deviceType)}
+                                className={`flex w-full items-center gap-3.5 rounded-xl border p-3.5 text-left transition-all ${
+                                  !canPick
+                                    ? "cursor-not-allowed border-zinc-800/60 bg-[#121316] opacity-45"
+                                    : isSelected
+                                      ? "border-primary bg-primary/[0.07] shadow-[0_0_20px_rgba(245,184,0,0.12)]"
+                                      : "border-zinc-800 bg-[#151619] hover:border-zinc-600"
+                                }`}
+                              >
+                                {renderThumbnail()}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-start justify-between gap-2">
+                                    <p className="truncate text-sm font-black text-white">{deviceType.display_name}</p>
+                                    <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
+                                      isSelected ? "border-primary bg-primary text-black" : "border-zinc-600"
+                                    }`}>
+                                      {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                                    </span>
+                                  </div>
+                                  <p className="mt-0.5 flex items-center gap-1 text-[11px] text-zinc-400">
+                                    <Users className="h-3 w-3" />
+                                    {deviceType.included_players} Included · Max {deviceType.max_players}
+                                  </p>
+                                  <div className="mt-1 flex items-center justify-between gap-2">
+                                    <span className={`inline-flex rounded-full px-2 py-0.5 text-[10px] font-black uppercase ${
+                                      isAvailable ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-400"
+                                    }`}>
+                                      {availableCount} Available
+                                    </span>
+                                  </div>
+                                  <p className="mt-1 text-xs text-zinc-400">
+                                    <span className="text-base font-black text-primary">₹{Number(deviceType.regular_hourly_rate)}</span> / hour
+                                  </p>
+                                </div>
+                              </button>
+                            );
+                          })}
+                      </div>
                     )}
                   </div>
+                )}
 
-                  <div className="space-y-2">
-                    <Label htmlFor="dob" className="text-xs font-black text-muted-content uppercase tracking-wider flex items-center gap-1.5">
-                      <Cake className="h-3.5 w-3.5 text-muted-content" /> Date of Birth (DD-MM-YYYY) <span className="text-muted-content">(optional)</span>
-                    </Label>
-                    <Input
-                      id="dob"
-                      type="text"
-                      placeholder="DD-MM-YYYY"
-                      maxLength={10}
-                      value={customerDob}
-                      onChange={handleDobChange}
-                      aria-invalid={!!dobError}
-                      aria-describedby={dobError ? "dob-error" : undefined}
-                      className={`bg-[var(--background)] h-12 text-sm text-white font-mono tracking-wider focus-visible:ring-primary rounded-xl placeholder:text-zinc-700 ${dobError ? "border-red-500/70" : "border-zinc-900"}`}
-                    />
-                    {dobError && (
-                      <p id="dob-error" className="text-xs font-bold text-red-400">{dobError}</p>
+                {/* Step 2: Slot Selection */}
+                {step === 2 && selectedDeviceType && (
+                  <div className="space-y-5">
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-zinc-800 bg-[#151619] px-4 py-3 text-sm">
+                      <span className="text-zinc-400">
+                        Selected Device:{" "}
+                        <span className="font-black text-white">{selectedDeviceType.display_name}</span>
+                        {requiresIndividualStationSelection(selectedDeviceType.name) && selectedWalkInStationId && (
+                          <span className="ml-1.5 font-bold text-primary">
+                            · {(stationsByType[selectedDeviceType.id] || []).find((station) => station.id === selectedWalkInStationId)?.station_number}
+                          </span>
+                        )}
+                      </span>
+                      <span className="font-black text-primary">₹{Number(selectedDeviceType.regular_hourly_rate)} / hour</span>
+                    </div>
+
+                    <div className="space-y-2.5">
+                      <h3 className="text-xs font-black uppercase tracking-widest text-zinc-400">Select Date</h3>
+                      <DateSelector selected={selectedDate} onSelect={setSelectedDate} />
+                    </div>
+
+                    <div className="grid grid-cols-1 items-start gap-5 md:grid-cols-2">
+                      <div className="space-y-2.5">
+                        <h3 className="text-xs font-black uppercase tracking-widest text-zinc-400">Duration</h3>
+                        <div className="max-h-72 space-y-1.5 overflow-y-auto pr-1">
+                          {filteredDurations.map((duration) => {
+                            const isSelected = selectedDuration === duration.value;
+                            const price = calculatePrice(hourlyRateForPlayerCount(selectedDeviceType.name, Number(selectedDeviceType.regular_hourly_rate) || 0, selectedDeviceType.single_player_hourly_rate, playerCount), duration.value);
+                            return (
+                              <button
+                                key={duration.value}
+                                type="button"
+                                onClick={() => setSelectedDuration(duration.value)}
+                                className={`w-full rounded-xl border p-3 text-left transition-all ${
+                                  isSelected
+                                    ? "border-transparent bg-gradient-primary text-black shadow-[0_4px_20px_rgba(255,193,7,0.3)]"
+                                    : "border-zinc-800 bg-[#151619] text-zinc-300 hover:border-primary/50"
+                                }`}
+                              >
+                                <div className="flex items-center justify-between">
+                                  <span className="text-sm font-bold">{duration.label}</span>
+                                  <span className={`text-xs font-black ${isSelected ? "text-black" : "text-primary"}`}>
+                                    ₹{price}
+                                  </span>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        <h3 className="text-xs font-black uppercase tracking-widest text-zinc-400">Start Time</h3>
+                        {loadingSlots ? (
+                          <div className="flex h-72 flex-col items-center justify-center">
+                            <BreakpointLoader size="md" text="Checking availability..." />
+                          </div>
+                        ) : availableStartTimesForDate.length === 0 ? (
+                          <div className="flex h-72 flex-col items-center justify-center gap-2 px-4 text-center">
+                            <Clock className="h-8 w-8 text-zinc-700" />
+                            <p className="text-sm font-bold text-zinc-400">No time slots available</p>
+                            <p className="text-xs text-zinc-500">Try selecting a different date or duration</p>
+                          </div>
+                        ) : (
+                          <div
+                            className="max-h-72 space-y-1.5 overflow-y-auto pr-1"
+                            onMouseLeave={() => setHoveredStartTime(null)}
+                          >
+                            {availableStartTimesForDate.map((time) => {
+                              const isAvailable = availableStartTimes.has(time);
+                              const isHalfHourFree = availableHalfHourTimes.has(time);
+                              const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
+                              const isHoveredRange = !isSelected && hoveredStartTime
+                                ? isTimeSlotWithinRange(time, hoveredStartTime, selectedDuration)
+                                : false;
+                              const happyHourCheck = checkSlotHasHappyHour(time);
+                              const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
+
+                              return (
+                                <button
+                                  key={time}
+                                  type="button"
+                                  disabled={!isAvailable}
+                                  onMouseEnter={() => {
+                                    if (isAvailable) setHoveredStartTime(time);
+                                    else setHoveredStartTime(null);
+                                  }}
+                                  onClick={() => {
+                                    setSelectedStartTime(time);
+                                    setTimeout(() => {
+                                      proceedButtonRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+                                    }, 100);
+                                  }}
+                                  className={`w-full rounded-xl border p-3 text-left text-sm font-bold transition-all ${
+                                    isSelected
+                                      ? "border-transparent bg-gradient-primary text-black shadow-[0_4px_20px_rgba(255,193,7,0.3)]"
+                                      : isHoveredRange
+                                        ? "border-primary/70 bg-primary/15 text-primary"
+                                        : !isAvailable
+                                          ? isHalfHourFree
+                                            ? "cursor-not-allowed border-zinc-800/70 bg-zinc-900/40 text-zinc-400"
+                                            : "cursor-not-allowed border-zinc-900 bg-zinc-950/30 text-zinc-700"
+                                          : "border-zinc-800 bg-[#151619] text-zinc-300 hover:border-primary/50"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span>{time} - {calculateEndTime(time, 30)}</span>
+                                    <div className="flex items-center gap-2">
+                                      {isAvailable && fullEndTime && !isSelected && (
+                                        <span className="text-[11px] font-bold text-zinc-400">→ {fullEndTime}</span>
+                                      )}
+                                      {!isAvailable && !isSelected && (
+                                        <span className={`text-[10px] font-bold uppercase tracking-wider ${isHalfHourFree ? "text-zinc-500" : "text-zinc-700"}`}>
+                                          {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
+                                        </span>
+                                      )}
+                                      {happyHourCheck.hasHappyHour && !isSelected && (
+                                        <span className="rounded-full border border-yellow-400/30 bg-yellow-400/20 px-2 py-0.5 text-xs font-black text-yellow-400">
+                                          {happyHourCheck.discount}% OFF
+                                        </span>
+                                      )}
+                                    </div>
+                                  </div>
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    <div ref={proceedButtonRef} className="flex flex-col-reverse gap-3 border-t border-zinc-800 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                      <Button
+                        type="button"
+                        onClick={() => setStep(1)}
+                        className="h-11 border border-primary bg-transparent px-5 font-black uppercase text-xs text-primary hover:bg-primary/10"
+                      >
+                        <ArrowLeft className="mr-2 h-4 w-4" /> Back to Device
+                      </Button>
+                      <Button
+                        type="button"
+                        disabled={!selectedDate || !selectedStartTime || loadingSlots}
+                        onClick={() => {
+                          setStep(3);
+                          setShowFullRegistrationFields(false);
+                        }}
+                        className="h-11 bg-gradient-primary px-6 font-black uppercase text-xs text-[var(--button-text)] hover:bg-gradient-primary-hover"
+                      >
+                        Continue to Customer <ChevronRight className="ml-1.5 h-4 w-4 stroke-[3]" />
+                      </Button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Step 3: Progressive Customer Profile Form */}
+                {step === 3 && selectedDeviceType && (mode === "session" || selectedStartTime) && (
+                  <div className="mx-auto max-w-3xl space-y-5">
+                    {!showFullRegistrationFields ? (
+                      <div className="space-y-5">
+                        {/* Banner */}
+                        <div className="flex items-center justify-between gap-4 rounded-xl border border-zinc-800 bg-[linear-gradient(120deg,#17191d,#111215)] p-4">
+                          <div className="flex items-center gap-3.5">
+                            <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl border border-primary/35 bg-primary/10 text-primary">
+                              <Users className="h-5 w-5" />
+                            </span>
+                            <div>
+                              <h3 className="text-base font-black tracking-tight text-white">Walk-In Profile Identification</h3>
+                              <p className="text-xs text-zinc-400">
+                                Find an existing customer by name or mobile, or verify their details to load the profile.
+                              </p>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[1fr_auto_1fr]">
+                          {/* Left: Find by Name */}
+                          <div className="space-y-2">
+                            <Label htmlFor="name-search" className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+                              <User className="h-3.5 w-3.5 text-zinc-400" />
+                              Find by Name
+                            </Label>
+                            <Input
+                              id="name-search"
+                              type="text"
+                              placeholder={`Type ${CUSTOMER_NAME_MIN_CHARS} letters or more to search customer...`}
+                              value={nameSearch}
+                              onChange={(e) => setNameSearch(e.target.value)}
+                              {...nameSuggestions.inputProps}
+                              className="h-11 rounded-xl border-zinc-800 bg-[#151619] px-3 text-sm text-white focus-visible:ring-primary"
+                            />
+                            <CustomerSuggestions state={nameSuggestions} typedName={nameSearch} />
+                          </div>
+
+                          <div className="hidden items-center justify-center pt-7 md:flex">
+                            <span className="grid h-8 w-8 place-items-center rounded-full border border-zinc-800 bg-[#151619] text-[10px] font-black text-zinc-400">
+                              OR
+                            </span>
+                          </div>
+
+                          {/* Right: Mobile Number Lookup */}
+                          <form id="walkin-phone-lookup-form" onSubmit={handleCustomerPhoneLookup} className="space-y-2">
+                            <Label htmlFor="phone" className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+                              <Phone className="h-3.5 w-3.5 text-zinc-400" />
+                              Mobile Number <span className="text-red-500">*</span>
+                            </Label>
+                            <div className="flex items-center gap-2">
+                              <span className="flex h-11 shrink-0 items-center rounded-xl border border-zinc-800 bg-[#151619] px-3 text-xs font-black text-zinc-300">
+                                +91
+                              </span>
+                              <Input
+                                id="phone"
+                                type="tel"
+                                required
+                                maxLength={10}
+                                placeholder="Enter 10-digit number"
+                                value={customerPhone}
+                                onChange={(e) => setCustomerPhone(e.target.value.replace(/\D/g, ""))}
+                                {...phoneSuggestions.inputProps}
+                                className="h-11 rounded-xl border-zinc-800 bg-[#151619] font-mono text-sm tracking-wider text-white focus-visible:ring-primary"
+                              />
+                            </div>
+                            <CustomerSuggestions state={phoneSuggestions} typedPhone={customerPhone} />
+                          </form>
+                        </div>
+
+                        {/* Highlighted Existing Profile Match (when matched from suggestions or back-nav) */}
+                        {(phoneSuggestions.suggestions[0] || (customerName && phoneComplete)) && (() => {
+                          const matched = phoneSuggestions.suggestions[0] || { name: customerName, phone: customerPhone };
+                          return (
+                            <div className="space-y-2 rounded-xl border border-primary/40 bg-[#151619] p-3.5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="flex items-center gap-1.5 text-xs font-black text-primary">
+                                  <User className="h-3.5 w-3.5" />
+                                  Existing Profile Found
+                                </span>
+                                <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                                  ✓ Existing Customer
+                                </span>
+                              </div>
+                              <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-zinc-800 bg-[#0d0e10] p-3">
+                                <div className="flex items-center gap-3">
+                                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-primary/15 text-sm font-black text-primary">
+                                    {(matched.name || "C").trim().charAt(0).toUpperCase() || "C"}
+                                  </span>
+                                  <div>
+                                    <p className="text-sm font-bold text-white">{matched.name}</p>
+                                    <p className="font-mono text-xs text-zinc-400">+91 {matched.phone}</p>
+                                  </div>
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  disabled={checkingProfile}
+                                  onClick={() => {
+                                    setCustomerPhone(matched.phone);
+                                    void loadCustomerProfile(matched.phone);
+                                  }}
+                                  className="border border-primary/50 bg-primary/10 text-xs font-black text-primary hover:bg-primary hover:text-black"
+                                >
+                                  ✓ Use This Profile
+                                </Button>
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                        <div className="flex flex-col-reverse gap-3 pt-1 sm:flex-row">
+                          <Button
+                            type="button"
+                            onClick={() => setStep(mode === "session" ? 1 : 2)}
+                            className="h-12 border border-primary bg-transparent px-6 font-black uppercase text-xs text-primary hover:bg-primary/10"
+                          >
+                            <ArrowLeft className="mr-2 h-4 w-4" /> Back
+                          </Button>
+                          <Button
+                            type="submit"
+                            form="walkin-phone-lookup-form"
+                            disabled={checkingProfile || !phoneComplete}
+                            className="flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-primary text-xs font-black uppercase text-[var(--button-text)] shadow-xl hover:bg-gradient-primary-hover disabled:opacity-50"
+                          >
+                            {checkingProfile ? <Loader2 className="h-4 w-4 animate-spin text-black" /> : "Verify Customer Profile"}
+                            <ChevronRight className="h-4 w-4 stroke-[3]" />
+                          </Button>
+                        </div>
+
+                        <div className="flex items-center justify-center gap-2 border-t border-zinc-800/80 pt-3 text-xs text-zinc-400">
+                          <ShieldCheck className="h-4 w-4 text-zinc-500" />
+                          <span>Instantly look up existing customers and start a walk-in booking.</span>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-5 rounded-xl border border-zinc-800 bg-[#151619] p-5">
+                        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-zinc-800 pb-4">
+                          <div>
+                            <h3 className="text-base font-black uppercase tracking-tight text-white">Walk-In Account Signup</h3>
+                            <p className="text-xs text-zinc-400">Complete the customer&apos;s details to continue.</p>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <span className="rounded-lg border border-zinc-800 bg-[#0d0e10] px-3 py-1.5 font-mono text-xs font-black text-primary">
+                              +91 {customerPhone}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setShowFullRegistrationFields(false);
+                                setActiveSubscription(null);
+                              }}
+                              className="flex h-8 items-center gap-1.5 rounded-lg border border-zinc-800 bg-[#0d0e10] px-3 text-xs font-black uppercase text-zinc-400 hover:text-primary"
+                            >
+                              <RefreshCw className="h-3 w-3" /> Change
+                            </button>
+                          </div>
+                        </div>
+
+                        <form onSubmit={handleManualRegistrationSubmit} className="space-y-4" noValidate>
+                          <div className="space-y-2">
+                            <Label htmlFor="name" className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+                              <User className="h-3.5 w-3.5 text-zinc-400" /> Customer Name *
+                            </Label>
+                            <Input
+                              id="name"
+                              required
+                              type="text"
+                              value={customerName}
+                              onChange={(e) => setCustomerName(e.target.value)}
+                              placeholder="Enter customer's full name"
+                              aria-invalid={!!nameError}
+                              aria-describedby={nameError ? "name-error" : undefined}
+                              className={`h-11 rounded-xl bg-[#0d0e10] text-sm text-white focus-visible:ring-primary ${nameError ? "border-red-500/70" : "border-zinc-800"}`}
+                            />
+                            {nameError && <p id="name-error" className="text-xs font-bold text-red-400">{nameError}</p>}
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <div className="space-y-2">
+                              <Label htmlFor="dob" className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+                                <Cake className="h-3.5 w-3.5 text-zinc-400" /> Date of Birth (optional)
+                              </Label>
+                              <Input
+                                id="dob"
+                                type="text"
+                                placeholder="DD-MM-YYYY"
+                                maxLength={10}
+                                value={customerDob}
+                                onChange={handleDobChange}
+                                aria-invalid={!!dobError}
+                                aria-describedby={dobError ? "dob-error" : undefined}
+                                className={`h-11 rounded-xl bg-[#0d0e10] font-mono text-sm text-white focus-visible:ring-primary ${dobError ? "border-red-500/70" : "border-zinc-800"}`}
+                              />
+                              {dobError && <p id="dob-error" className="text-xs font-bold text-red-400">{dobError}</p>}
+                            </div>
+
+                            <div className="space-y-2">
+                              <Label htmlFor="email" className="flex items-center gap-1.5 text-xs font-bold text-zinc-200">
+                                <Mail className="h-3.5 w-3.5 text-zinc-400" /> Email (optional)
+                              </Label>
+                              <Input
+                                id="email"
+                                type="email"
+                                value={customerEmail}
+                                onChange={(e) => setCustomerEmail(e.target.value)}
+                                placeholder="customer@domain.com"
+                                aria-invalid={!!emailError}
+                                aria-describedby={emailError ? "email-error" : undefined}
+                                className={`h-11 rounded-xl bg-[#0d0e10] text-sm text-white focus-visible:ring-primary ${emailError ? "border-red-500/70" : "border-zinc-800"}`}
+                              />
+                              {emailError && <p id="email-error" className="text-xs font-bold text-red-400">{emailError}</p>}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-col-reverse gap-3 pt-2 sm:flex-row">
+                            <Button
+                              type="button"
+                              onClick={() => setShowFullRegistrationFields(false)}
+                              className="h-12 border border-primary bg-transparent px-6 font-black uppercase text-xs text-primary hover:bg-primary/10"
+                            >
+                              <ArrowLeft className="mr-2 h-4 w-4" /> Back
+                            </Button>
+                            <Button
+                              type="submit"
+                              disabled={!requiredDetailsFilled}
+                              className="flex h-12 flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-primary text-xs font-black uppercase text-[var(--button-text)] shadow-lg hover:bg-gradient-primary-hover disabled:opacity-50"
+                            >
+                              Proceed to Confirm <ChevronRight className="h-4 w-4 stroke-[3]" />
+                            </Button>
+                          </div>
+                        </form>
+                      </div>
                     )}
                   </div>
+                )}
+              </div>
 
-                  <div className="space-y-2">
-                    <Label htmlFor="email" className="text-xs font-black text-muted-content uppercase tracking-wider flex items-center gap-1.5">
-                      <Mail className="h-3.5 w-3.5 text-muted-content" /> Email <span className="text-muted-content">(optional)</span>
-                    </Label>
-                    <Input
-                      id="email"
-                      type="email"
-                      value={customerEmail}
-                      onChange={(e) => setCustomerEmail(e.target.value)}
-                      placeholder="customer@domain.com"
-                      aria-invalid={!!emailError}
-                      aria-describedby={emailError ? "email-error" : undefined}
-                      className={`bg-[var(--background)] h-12 text-sm text-white focus-visible:ring-primary rounded-xl ${emailError ? "border-red-500/70" : "border-zinc-900"}`}
-                    />
-                    {emailError && (
-                      <p id="email-error" className="text-xs font-bold text-red-400">{emailError}</p>
-                    )}
-                  </div>
+              {/* Bottom Selected Device Bar on Step 1 */}
+              {step === 1 && (() => {
+                const activeChoice = pendingDeviceSelection || (selectedDeviceType ? { deviceType: selectedDeviceType, stationId: selectedWalkInStationId || undefined } : null);
+                const activeDevice = activeChoice?.deviceType;
+                const activeStation = activeChoice?.stationId
+                  ? (stationsByType[activeDevice?.id] || []).find((s) => s.id === activeChoice.stationId)
+                  : null;
+                const activeTitle = activeDevice
+                  ? (activeStation
+                      ? stationDisplayLabel(activeDevice.name, activeDevice.display_name, activeStation.station_number)
+                      : activeDevice.display_name)
+                  : null;
 
-                  <div className="pt-4 space-y-2">
-                    {/* Disabled only while something is still blank. Once every
-                        field has content the button goes live, so pressing it can
-                        report what is actually wrong with it. */}
-                    <Button type="submit" disabled={!requiredDetailsFilled} className="w-full bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-12 rounded-xl flex items-center justify-center gap-1 shadow-lg disabled:opacity-50 disabled:pointer-events-none">
-                      PROCEED TO ORDER SUMMARY <ChevronRight className="h-4 w-4 stroke-[3]" />
+                return (
+                  <div className="flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800 bg-[#121316] px-5 py-3.5 sm:px-7">
+                    <div className="flex min-w-0 items-center gap-3">
+                      {activeDevice ? (
+                        <>
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-lg border border-zinc-800 bg-[#0d0e10]">
+                            {activeDevice.image_url ? (
+                              <img src={activeDevice.image_url} alt={activeTitle || ""} className="h-full w-full object-cover" />
+                            ) : (
+                              <Gamepad2 className="h-5 w-5 text-primary" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Selected Device</p>
+                            <p className="truncate text-sm font-black text-white">{activeTitle}</p>
+                          </div>
+                          <div className="hidden items-center gap-3 border-l border-zinc-800 pl-3 text-xs text-zinc-400 sm:flex">
+                            <span>{activeDevice.included_players} Included · Max {activeDevice.max_players}</span>
+                            <span className="text-sm font-black text-primary">₹{Number(activeDevice.regular_hourly_rate)} / hour</span>
+                          </div>
+                        </>
+                      ) : (
+                        <p className="text-xs font-medium text-zinc-400">
+                          Select a device or table above to continue.
+                        </p>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      disabled={!activeChoice}
+                      onClick={() => activeChoice && handleSelectDeviceType(activeChoice.deviceType, activeChoice.stationId)}
+                      className="h-11 bg-gradient-primary px-6 font-black text-xs text-[var(--button-text)] hover:bg-gradient-primary-hover disabled:opacity-40"
+                    >
+                      {mode === "session" ? "Continue to Customer" : "Continue to Slot"}
+                      <ChevronRight className="ml-1.5 h-4 w-4 stroke-[3]" />
                     </Button>
                   </div>
-                </form>
-              </Card>
-            )}
-
+                );
+              })()}
           </div>
         )}
 
         {/* Step 4: Confirmation Summary Panel */}
         {step === 4 && selectedDeviceType && (mode === "session" || selectedStartTime) && (
-          <div className="space-y-6 max-w-2xl mx-auto">
-            <h2 className="text-xl font-black uppercase text-muted-content">Confirm Booking</h2>
-
-            <Card className="bg-[var(--surface)] border border-zinc-900 p-6 space-y-6 rounded-2xl">
-
-
-              {/* Summary Breakdown Fields Matrix */}
-              <div className="space-y-4 text-sm pt-2">
-                <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                  <span className="text-secondary-content">Customer Name:</span>
-                  <span className="text-white font-bold">{customerName}</span>
-                </div>
-                <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                  <span className="text-secondary-content">Phone Number:</span>
-                  <span className="text-white font-bold">{customerPhone}</span>
-                </div>
-                {customerEmail && (
-                  <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                    <span className="text-secondary-content">Email:</span>
-                    <span className="text-white font-bold">{customerEmail}</span>
-                  </div>
-                )}
-                <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                  <span className="text-secondary-content">Device Configuration:</span>
-                  <span className="text-white font-bold uppercase">{selectedDeviceType.display_name}</span>
-                </div>
-                {requiresIndividualStationSelection(selectedDeviceType.name) && (
-                  <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                    <span className="text-secondary-content">Assigned Station:</span>
-                    <span className="font-bold text-primary">
-                      {(stationsByType[selectedDeviceType.id] || []).find((station) => station.id === selectedWalkInStationId)?.station_number || "Select a station"}
-                    </span>
-                  </div>
-                )}
-                {mode === "advance" && (
-                  <>
-                    <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                      <span className="text-secondary-content">Target Date:</span>
-                      <span className="text-white font-bold">{selectedDate.toDateString()}</span>
+          <div className="overflow-hidden rounded-2xl border border-zinc-800 bg-[#0d0e10] text-white">
+            <Card className="grid grid-cols-1 gap-3 rounded-none border-0 bg-transparent p-4 shadow-none sm:gap-3.5 sm:p-6 lg:grid-cols-[1.35fr_1fr]">
+              {/* Top 2 Summary Cards: Customer Details + Device & Booking */}
+              <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:col-span-2">
+                <div className="rounded-xl border border-zinc-800 bg-[#151619] p-3.5">
+                  <h3 className="mb-2.5 flex items-center gap-2 text-xs font-black uppercase tracking-wider text-white">
+                    <User className="h-4 w-4 text-zinc-300" />
+                    Customer Details
+                  </h3>
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex justify-between gap-4 border-b border-zinc-800/80 pb-1.5">
+                      <span className="text-zinc-400">Name</span>
+                      <span className="text-right font-bold text-white">{customerName}</span>
                     </div>
-                    <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                      <span className="text-secondary-content">Selected Time Window:</span>
-                      <span className="text-primary font-bold">{selectedStartTime} - {endTime} ({selectedDurationLabel})</span>
+                    <div className="flex justify-between gap-4 border-b border-zinc-800/80 pb-1.5">
+                      <span className="text-zinc-400">Phone</span>
+                      <span className="text-right font-mono font-bold text-white">{customerPhone}</span>
                     </div>
-                  </>
-                )}
-                <div className="flex justify-between border-b border-zinc-900/60 pb-2">
-                  <span className="text-secondary-content">Booking Type:</span>
-                  <span className="text-white font-bold uppercase">
-                    {mode === "session" ? "Walk-in — billed on actual play" : "Fixed slot"}
-                  </span>
+                    <div className="flex justify-between gap-4">
+                      <span className="text-zinc-400">Email</span>
+                      <span className="break-all text-right font-bold text-white">{customerEmail || "—"}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-xl border border-zinc-800 bg-[#151619] p-3.5">
+                  <h3 className="mb-2.5 flex items-center gap-2 text-xs font-black uppercase tracking-wider text-white">
+                    <Layers3 className="h-4 w-4 text-zinc-300" />
+                    Device &amp; Booking
+                  </h3>
+                  <div className="space-y-1.5 text-xs">
+                    <div className="flex justify-between gap-4 border-b border-zinc-800/80 pb-1.5">
+                      <span className="text-zinc-400">Device / Table</span>
+                      <span className="text-right font-bold text-white">
+                        {selectedDeviceType.display_name}
+                        {requiresIndividualStationSelection(selectedDeviceType.name) && selectedWalkInStationId
+                          ? ` · ${(stationsByType[selectedDeviceType.id] || []).find((station) => station.id === selectedWalkInStationId)?.station_number || ""}`
+                          : ""}
+                      </span>
+                    </div>
+                    {mode === "advance" && (
+                      <div className="flex justify-between gap-4 border-b border-zinc-800/80 pb-1.5">
+                        <span className="text-zinc-400">Slot</span>
+                        <span className="text-right font-bold text-primary">
+                          {selectedDate.toDateString()} · {selectedStartTime} - {endTime} ({selectedDurationLabel})
+                        </span>
+                      </div>
+                    )}
+                    <div className="flex justify-between gap-4">
+                      <span className="text-zinc-400">Booking Type</span>
+                      <span className="text-right font-bold text-white">
+                        {mode === "session" ? "Walk-in — Billed on Actual Play" : "Fixed Slot"}
+                      </span>
+                    </div>
+                  </div>
                 </div>
               </div>
+
 
               {mode === "session" &&
                 startMode === "manual" &&
                 supportsSplitOrLoserPayMode(selectedDeviceType.name) && (
-                  <div className="space-y-3 rounded-xl border border-zinc-900 bg-[var(--background)]/40 p-4">
-                    <div>
-                      <Label className="block text-xs font-black uppercase tracking-wider text-muted-content">
-                        Play mode
-                      </Label>
-                      <p className="mt-1 text-[11px] text-muted-content">
-                        Choose how this walk-in will be tracked and billed.
-                      </p>
-                    </div>
+                  <div className="space-y-2 lg:col-span-2">
+                    <Label className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                      <Gamepad2 className="h-5 w-5 text-zinc-200" />Play Mode
+                    </Label>
+                    <div className="space-y-3 rounded-xl border border-zinc-800 bg-[#151619] p-4">
                     <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" role="group" aria-label="Play mode">
                       {([
                         {
                           value: "standard" as const,
+                          icon: Gamepad2,
                           title: "Classic Play",
                           detail: "One booking bill based on the player count."
                         },
                         {
                           value: "shared" as const,
+                          icon: Users,
                           title: "Shared play",
                           detail: "Add all players, then start a frame for selected players."
                         },
                         {
                           value: "loser_pays" as const,
+                          icon: Trophy,
                           title: "Loser Pays",
                           detail: "Track frames — winners pay ₹0, loser pays the frame."
                         }
                       ]).map((option) => {
                         const isSelected = playMode === option.value;
+                        const PlayIcon = option.icon;
                         return (
                           <button
                             key={option.value}
                             type="button"
                             aria-pressed={isSelected}
                             onClick={() => setPlayMode(option.value)}
-                            className={`text-left p-3 rounded-xl border-2 transition-all ${
+                            className={`relative flex min-h-[78px] items-center gap-4 text-left p-3 rounded-xl border-2 transition-all ${
                               isSelected
-                                ? "border-primary bg-primary/5"
+                                ? "border-primary bg-primary/10 shadow-[0_0_18px_rgba(250,204,21,0.12)]"
                                 : "border-zinc-900 bg-[var(--surface)] hover:border-zinc-700"
                             }`}
                           >
-                            <p className={`text-xs font-black uppercase tracking-wide ${isSelected ? "text-primary" : "text-white"}`}>
-                              {option.title}
-                            </p>
-                            <p className="mt-1 text-[11px] leading-relaxed text-muted-content">
-                              {option.detail}
-                            </p>
+                            <PlayIcon className={`h-7 w-7 shrink-0 ${isSelected ? "text-primary" : "text-zinc-300"}`} />
+                            <span className="min-w-0">
+                              <span className={`block text-xs font-black uppercase tracking-wide ${isSelected ? "text-primary" : "text-white"}`}>
+                                {option.title}
+                              </span>
+                              <span className="mt-1 block text-[11px] leading-relaxed text-muted-content">
+                                {option.detail}
+                              </span>
+                            </span>
+                            {isSelected && <span className="absolute right-3 top-3 grid h-6 w-6 place-items-center rounded-full bg-primary text-black"><Check className="h-4 w-4 stroke-[3]" /></span>}
                           </button>
                         );
                       })}
@@ -1706,6 +1922,7 @@ export default function WalkInBookingPage() {
                       </p>
                     )}
                   </div>
+                  </div>
                 )}
 
               {/* Where the bill starts counting from. Sits on the confirm step
@@ -1713,66 +1930,69 @@ export default function WalkInBookingPage() {
                   the default, and the desk should not have to pass a screen to
                   agree with it. */}
               {mode === "session" && (
-                <div className="space-y-3 rounded-xl border border-zinc-900 bg-[var(--background)]/40 p-4">
-                  <Label className="block text-xs font-black uppercase tracking-wider text-muted-content">
-                    Session Start
-                  </Label>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    {([
-                      {
-                        value: "manual" as const,
-                        title: "Set start time",
-                        detail: "They started before this was typed in. Bill from that time."
-                      },
-                      {
-                        value: "now" as const,
-                        title: "On check-in",
-                        detail: "The clock starts when the customer sits down."
-                      }
-                    ]).map((option) => {
-                      const isSelected = startMode === option.value;
-                      return (
-                        <button
-                          key={option.value}
-                          type="button"
-                          onClick={() => {
-                            setStartMode(option.value);
-                            // Seeded once, on the way in. Re-seeding on every
-                            // press would throw away a time already dialled in
-                            // by somebody who tapped the wrong option and back.
-                            if (option.value === "manual" && !manualStart) {
-                              setManualStart(arenaNowOnStep());
-                            }
-                            // With the clock starting at check-in there is no
-                            // start for an end time to belong to, so the field
-                            // below goes away - and a time typed into it must
-                            // not survive out of sight and get posted anyway.
-                            if (option.value === "now") {
-                              setPlannedEnd("");
-                            }
-                          }}
-                          className={`text-left p-3 rounded-xl border-2 transition-all ${isSelected
-                            ? "border-primary bg-primary/5"
-                            : "border-zinc-900 bg-[var(--surface)] hover:border-zinc-700"
+                <div className="grid grid-cols-1 gap-3 lg:col-span-2 lg:grid-cols-[0.82fr_1fr] lg:gap-4">
+                  <div className="space-y-2 rounded-xl border border-zinc-800 bg-[#151619] p-3.5">
+                    <Label className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-white">
+                      <CalendarDays className="h-4 w-4 text-zinc-300" />
+                      Session Start
+                    </Label>
+                    <div className="grid grid-cols-2 gap-2.5">
+                      {([
+                        {
+                          value: "manual" as const,
+                          icon: Clock,
+                          title: "Set Start Time",
+                          detail: "The session starts at a specific time you set."
+                        },
+                        {
+                          value: "now" as const,
+                          icon: PersonStanding,
+                          title: "On Check-in",
+                          detail: "The clock starts when the customer sits down."
+                        }
+                      ]).map((option) => {
+                        const isSelected = startMode === option.value;
+                        const StartIcon = option.icon;
+                        return (
+                          <button
+                            key={option.value}
+                            type="button"
+                            aria-label={`${option.title}. ${option.detail}`}
+                            aria-pressed={isSelected}
+                            onClick={() => {
+                              setStartMode(option.value);
+                              if (option.value === "manual" && !manualStart) {
+                                setManualStart(arenaNowOnStep());
+                              }
+                              if (option.value === "now") {
+                                setPlannedEnd("");
+                              }
+                            }}
+                            className={`flex items-center justify-center gap-2 rounded-xl border px-3 py-2.5 text-xs font-black transition-all ${
+                              isSelected
+                                ? "border-primary bg-primary text-black shadow-[0_4px_14px_rgba(250,204,21,0.22)]"
+                                : "border-zinc-800 bg-[#0d0e10] text-zinc-200 hover:border-zinc-600"
                             }`}
-                        >
-                          <p className={`text-xs font-black uppercase tracking-wide ${isSelected ? "text-primary" : "text-white"}`}>
-                            {option.title}
-                          </p>
-                          <p className="mt-1 text-[11px] leading-relaxed text-muted-content">
-                            {option.detail}
-                          </p>
-                        </button>
-                      );
-                    })}
+                          >
+                            <StartIcon className="h-4 w-4 shrink-0" />
+                            <span>{option.title}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[11px] text-zinc-400">
+                      {startMode === "manual"
+                        ? "The session starts at a specific time you set."
+                        : "The clock starts when the customer sits down."}
+                    </p>
                   </div>
 
                   {startMode === "manual" && (
-                    <div className="space-y-2 pt-1 animate-in fade-in slide-in-from-top-1 duration-150">
-                      <Label className="block text-xs font-black uppercase tracking-wider text-secondary-content">
-                        Started At
+                    <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
+                      <Label className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                        <Clock className="h-5 w-5 text-zinc-200" />Started At
                       </Label>
+                      <div className="space-y-3 rounded-xl border border-zinc-800 bg-[#151619] p-4">
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
                         <TimeOfDayField
                           name="walkInStartedAt"
@@ -1810,6 +2030,17 @@ export default function WalkInBookingPage() {
                           {manualStartCheck?.error}
                         </p>
                       )}
+                      </div>
+                    </div>
+                  )}
+                  {startMode === "now" && (
+                    <div className="space-y-2">
+                      <Label className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                        <Clock className="h-5 w-5 text-zinc-200" />Started At
+                      </Label>
+                      <div className="rounded-xl border border-zinc-800 bg-[#151619] p-4">
+                        <p className="text-sm text-zinc-400">The session clock starts when the customer checks in.</p>
+                      </div>
                     </div>
                   )}
                 </div>
@@ -1822,9 +2053,10 @@ export default function WalkInBookingPage() {
                   customer in; a planned end on a booking still waiting for check-
                   in would be a promise about a session that has not begun. */}
               {mode === "session" && startMode === "manual" && (
-                <div className="space-y-3 rounded-xl border border-zinc-900 bg-[var(--background)]/40 p-4">
+                <div className="space-y-2">
                   <div className="flex items-center justify-between gap-3">
-                    <Label className="block text-xs font-black uppercase tracking-wider text-muted-content">
+                    <Label className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
+                      <Hourglass className="h-5 w-5 text-zinc-200" />
                       Planned End{" "}
                       <span className="text-muted-content/60">(optional)</span>
                     </Label>
@@ -1843,6 +2075,7 @@ export default function WalkInBookingPage() {
                     )}
                   </div>
 
+                  <div className="space-y-3 rounded-xl border border-zinc-800 bg-[#151619] p-4">
                   <TimeOfDayField
                     name="walkInPlannedEnd"
                     label="Planned end"
@@ -1872,8 +2105,49 @@ export default function WalkInBookingPage() {
                       {plannedSessionCheck?.error}
                     </p>
                   )}
+                  </div>
                 </div>
               )}
+
+                <div className="space-y-2">
+                <Label className="flex items-center gap-2 text-sm font-black uppercase text-white tracking-wider">
+                  <Users className="h-5 w-5 text-zinc-200" />
+                  Assign Player Allocation Count
+                </Label>
+                <div className="rounded-xl border border-zinc-800 bg-[#151619] p-4">
+                <div className="flex items-center justify-between bg-[var(--background)] border border-zinc-900/60 rounded-lg p-3">
+                  <p className="text-xs text-secondary-content font-medium">
+                    {selectedDeviceType.included_players} included • Max {selectedDeviceType.max_players}
+                  </p>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() => playerCount > 1 && setPlayerCount(playerCount - 1)}
+                      disabled={playerCount <= 1}
+                      className="w-7 h-7 rounded-md bg-zinc-900 border border-zinc-800 text-white disabled:opacity-30 flex items-center justify-center transition-colors"
+                    >
+                      <Minus className="h-3 w-3" />
+                    </button>
+                    <span className="text-base font-black text-white w-6 text-center font-mono">{playerCount}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (playerCount >= selectedDeviceType.max_players) {
+                          toast.error(`Maximum ${selectedDeviceType.max_players} players only`);
+                        } else {
+                          setPlayerCount(playerCount + 1);
+                        }
+                      }}
+                      disabled={playerCount >= selectedDeviceType.max_players}
+                      className="w-7 h-7 rounded-md bg-gradient-primary text-[var(--button-text)] flex items-center justify-center font-bold active:scale-95 transition-all"
+                    >
+                      <Plus className="h-3 w-3 stroke-[2.5]" />
+                    </button>
+                  </div>
+                </div>
+                </div>
+              </div>
+
 
               {/* What creating this booking does, and just as importantly what it
                   does not do. Staff have to know the customer is not on a machine
@@ -1901,7 +2175,7 @@ export default function WalkInBookingPage() {
               {mode === "session" && startMode === "manual" && manualStartCheck?.ok && (
                 <div className="bg-emerald-950/25 border border-emerald-900/40 rounded-xl p-4 space-y-2">
                   <div className="flex items-center gap-2">
-                    <Clock className="h-4 w-4 text-emerald-400" />
+                    <Info className="h-4 w-4 text-emerald-400" />
                     <p className="text-xs font-black uppercase tracking-wider text-emerald-300">
                       Starts checked in
                     </p>
@@ -1943,7 +2217,7 @@ export default function WalkInBookingPage() {
                   customer already waiting. */}
               {mode === "session" && (checkingAvailability || deviceAvailability) && (
                 <div
-                  className={`rounded-xl border p-4 ${
+                  className={`flex items-center rounded-xl border p-4 ${
                     deviceAvailability && deviceAvailability.free === 0
                       ? "border-red-900/50 bg-red-950/30"
                       : "border-emerald-900/40 bg-emerald-950/20"
@@ -1981,7 +2255,7 @@ export default function WalkInBookingPage() {
                     </div>
                   ) : deviceAvailability ? (
                     <p className="flex items-center gap-2 text-xs font-black uppercase tracking-wider text-emerald-300">
-                      <ShieldCheck className="h-4 w-4" />
+                      <CheckCircle2 className="h-4 w-4 text-emerald-300" />
                       {deviceAvailability.free} of {deviceAvailability.total}{" "}
                       {selectedDeviceType.display_name} free now
                     </p>
@@ -2003,42 +2277,6 @@ export default function WalkInBookingPage() {
                   </div>
                 </div>
               )}
-
-              <div className="bg-[var(--background)]/40 p-4 border border-zinc-900 rounded-xl space-y-3">
-                <Label className="text-xs font-black uppercase text-muted-content tracking-wider block">
-                  Assign Player Allocation Count
-                </Label>
-                <div className="flex items-center justify-between bg-[var(--background)] border border-zinc-900/60 rounded-lg p-3">
-                  <p className="text-xs text-secondary-content font-medium">
-                    {selectedDeviceType.included_players} included • Max {selectedDeviceType.max_players}
-                  </p>
-                  <div className="flex items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() => playerCount > 1 && setPlayerCount(playerCount - 1)}
-                      disabled={playerCount <= 1}
-                      className="w-7 h-7 rounded-md bg-zinc-900 border border-zinc-800 text-white disabled:opacity-30 flex items-center justify-center transition-colors"
-                    >
-                      <Minus className="h-3 w-3" />
-                    </button>
-                    <span className="text-base font-black text-white w-6 text-center font-mono">{playerCount}</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (playerCount >= selectedDeviceType.max_players) {
-                          toast.error(`Maximum ${selectedDeviceType.max_players} players only`);
-                        } else {
-                          setPlayerCount(playerCount + 1);
-                        }
-                      }}
-                      disabled={playerCount >= selectedDeviceType.max_players}
-                      className="w-7 h-7 rounded-md bg-gradient-primary text-[var(--button-text)] flex items-center justify-center font-bold active:scale-95 transition-all"
-                    >
-                      <Plus className="h-3 w-3 stroke-[2.5]" />
-                    </button>
-                  </div>
-                </div>
-              </div>
 
               {/* A session has no price until it is played, so there is nothing
                   to break down here. */}
@@ -2077,12 +2315,12 @@ export default function WalkInBookingPage() {
               </div>
               )}
 
-              <div className="flex gap-3 pt-4 border-t border-zinc-900/60">
+              <div className="flex flex-col-reverse gap-3 border-t border-zinc-800 pt-4 sm:flex-row lg:col-span-2">
                 <Button
                   onClick={() => setStep(3)}
-                  className="flex-1 border-zinc-800 bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black h-12 rounded-xl text-xs uppercase"
+                  className="h-12 flex-1 border border-primary bg-transparent text-primary hover:bg-primary/10 font-black rounded-xl text-xs uppercase"
                 >
-                  Back to Registration
+                  <ArrowLeft className="mr-2 h-4 w-4" />Back to Registration
                 </Button>
                 <Button
                   onClick={handleSubmit}
@@ -2098,7 +2336,7 @@ export default function WalkInBookingPage() {
                       Boolean(plannedEnd) &&
                       !plannedSessionCheck?.ok)
                   }
-                  className="flex-1 bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase h-12 rounded-xl text-xs shadow-xl transition-all active:scale-[0.99]"
+                  className="h-12 flex-1 bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase rounded-xl text-xs shadow-xl transition-all active:scale-[0.99]"
                 >
                   {submitting ? (
                     <>
@@ -2106,7 +2344,7 @@ export default function WalkInBookingPage() {
                       Creating Log Entry...
                     </>
                   ) : (
-                    "Confirm Booking"
+                    <><Check className="mr-2 h-4 w-4 stroke-[3]" />Confirm Booking</>
                   )}
                 </Button>
               </div>

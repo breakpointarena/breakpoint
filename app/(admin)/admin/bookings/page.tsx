@@ -869,8 +869,8 @@ export default function AdminBookingsPage() {
   };
 
   return (
-    <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
-      <div className="flex w-full min-w-0 flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+    <div className="px-3 pb-3 pt-0 sm:px-6 sm:pb-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
+      <div className="sticky top-0 z-30 -mx-3 flex w-[calc(100%+1.5rem)] min-w-0 flex-col gap-2 border-b border-zinc-800/80 bg-[var(--background)]/95 px-3 py-3 backdrop-blur-md sm:-mx-6 sm:w-[calc(100%+3rem)] sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4">
         <div className="min-w-0">
           <h1 className="text-[15px] font-bold uppercase tracking-wide text-white sm:text-base">Booking Management</h1>
           <p className="mt-0.5 truncate text-[10px] font-medium text-slate-400 sm:text-[11px]">View and manage all real-time bookings</p>
