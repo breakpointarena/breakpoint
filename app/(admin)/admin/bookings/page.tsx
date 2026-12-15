@@ -17,6 +17,7 @@ import { BookingTotalSplit } from "@/components/admin/bookings/BookingTotalSplit
 import { PaymentStatusBadge } from "@/components/admin/bookings/PaymentStatusBadge";
 import { BookingsGrid } from "@/components/admin/bookings/BookingsGrid";
 import { BookingDetailModal } from "@/components/admin/bookings/BookingDetailModal";
+import { canRescheduleAdvanceBooking, RescheduleBookingDialog } from "@/components/admin/bookings/RescheduleBookingDialog";
 import { UpcomingFreeSlotsModal } from "@/components/admin/bookings/UpcomingFreeSlotsModal";
 import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
@@ -43,7 +44,7 @@ import {
 } from "@/lib/bookings/paymentSplit";
 import { getBookingsOverview, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking } from "./actions";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
-import { Search, Filter, Calendar, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, Trash2 } from "lucide-react";
+import { Search, Filter, Calendar, CalendarClock, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { CountUp } from "@/components/shared/CountUp";
@@ -141,6 +142,7 @@ export default function AdminBookingsPage() {
   const [participantBillingBookingId, setParticipantBillingBookingId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<any>(null);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [openFoodModal, setOpenFoodModal] = useState(false);
   const [openAccessoryModal, setOpenAccessoryModal] = useState(false);
@@ -1388,6 +1390,7 @@ export default function AdminBookingsPage() {
           foodEnabled={foodEnabled}
           accessoriesEnabled={accessoriesEnabled}
           onPlannedEndSaved={() => refreshAll()}
+          onReschedule={(booking) => setRescheduleTarget(booking)}
           onCheckoutBilling={handleCheckoutBillingClick}
           isPending={isPending}
           busyBookingAction={busyBookingAction}
@@ -1632,6 +1635,18 @@ export default function AdminBookingsPage() {
                                     : <LogOut className="h-4 w-4" />}
                                 </Button>
                               )}
+                              {canRescheduleAdvanceBooking(firstBooking) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setRescheduleTarget(firstBooking)}
+                                  disabled={isPending || busyBookingAction?.bookingId === firstBooking.id}
+                                  className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                  title="Reschedule Time"
+                                >
+                                  <CalendarClock className="h-4 w-4" />
+                                </Button>
+                              )}
                               {canCancelBooking(firstBooking) && (
                                 <Button
                                   size="sm"
@@ -1832,6 +1847,18 @@ export default function AdminBookingsPage() {
                                     {busyBookingAction?.bookingId === booking.id && busyBookingAction?.action === "check_in"
                                       ? <Loader2 className="h-4 w-4 animate-spin" />
                                       : <UserCheck className="h-4 w-4" />}
+                                  </Button>
+                                )}
+                                {canRescheduleAdvanceBooking(booking) && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setRescheduleTarget(booking)}
+                                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
+                                    className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                    title="Reschedule Time"
+                                  >
+                                    <CalendarClock className="h-4 w-4" />
                                   </Button>
                                 )}
                                 {canCancelBooking(booking) && (
@@ -2251,6 +2278,15 @@ export default function AdminBookingsPage() {
         open={freeSlotsOpen}
         onClose={() => setFreeSlotsOpen(false)}
         onBookWalkIn={() => router.push("/admin/bookings/walk-in")}
+      />
+
+      <RescheduleBookingDialog
+        booking={rescheduleTarget}
+        open={Boolean(rescheduleTarget)}
+        onOpenChange={(next) => {
+          if (!next) setRescheduleTarget(null);
+        }}
+        onRescheduled={() => refreshAll()}
       />
     </div>
   );

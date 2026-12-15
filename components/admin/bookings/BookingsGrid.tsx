@@ -12,7 +12,8 @@ import {
 import Link from "next/link";
 import { BookingStatusBadge } from "./BookingStatusBadge";
 import { PaymentStatusBadge } from "./PaymentStatusBadge";
-import { CalendarDays, Clock3, Gamepad2, IndianRupee, Loader2, LogOut, MoreVertical, Phone, ShoppingBag, UtensilsCrossed, UserCheck, Eye, CreditCard, Ban, Undo2, Trash2 } from "lucide-react";
+import { CalendarClock, CalendarDays, Clock3, Gamepad2, IndianRupee, Loader2, LogOut, MoreVertical, Phone, ShoppingBag, UtensilsCrossed, UserCheck, Eye, CreditCard, Ban, Undo2, Trash2 } from "lucide-react";
+import { canRescheduleAdvanceBooking } from "./RescheduleBookingDialog";
 import { formatCurrency } from "@/lib/currency";
 import { arenaDate, formatClockTime12h } from "@/lib/utils/dates";
 import { formatDbTime } from "@/lib/utils/timeSlots";
@@ -58,6 +59,7 @@ interface BookingsGridProps {
   foodEnabled?: boolean;
   accessoriesEnabled?: boolean;
   onPlannedEndSaved?: () => void | Promise<void>;
+  onReschedule?: (booking: any) => void;
   onCheckoutBilling: (bookingId: string) => void;
   /** Opens the cancel confirmation. Omitted where cancelling is not offered. */
   onCancel?: (booking: any) => void;
@@ -83,6 +85,7 @@ export function BookingsGrid({
   foodEnabled = true,
   accessoriesEnabled = true,
   onPlannedEndSaved,
+  onReschedule,
   onCheckoutBilling,
   onCancel,
   canCancel,
@@ -181,6 +184,7 @@ export function BookingsGrid({
           const playType = booking.shared_play_enabled ? "Shared" : "Classic Play";
           const showCheckIn = awaitingCheckIn || (!isFoodOnly && !isSession && booking.status === "confirmed");
           const showCheckOut = isPlaying || (!isFoodOnly && !isSession && booking.status === "checked_in");
+          const showReschedule = Boolean(onReschedule && canRescheduleAdvanceBooking(booking));
           const showRefund = Boolean(onMarkRefunded && needsRefund?.(booking));
           const showCancel = Boolean(onCancel && canCancel?.(booking));
           const showDelete = Boolean(onDelete && canDelete?.(booking));
@@ -394,6 +398,11 @@ export function BookingsGrid({
                       <DropdownMenuItem onSelect={() => onBookingClick(booking)}>
                         <Eye className="mr-2 h-4 w-4" /> View details
                       </DropdownMenuItem>
+                      {showReschedule && (
+                        <DropdownMenuItem onSelect={() => onReschedule?.(booking)}>
+                          <CalendarClock className="mr-2 h-4 w-4 text-primary" /> Reschedule time
+                        </DropdownMenuItem>
+                      )}
                       {(showAddOns && (accessoriesEnabled || foodEnabled) || showBilling && !showDirectBilling) && (
                         <DropdownMenuSeparator className="bg-[#363840]" />
                       )}

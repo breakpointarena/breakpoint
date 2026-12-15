@@ -21,6 +21,7 @@ import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl
 import { EditCustomerButton } from "@/components/admin/customers/EditCustomerButton";
 import { CheckInSessionDialog } from "@/components/admin/bookings/CheckInSessionDialog";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
+import { canRescheduleAdvanceBooking, RescheduleBookingDialog } from "@/components/admin/bookings/RescheduleBookingDialog";
 import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, setSharedPlayOnlineCreditParticipant, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
@@ -349,6 +350,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
   const [startTimeDraft, setStartTimeDraft] = useState("");
   const [startDateDraft, setStartDateDraft] = useState("");
   const [savingStartTime, setSavingStartTime] = useState(false);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [sharedRoster, setSharedRoster] = useState<string[]>([]);
   const [activePlayers, setActivePlayers] = useState<string[]>([]);
   const [selectedNewParticipantCustomerIds, setSelectedNewParticipantCustomerIds] = useState<string[]>([]);
@@ -1776,6 +1778,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     await loadBookingDetails();
     onUpdate?.();
   };
+
+  const canRescheduleAdvanceSlot = canRescheduleAdvanceBooking(booking);
   const isFiSimulator =
     booking?.walk_in_device_type_name?.trim().toLowerCase() === "fi simulator" ||
     ["fi_simulator", "other"].includes(deviceSlot?.devices?.device_type?.name) ||
@@ -2600,8 +2604,23 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                     {!isActiveActualWalkIn && (
                     <div className="flex items-start gap-3">
                       <Clock className="h-4 w-4 text-primary mt-0.5" />
-                      <div className="flex-1">
-                        <p className="text-label-enhanced text-muted-content mb-1">Time Slot</p>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <p className="text-label-enhanced text-muted-content">Time Slot</p>
+                          {canRescheduleAdvanceSlot && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label="Move time slot"
+                              onClick={() => setRescheduleOpen(true)}
+                              className="h-7 gap-1 px-2 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Move time
+                            </Button>
+                          )}
+                        </div>
                         <p className="text-base text-white font-semibold">
                           {isActiveActualWalkIn
                             ? `Playing for ${liveSessionDuration}`
@@ -2611,15 +2630,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                                 ? `${formatClockTime12h(booking.checked_in_at)} - ${formatClockTime12h(booking.completed_at)}`
                                 : "N/A"}
                         </p>
-                        {!isActiveActualWalkIn && (
-                          <p className="text-sm-enhanced text-secondary-content mt-1">
-                            Duration: {deviceSlot?.duration_hours != null
-                              ? `${deviceSlot.duration_hours}h`
-                              : booking.checked_in_at && booking.completed_at
-                                ? formatPlayedDuration(Math.ceil((new Date(booking.completed_at).getTime() - new Date(booking.checked_in_at).getTime()) / 60_000))
-                                : "N/A"}
-                          </p>
-                        )}
+                        <p className="text-sm-enhanced text-secondary-content mt-1">
+                          Duration: {deviceSlot?.duration_hours != null
+                            ? `${deviceSlot.duration_hours}h`
+                            : booking.checked_in_at && booking.completed_at
+                              ? formatPlayedDuration(Math.ceil((new Date(booking.completed_at).getTime() - new Date(booking.checked_in_at).getTime()) / 60_000))
+                              : "N/A"}
+                        </p>
                       </div>
                     </div>
                     )}
@@ -5456,6 +5473,16 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
         open={checkInOpen}
         onOpenChange={setCheckInOpen}
         onCheckedIn={async () => {
+          await loadBookingDetails();
+          onUpdate?.();
+        }}
+      />
+
+      <RescheduleBookingDialog
+        booking={booking}
+        open={rescheduleOpen}
+        onOpenChange={setRescheduleOpen}
+        onRescheduled={async () => {
           await loadBookingDetails();
           onUpdate?.();
         }}

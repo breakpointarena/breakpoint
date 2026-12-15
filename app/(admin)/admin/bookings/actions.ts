@@ -214,6 +214,7 @@ const BOOKING_LIST_SELECT = `
           device_id,
           device_type,
           device_station_number,
+          devices(device_type:device_types(id, name)),
           duration_hours,
           hourly_rate,
           slot_total,
@@ -5265,6 +5266,62 @@ export async function changeBookingStation(bookingId: string, deviceId: string) 
     return {
       success: false,
       error: err?.message || "Could not change the station.",
+    };
+  }
+}
+
+/** Move a confirmed advance booking to another date/time slot, keeping its duration. */
+export async function rescheduleAdvanceBookingSlot(input: {
+  bookingId: string;
+  slotDate: string;
+  startClock: string;
+  deviceId?: string | null;
+}) {
+  await requireStaff();
+
+  try {
+    const slotDate = String(input.slotDate || "").trim();
+    const startClock = String(input.startClock || "").trim().slice(0, 5);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(slotDate)) {
+      return { success: false as const, error: "Choose a valid date." };
+    }
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(startClock)) {
+      return { success: false as const, error: "Choose a valid start time." };
+    }
+
+    const { data, error } = await supabaseAdmin.rpc("move_advance_booking_slot_v1", {
+      p_booking_id: input.bookingId,
+      p_slot_date: slotDate,
+      p_slot_start_time: `${startClock}:00`,
+      p_device_id: input.deviceId || null,
+    });
+    if (error) throw error;
+
+    const result = (Array.isArray(data) ? data[0] : data) as {
+      slot_date: string;
+      slot_start_time: string;
+      slot_end_time: string;
+      device_id: string;
+      station_number: string;
+    } | null;
+    if (!result) {
+      return { success: false as const, error: "Could not move this booking slot." };
+    }
+
+    revalidatePath("/admin/bookings");
+    return {
+      success: true as const,
+      slotDate: result.slot_date,
+      slotStartTime: result.slot_start_time,
+      slotEndTime: result.slot_end_time,
+      deviceId: result.device_id,
+      stationNumber: result.station_number,
+    };
+  } catch (err: any) {
+    console.error("Reschedule advance booking slot error:", err);
+    return {
+      success: false as const,
+      error: String(err?.message || "Could not move this booking slot."),
     };
   }
 }
