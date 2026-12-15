@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { toast } from 'sonner'
 import { Eye, EyeOff, Lock, Mail, Gamepad2 } from 'lucide-react'
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
+import { BRAND } from '@/lib/brand';
 
 function LoginForm() {
   const router = useRouter()
@@ -67,8 +68,7 @@ function LoginForm() {
         toast.success(`Welcome back, ${roleName}!`, {
           description: 'Redirecting to dashboard...',
         })
-        router.push(redirectTo)
-        router.refresh()
+        window.location.assign(redirectTo)
       }
     } catch (error) {
       console.error('Login request failed:', error)
@@ -99,8 +99,8 @@ function LoginForm() {
                 <div className="absolute inset-0 bg-gradient-to-r from-primary via-amber-400 to-primary rounded-2xl blur-xl opacity-50 animate-pulse" />
                 <div className="relative bg-gradient-to-br from-zinc-900 to-[var(--background)] p-4 rounded-2xl border border-primary/30">
                   <Image
-                    src="/bp_logo.png"
-                    alt="Breakpoint Arena"
+                    src={BRAND.logoUrl}
+                    alt={BRAND.name}
                     width={64}
                     height={64}
                     className="w-16 h-16 object-contain rounded-lg"
@@ -111,7 +111,7 @@ function LoginForm() {
             </div>
 
             <div>
-              <CardTitle className="text-3xl font-black text-transparent bg-gradient-to-r from-white via-amber-100 to-white bg-clip-text mb-2">
+              <CardTitle className="text-3xl font-black text-white mb-2">
                 Admin Portal
               </CardTitle>
               <CardDescription className="text-muted-content">
@@ -132,7 +132,7 @@ function LoginForm() {
                   <Input
                     id="email"
                     type="email"
-                    placeholder="admin@breakpointarena.com"
+                    placeholder={BRAND.adminEmailPlaceholder}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
@@ -198,12 +198,12 @@ function LoginForm() {
           </CardContent>
         </Card>
 
-        {/* Breakpoint Arena Text */}
+        {/* Brand Name Text */}
         <div className="mt-8 text-center">
-          <p className="text-muted-content text-sm font-bold tracking-wider">
-            BREAKPOINT ARENA
+          <p className="text-zinc-200 text-sm font-bold tracking-wider uppercase">
+            {BRAND.name}
           </p>
-          <p className="text-zinc-700 text-xs mt-1">
+          <p className="text-zinc-400 text-xs mt-1">
             Admin Dashboard v1.0
           </p>
         </div>

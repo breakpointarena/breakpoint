@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Gamepad2, Facebook, Twitter, MessageSquare, Music, Youtube } from 'lucide-react';
+import { BRAND } from '@/lib/brand';
 import { getPublicArenaSettings } from '@/app/(customer)/settings-actions';
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from '@/lib/settings/arenaSettings';
 
@@ -57,19 +58,19 @@ export default function Footer() {
             {/* Logo */}
             <div className="flex items-center gap-3 mb-6">
               <Image
-                src="/bp_logo.png"
-                alt="Breakpoint Arena Logo"
+                src={BRAND.logoUrl}
+                alt={`${BRAND.name} Logo`}
                 width={40}
                 height={40}
                 className="w-10 h-10 object-contain rounded-md"
               />
-              <span className="text-2xl font-bold text-white tracking-wide" style={{ fontFamily: "'Oxanium', sans-serif" }}>
-                BREAK POINT ARENA
+              <span className="text-2xl font-bold uppercase text-white tracking-wide" style={{ fontFamily: "'Oxanium', sans-serif" }}>
+                {BRAND.name}
               </span>
             </div>
             {/* Description */}
             <p className="text-[#a1a1aa] text-sm leading-relaxed pr-0 lg:pr-8">
-              Break Point Arena is the ultimate premium gaming destination, offering state-of-the-art gaming stations, console hubs, competitive tournaments, custom memberships, and a curated menu to fuel your sessions. Book your slot now and level up your gaming experience.
+              {BRAND.footerAbout}
             </p>
           </div>
 
@@ -120,11 +121,13 @@ export default function Footer() {
         {/* Center aligned on mobile, split left/right on tablet/desktop */}
         <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left text-sm text-[#a1a1aa]">
           <p>
-            &copy; {currentYear} <span className="text-[#FFC107] hover:underline cursor-pointer">Break Point Arena</span>. All rights reserved by <span className="text-[#FFC107] hover:underline cursor-pointer">Break Point Arena</span>
+            &copy; {currentYear} <span className="text-[#FFC107] hover:underline cursor-pointer">{BRAND.name}</span>. All rights reserved by <span className="text-[#FFC107] hover:underline cursor-pointer">{BRAND.name}</span>
           </p>
-          <p>
-            Powered By <span className="text-[#FFC107]">Break Point Arena</span>
-          </p>
+          {BRAND.showPoweredBy && (
+            <p>
+              Powered By <span className="text-[#FFC107]">{BRAND.name}</span>
+            </p>
+          )}
           <div className="flex flex-wrap justify-center gap-6">
             <Link href="/terms" className="hover:text-white transition-colors duration-300">Terms & Conditions</Link>
             <Link href="/privacy" className="hover:text-white transition-colors duration-300">Privacy Policy</Link>

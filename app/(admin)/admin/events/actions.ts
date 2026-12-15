@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
+import { BRAND } from '@/lib/brand'
 
 function text(form: FormData, key: string): string {
   return String(form.get(key) || '').trim()
@@ -67,7 +68,7 @@ function eventFields(form: FormData) {
     event_type: text(form, 'event_type') || 'tournament',
     description: text(form, 'description'),
     cover_image_url: text(form, 'cover_image_url') || null,
-    venue: text(form, 'venue') || 'Breakpoint Arena',
+    venue: text(form, 'venue') || BRAND.name,
     starts_at: startsAt,
     ends_at: endsAt,
     registration_opens_at: opensAt,

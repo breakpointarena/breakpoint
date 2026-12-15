@@ -44,4 +44,6 @@ export const ARENA: ArenaDetails = {
   cancellationWindow: null,
 }
 
-export const BRAND_NAME = 'Break Point Arena'
+import { BRAND } from '@/lib/brand'
+
+export const BRAND_NAME = BRAND.name

@@ -12,6 +12,8 @@ import OTPVerification from '@/components/auth/OTPVerification'
 import { checkActiveSessionAction, resendOTPAction, sendOTPAction, verifyOTPAction } from '@/app/(customer)/booking/otp-actions'
 import { createEventRegistrationOrder, confirmEventRegistrationPayment } from '@/app/(customer)/events/payment-actions'
 import { openRazorpayCheckout, RazorpayDismissedError, RazorpayFailedError } from '@/lib/razorpay/checkout'
+import { BRAND } from '@/lib/brand'
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from '@/lib/payments/online-config'
 
 interface Props {
   event: {
@@ -115,7 +117,7 @@ export function EventRegistrationForm({ event }: Props) {
         keyId: order.keyId,
         orderId: order.orderId,
         amount: order.amount,
-        name: 'Breakpoint Arena',
+        name: BRAND.name,
         description: `${event.title} registration`,
         prefill: { name, email: email || undefined, contact: verifiedPhone },
         notes: { registration: order.registrationCode || '' },
@@ -233,8 +235,14 @@ export function EventRegistrationForm({ event }: Props) {
         )}
       </div>
 
-      <Button className="mt-6 w-full" onClick={register} disabled={!verifiedPhone || loading}>
-        {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Processing…</> : event.entry_fee > 0 ? `Pay ₹${totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} and register` : 'Complete free registration'}
+      {event.entry_fee > 0 && !ONLINE_PAYMENTS_ENABLED && (
+        <div className="mt-4 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-medium">
+          {ONLINE_PAYMENTS_DISABLED_MESSAGE}
+        </div>
+      )}
+
+      <Button className="mt-6 w-full" onClick={register} disabled={!verifiedPhone || loading || (event.entry_fee > 0 && !ONLINE_PAYMENTS_ENABLED)}>
+        {loading ? <><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Processing…</> : event.entry_fee > 0 ? (!ONLINE_PAYMENTS_ENABLED ? 'Online payment disabled' : `Pay ₹${totalDue.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} and register`) : 'Complete free registration'}
       </Button>
       <p className="mt-3 text-center text-xs text-secondary-content">Your phone number is used for registration and event updates.</p>
     </Card>

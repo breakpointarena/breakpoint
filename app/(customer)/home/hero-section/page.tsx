@@ -5,6 +5,7 @@ import { motion, AnimatePresence, Variants } from 'framer-motion';
 import { Gamepad2, ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/customer/layout/NavBar';
+import { BRAND } from '@/lib/brand';
 
 interface SlideData {
   id: number;
@@ -19,7 +20,7 @@ const slides: SlideData[] = [
   {
     id: 1,
     video: "/hero_video.mp4",
-    title: "WELCOME TO BREAK POINT ARENA",
+    title: `WELCOME TO ${BRAND.name.toUpperCase()}`,
     subtitle: "Experience the ultimate gaming destination with cutting-edge technology and unmatched performance.",
     price: "9.99"
   },

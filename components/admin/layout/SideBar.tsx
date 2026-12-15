@@ -14,6 +14,7 @@ import { toast } from "sonner";
 import { signOutAdmin } from "@/lib/auth/admin-signout";
 import { supabase } from "@/lib/supabase/client";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
+import { BRAND } from "@/lib/brand";
 import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 import { InstallAppButton } from "@/components/customer/layout/InstallAppButton";
@@ -146,8 +147,8 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
           {isOpen ? (
             <div className="flex items-center gap-3 min-w-0 hover:scale-[1.02] transition-transform duration-300 cursor-pointer animate-in fade-in duration-300">
               <Image
-                src="/bp_logo.png"
-                alt="Breakpoint Arena"
+                src={BRAND.logoUrl}
+                alt={BRAND.name}
                 width={40}
                 height={40}
                 className="w-10 h-10 flex-shrink-0 object-contain rounded-md"
@@ -155,15 +156,15 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
               />
               <div className="min-w-0">
                 <h1 className="text-base font-black tracking-tight text-primary drop-shadow-[0_0_10px_rgba(184,134,11,0.3)] truncate leading-tight">
-                  Break Point Arena
+                  {BRAND.name}
                 </h1>
                 <p className="text-xs text-[#a1a1aa] mt-0.5 font-medium truncate">Admin Panel</p>
               </div>
             </div>
           ) : (
             <Image
-              src="/bp_logo.png"
-              alt="BP"
+              src={BRAND.logoUrl}
+              alt={BRAND.shortName}
               width={32}
               height={32}
               className="w-8 h-8 flex-shrink-0 object-contain rounded-md animate-in fade-in duration-300"
