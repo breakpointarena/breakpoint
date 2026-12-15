@@ -22,7 +22,7 @@ import { EditCustomerButton } from "@/components/admin/customers/EditCustomerBut
 import { CheckInSessionDialog } from "@/components/admin/bookings/CheckInSessionDialog";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
 import { canRescheduleAdvanceBooking, RescheduleBookingDialog } from "@/components/admin/bookings/RescheduleBookingDialog";
-import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, setSharedPlayOnlineCreditParticipant, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { getBookingDetails, checkOutBooking, checkOutAdvanceSharedPlayPayLater, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, setSharedPlayOnlineCreditParticipant, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -109,6 +109,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
   const [deleteBookingOpen, setDeleteBookingOpen] = useState(false);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [loading, setLoading] = useState(false);
+  /**
+   * The fetch only starts in the effect below, i.e. after the first paint, so
+   * without this the first render has `loading === false` and `booking === null`
+   * and briefly shows "No booking data available" before the spinner appears.
+   * Barely visible inside an animating dialog; very visible on the standalone
+   * page, which is a cold load in a fresh tab.
+   */
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [refreshingFinalSharedCharges, setRefreshingFinalSharedCharges] = useState(false);
   const [checkInOpen, setCheckInOpen] = useState(false);
@@ -259,6 +267,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     }
     if (
       !bookingId ||
+      !hasLoaded ||
+      loading ||
       booking?.id !== bookingId ||
       booking?.status !== "completed" ||
       !booking?.shared_play_enabled ||
@@ -316,7 +326,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     setCheckoutAllCardAmount("0");
     setCheckoutAllKey(crypto.randomUUID());
     setCheckoutAllOpen(true);
-  }, [open, openSharedParticipantBilling, bookingId, booking]);
+  }, [open, openSharedParticipantBilling, bookingId, booking, hasLoaded, loading]);
   const [updatingPlayerCount, setUpdatingPlayerCount] = useState(false);
   const [foodItemToRemove, setFoodItemToRemove] = useState<any>(null);
   const [removingFoodItem, setRemovingFoodItem] = useState(false);
@@ -325,14 +335,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const foodCategoryList = Array.from(new Set(menuItems.map((item: any) => item.category as string)));
   const accessoryCategoryList = Array.from(new Set(shopAccessories.map((item: any) => item.category as string)));
-  /**
-   * The fetch only starts in the effect below, i.e. after the first paint, so
-   * without this the first render has `loading === false` and `booking === null`
-   * and briefly shows "No booking data available" before the spinner appears.
-   * Barely visible inside an animating dialog; very visible on the standalone
-   * page, which is a cold load in a fresh tab.
-   */
-  const [hasLoaded, setHasLoaded] = useState(false);
   const [bookingInfoExpanded, setBookingInfoExpanded] = useState(false);
   /** Open while the desk is changing when the customer expects to finish. */
   const [editingPlannedEnd, setEditingPlannedEnd] = useState(false);
@@ -353,10 +355,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
   const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [sharedRoster, setSharedRoster] = useState<string[]>([]);
   const [activePlayers, setActivePlayers] = useState<string[]>([]);
-  const [selectedNewParticipantCustomerIds, setSelectedNewParticipantCustomerIds] = useState<string[]>([]);
+  const [addingParticipantCustomerId, setAddingParticipantCustomerId] = useState<string | null>(null);
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
   const [addPlayerCustomerOpen, setAddPlayerCustomerOpen] = useState(false);
+  const [newCustomerPrefill, setNewCustomerPrefill] = useState<{ name: string; phone: string }>({ name: "", phone: "" });
   const [creatingPlayerCustomer, setCreatingPlayerCustomer] = useState(false);
   const [sharedPlayCustomers, setSharedPlayCustomers] = useState<SharedPlayCustomer[]>([]);
   const [loadingSharedPlayCustomers, setLoadingSharedPlayCustomers] = useState(false);
@@ -489,6 +492,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       setAddPlayerCustomerOpen(false);
       setFoodItemToRemove(null);
       setAccessoryItemToRemove(null);
+      setHasLoaded(false);
+      setBooking(null);
       return;
     }
     if (bookingId) {
@@ -1121,7 +1126,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
         ? await editWalkInCheckoutTime(bookingId, statedEnd!)
         : isFixedOnline
           ? await checkOutOnlineBookingAtTime(bookingId, statedEnd)
-          : await checkOutWalkInSession(bookingId, statedEnd);
+          : !isSession && booking?.shared_play_enabled
+            ? await checkOutAdvanceSharedPlayPayLater(bookingId, statedEnd)
+            : await checkOutWalkInSession(bookingId, statedEnd);
       if (result.success) {
         setCheckOutOpen(false);
         if (checkOutMode === "edit") {
@@ -1452,56 +1459,53 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     onUpdate?.();
   };
 
-  const handleAddSharedParticipant = async (customerOverride?: SharedPlayCustomer) => {
-    if (savingSharedPlay) return;
-    const customers = customerOverride
-      ? [customerOverride]
-      : selectedNewParticipantCustomerIds
-          .map((id) => sharedPlayCustomers.find((entry) => entry.id === id))
-          .filter((entry): entry is SharedPlayCustomer => Boolean(entry));
-    if (customers.length === 0) {
-      toast.error("Select at least one customer profile");
+  const openCreatePlayerCustomerDialog = (prefillFromSearch = "") => {
+    const query = prefillFromSearch.trim();
+    const looksLikePhone = /^[\d+\s()-]{3,}$/.test(query);
+    setNewCustomerPrefill({
+      name: query && !looksLikePhone ? query : "",
+      phone: query && looksLikePhone ? query.replace(/[^\d+]/g, "") : "",
+    });
+    setCustomerPickerOpen(false);
+    setAddPlayerCustomerOpen(true);
+  };
+
+  const handleAddSharedParticipant = async (customer: SharedPlayCustomer) => {
+    if (savingSharedPlay || !customer) return;
+    const normalizedName = customer.name.trim().toLocaleLowerCase();
+    const nextRoster = [...sharedRoster];
+    const existingRosterName = nextRoster.find((entry) => entry.toLowerCase() === normalizedName);
+    const existingParticipant = existingRosterName
+      ? booking?.shared_play_participants?.find((participant: SharedPlayParticipant) =>
+          participant.name.toLowerCase() === existingRosterName.toLowerCase())
+      : null;
+    if (existingParticipant?.customer_id === customer.id) {
+      toast.error(`${customer.name} is already on the player list.`);
       return;
     }
-    const uniqueNames = new Set<string>();
-    const nextRoster = [...sharedRoster];
-    const customerLinks: Array<{ customerId: string; name: string }> = [];
-    const addedNames: string[] = [];
-    for (const customer of customers) {
-      const normalizedName = customer.name.trim().toLocaleLowerCase();
-      if (uniqueNames.has(normalizedName)) {
-        toast.error("Select customers with different names to add them together.");
-        return;
-      }
-      uniqueNames.add(normalizedName);
-      const existingRosterName = nextRoster.find((entry) => entry.toLowerCase() === normalizedName);
-      const existingParticipant = existingRosterName
-        ? booking?.shared_play_participants?.find((participant: SharedPlayParticipant) =>
-            participant.name.toLowerCase() === existingRosterName.toLowerCase())
-        : null;
-      if (existingParticipant?.customer_id === customer.id) {
-        toast.error(`${customer.name} is already on the player list.`);
-        return;
-      }
-      if (existingParticipant?.customer_id) {
-        toast.error(`${customer.name} is linked to a different customer account.`);
-        return;
-      }
-      const rosterName = existingRosterName || customer.name;
-      if (!existingRosterName) nextRoster.push(customer.name);
-      customerLinks.push({ customerId: customer.id, name: rosterName });
-      addedNames.push(rosterName);
+    if (existingParticipant?.customer_id) {
+      toast.error(`${customer.name} is linked to a different customer account.`);
+      return;
     }
+    const rosterName = existingRosterName || customer.name;
+    if (!existingRosterName) nextRoster.push(customer.name);
+    const customerLinks = [{ customerId: customer.id, name: rosterName }];
+
+    setAddingParticipantCustomerId(customer.id);
     const saved = await handleSaveSharedPlay(
       true,
       nextRoster,
       activePlayers,
-      `${addedNames.length} player${addedNames.length === 1 ? "" : "s"} added. Select them and tap Sit in to start their timer.`,
+      `${rosterName} added. Select players and tap Sit in to start their timer.`,
       customerLinks
     );
+    setAddingParticipantCustomerId(null);
     if (saved) {
-      setSelectedNewParticipantCustomerIds([]);
-      setSelectedParticipants(addedNames);
+      setSelectedParticipants((current) =>
+        current.some((name) => name.toLowerCase() === rosterName.toLowerCase())
+          ? current
+          : [...current, rosterName]
+      );
     }
   };
 
@@ -1530,6 +1534,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     const createdCustomer: SharedPlayCustomer = result.customer;
     setSharedPlayCustomers((current) => [...current, createdCustomer].sort((a, b) => a.name.localeCompare(b.name)));
     setAddPlayerCustomerOpen(false);
+    setNewCustomerPrefill({ name: "", phone: "" });
     form.reset();
     await handleAddSharedParticipant(createdCustomer);
   };
@@ -2067,10 +2072,16 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     ? arenaClockTime(new Date(new Date(booking.checked_in_at).getTime() + 60 * 60 * 1000)).slice(0, 5)
     : "";
 
+  const canEditAdvanceExpectedFinish =
+    isFixedOnline ||
+    (booking?.billed_on_actual_time !== true &&
+      booking?.shared_play_enabled === true &&
+      (booking?.booking_device_slots?.length ?? 0) === 1);
+
   const compactExpectedFinish =
     booking &&
     booking.status === "checked_in" &&
-    (isSession || isFixedOnline) ? (
+    (isSession || canEditAdvanceExpectedFinish) ? (
       editingPlannedEnd ? (
         <div className="space-y-2">
           <p className="text-sm font-semibold text-white">Expected Finish</p>
@@ -2180,7 +2191,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
           Check In &amp; Start Session
         </Button>
       )}
-      {isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
+      {booking.status === "checked_in" && (
+        isSession
+          ? (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at))
+          : booking.shared_play_enabled && (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)
+      ) && (
         <Button
           onClick={handleSessionCheckOut}
           disabled={actionLoading || (booking.shared_play_enabled && (participantCheckoutLoading || hasActiveSharedPlayPlayers))}
@@ -2668,12 +2683,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                     expectedFinish={variant === "modal" ? compactExpectedFinish : undefined}
                   />
                 )}
-                {variant === "modal" && isFixedOnline && booking.status === "checked_in" && (
+                {variant === "modal" && canEditAdvanceExpectedFinish && booking.status === "checked_in" && (
                   <Card className="rounded-xl border border-[#27272a] bg-[var(--surface)] p-4">
                     {compactExpectedFinish}
                   </Card>
                 )}
-                {variant === "page" && (isSession || isFixedOnline) && booking.status === "checked_in" && (
+                {variant === "page" && (isSession || canEditAdvanceExpectedFinish) && booking.status === "checked_in" && (
                   <Card className="space-y-3 rounded-xl border border-[#27272a] bg-[var(--surface)] p-3">
                     <div className="flex items-center justify-between gap-3">
                       <p className="text-xs font-black uppercase tracking-wider text-muted-content">
@@ -3384,7 +3399,22 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                           </div>
                         </div>
                       </div>
-                      {booking.status === "checked_in" && (
+                      {booking.status === "checked_in" && (() => {
+                        const trimmedSearch = customerSearchQuery.trim();
+                        const normalizedSearch = trimmedSearch.toLowerCase();
+                        const matchingCustomers = sharedPlayCustomers.filter((customer) => {
+                          const alreadyAdded = booking.shared_play_participants?.some(
+                            (participant: SharedPlayParticipant) => participant.customer_id === customer.id
+                          );
+                          if (alreadyAdded) return false;
+                          return (
+                            !normalizedSearch ||
+                            customer.name.toLowerCase().includes(normalizedSearch) ||
+                            customer.phone.toLowerCase().includes(normalizedSearch) ||
+                            customer.email?.toLowerCase().includes(normalizedSearch)
+                          );
+                        });
+                        return (
                         <div className="flex flex-row items-center gap-2">
                           <Popover
                             open={customerPickerOpen}
@@ -3399,21 +3429,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                                 variant="outline"
                                 disabled={loadingSharedPlayCustomers}
                                 aria-label="Search customers to add as a player"
-                              className="order-2 min-w-0 flex-1 justify-between border-[#3f3f46] bg-[var(--surface)] px-2 text-left text-white sm:px-3"
+                                className="min-w-0 flex-1 justify-between border-[#3f3f46] bg-[var(--surface)] px-3 text-left text-white"
                               >
-                                <span className="truncate">
+                                <span className="truncate text-secondary-content">
                                   {loadingSharedPlayCustomers
                                     ? "Loading customer profiles..."
-                                    : selectedNewParticipantCustomerIds.length > 0
-                                      ? `${selectedNewParticipantCustomerIds.length} customer${selectedNewParticipantCustomerIds.length === 1 ? "" : "s"} selected`
-                                      : "Select customers by name"}
+                                    : "Search customer by name or phone to add..."}
                                 </span>
                                 <Search className="ml-2 h-4 w-4 shrink-0 text-secondary-content" />
                               </Button>
                             </PopoverTrigger>
                             <PopoverContent
                               align="start"
-                              className="w-[min(22rem,calc(100vw-2rem))] border-[#3f3f46] bg-[var(--surface)] p-2 text-white"
+                              className="w-[min(24rem,calc(100vw-2rem))] border-[#3f3f46] bg-[var(--surface)] p-2 text-white"
                             >
                               <div className="relative">
                                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary-content" />
@@ -3427,95 +3455,93 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                                 />
                               </div>
                               <div
-                                className="mt-2 max-h-[40vh] min-h-0 overflow-y-scroll overscroll-contain touch-pan-y"
+                                className="mt-2 max-h-[38vh] min-h-0 space-y-1 overflow-y-scroll overscroll-contain touch-pan-y"
                                 onWheel={(event) => event.stopPropagation()}
                                 onTouchMove={(event) => event.stopPropagation()}
                               >
-                                {sharedPlayCustomers
-                                  .filter((customer) => !booking.shared_play_participants?.some(
-                                    (participant: SharedPlayParticipant) => participant.customer_id === customer.id
-                                  ))
-                                  .filter((customer) => {
-                                    const query = customerSearchQuery.trim().toLowerCase();
-                                    return !query ||
-                                      customer.name.toLowerCase().includes(query) ||
-                                      customer.phone.toLowerCase().includes(query) ||
-                                      customer.email?.toLowerCase().includes(query);
-                                  })
-                                  .map((customer) => (
-                                    <button
+                                {matchingCustomers.map((customer) => {
+                                  const isAddingThis = addingParticipantCustomerId === customer.id;
+                                  return (
+                                    <div
                                       key={customer.id}
-                                      type="button"
-                                      aria-pressed={selectedNewParticipantCustomerIds.includes(customer.id)}
-                                      onClick={() => {
-                                        setSelectedNewParticipantCustomerIds((current) => current.includes(customer.id)
-                                          ? current.filter((id) => id !== customer.id)
-                                          : [...current, customer.id]);
-                                      }}
-                                      className={`flex w-full items-center gap-3 rounded px-3 py-2 text-left ${selectedNewParticipantCustomerIds.includes(customer.id) ? "bg-emerald-500/10" : "hover:bg-zinc-800"}`}
+                                      className="flex items-center gap-2 rounded-md px-2.5 py-2 hover:bg-zinc-800/80"
                                     >
-                                      <span className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border ${selectedNewParticipantCustomerIds.includes(customer.id) ? "border-emerald-400 bg-emerald-400 text-black" : "border-zinc-600"}`}>
-                                        {selectedNewParticipantCustomerIds.includes(customer.id) && <CheckCircle2 className="h-3.5 w-3.5" />}
-                                      </span>
-                                      <span className="min-w-0 flex-1">
-                                        <span className="block truncate text-sm font-semibold text-white">{customer.name}</span>
-                                        <span className="block truncate text-xs text-secondary-content">
+                                      <div className="min-w-0 flex-1">
+                                        <p className="truncate text-sm font-semibold text-white">{customer.name}</p>
+                                        <p className="truncate text-xs text-secondary-content">
                                           {customer.phone}{customer.email ? ` · ${customer.email}` : ""}
-                                        </span>
-                                      </span>
-                                    </button>
-                                  ))}
-                                {!loadingSharedPlayCustomers && sharedPlayCustomers.filter((customer) => {
-                                  const query = customerSearchQuery.trim().toLowerCase();
-                                  return !booking.shared_play_participants?.some(
-                                    (participant: SharedPlayParticipant) => participant.customer_id === customer.id
-                                  ) &&
-                                    (!query || customer.name.toLowerCase().includes(query) ||
-                                      customer.phone.toLowerCase().includes(query) ||
-                                      customer.email?.toLowerCase().includes(query));
-                                }).length === 0 && (
-                                  <p className="px-3 py-4 text-center text-xs text-secondary-content">
-                                    No matching unlinked customers. Use + to create a profile.
+                                        </p>
+                                      </div>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={savingSharedPlay || loadingSharedPlayCustomers}
+                                        onClick={() => void handleAddSharedParticipant(customer)}
+                                        aria-label={`Add ${customer.name} as player`}
+                                        className="h-7 shrink-0 bg-primary px-2.5 text-xs font-black text-black hover:bg-primary-hover"
+                                      >
+                                        {isAddingThis ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <>
+                                            <Plus className="mr-1 h-3.5 w-3.5" />
+                                            Add
+                                          </>
+                                        )}
+                                      </Button>
+                                    </div>
+                                  );
+                                })}
+                                {!loadingSharedPlayCustomers && matchingCustomers.length === 0 && (
+                                  <p className="px-3 py-3 text-center text-xs text-secondary-content">
+                                    No matching customer found.
                                   </p>
                                 )}
                               </div>
+                              <div className="mt-2 border-t border-[#27272a] pt-2">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={savingSharedPlay}
+                                  onClick={() => openCreatePlayerCustomerDialog(trimmedSearch)}
+                                  className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+                                >
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  {trimmedSearch
+                                    ? `Create & add "${trimmedSearch}"`
+                                    : "Create new customer & add"}
+                                </Button>
+                              </div>
                             </PopoverContent>
                           </Popover>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            aria-label="Add selected customers as players"
-                            title="Add selected customers as players"
-                            disabled={selectedNewParticipantCustomerIds.length === 0 || savingSharedPlay || loadingSharedPlayCustomers}
-                            onClick={() => void handleAddSharedParticipant()}
-                            className="order-3 shrink-0 border-[#3f3f46] text-white"
-                          >
-                            {savingSharedPlay ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                          </Button>
                           <Dialog open={addPlayerCustomerOpen} onOpenChange={(open) => !creatingPlayerCustomer && setAddPlayerCustomerOpen(open)}>
                             <Button
                               type="button"
                               variant="outline"
                               size="sm"
-                              aria-label="Create customer and add as player"
-                              title="Create customer and add as player"
-                              onClick={() => setAddPlayerCustomerOpen(true)}
-                              className="order-1 shrink-0 border-[#3f3f46] px-2 text-white sm:px-3"
+                              aria-label="Create new customer and add as player"
+                              onClick={() => openCreatePlayerCustomerDialog(trimmedSearch)}
+                              className="shrink-0 border-[#3f3f46] px-2.5 text-white hover:bg-white/5 sm:px-3"
                             >
-                              <UserPlus className="mr-2 h-4 w-4" />
-                              Add Player
+                              <UserPlus className="mr-1.5 h-4 w-4" />
+                              New customer
                             </Button>
                             <DialogContent className="max-w-md border-[#27272a] bg-[var(--background)] text-white">
                               <DialogHeader>
                                 <DialogTitle className="text-lg font-black uppercase">Add Player Customer</DialogTitle>
                               </DialogHeader>
-                              <form onSubmit={handleCreatePlayerCustomer} className="space-y-4">
+                              <form
+                                key={`${addPlayerCustomerOpen}-${newCustomerPrefill.name}-${newCustomerPrefill.phone}`}
+                                onSubmit={handleCreatePlayerCustomer}
+                                className="space-y-4"
+                              >
                                 <div className="space-y-2">
                                   <Label htmlFor="shared-player-customer-name">Name</Label>
                                   <Input
                                     id="shared-player-customer-name"
                                     name="name"
+                                    defaultValue={newCustomerPrefill.name}
                                     maxLength={100}
                                     required
                                     className="border-[#3f3f46] bg-[var(--surface)] text-white"
@@ -3528,6 +3554,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                                     name="phone"
                                     type="tel"
                                     inputMode="numeric"
+                                    defaultValue={newCustomerPrefill.phone}
                                     maxLength={15}
                                     required
                                     className="border-[#3f3f46] bg-[var(--surface)] text-white"
@@ -3555,7 +3582,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                             </DialogContent>
                           </Dialog>
                         </div>
-                      )}
+                        );
+                      })()}
                       {booking.status === "checked_in" && variant === "page" && (
                         <p className="text-right text-[10px] text-muted-content">Live estimates update every 10 seconds</p>
                       )}
@@ -3822,23 +3850,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                     const liveSharedExtraPlayersTotal = isLiveSharedSession
                       ? sharedPlayCalculation?.extraPlayersTotal || 0
                       : 0;
+                    const slotDeviceCharges = slots.reduce(
+                      (sum: number, slot: any) => sum + (Number(slot.slot_total) || 0),
+                      0
+                    );
+                    const slotExtraPlayersTotal = slots.reduce(
+                      (sum: number, slot: any) => sum + (Number(slot.extra_players_total) || 0),
+                      0
+                    );
+                    const fallbackDeviceTotal = slots.length === 0 ? Number(booking.device_subtotal || 0) : 0;
                     const deviceCharges = isLiveSharedSession
                       ? sharedPlayCalculation?.deviceCharges || 0
                       : isLiveStandardSession
                         ? standardLivePricing.deviceCharges
-                      : slots.reduce(
-                      (sum: number, slot: any) => sum + (Number(slot.slot_total) || 0),
-                      0
-                    );
+                        : slots.length > 0
+                          ? slotDeviceCharges
+                          : fallbackDeviceTotal;
 
                     const extraPlayersTotal = isLiveSharedSession
                       ? liveSharedExtraPlayersTotal
                       : isLiveStandardSession
                         ? standardLivePricing.extraPlayersTotal
-                      : slots.reduce(
-                      (sum: number, slot: any) => sum + (Number(slot.extra_players_total) || 0),
-                      0
-                    );
+                        : slotExtraPlayersTotal;
 
                     const liveDeviceSubtotal = isLiveSharedSession
                       ? liveSharedTotal
@@ -3865,7 +3898,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                             {/* The rate breakdown only describes a single slot; with
                                 several stations on one booking it would be quoting
                                 one of them against the sum of all. */}
-                            {isLiveActualSession
+                            {isLiveActualSession || (slots.length === 0 && fallbackDeviceTotal > 0)
                               ? "Device Booking:"
                               : slots.length === 1
                                 ? `Device Booking (${durationHours} hrs × ₹${hourlyRate}):`
