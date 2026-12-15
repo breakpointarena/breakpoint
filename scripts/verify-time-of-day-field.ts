@@ -17,7 +17,7 @@
 
 import assert from 'node:assert/strict'
 import { toParts, toTime24 } from '../components/ui/time-of-day-field'
-import { formatDbTimeRange, formatTo24Hour } from '../lib/utils/timeSlots'
+import { computeRescheduledEndClock, formatDbTimeRange, formatTo24Hour, getSlotDurationMinutes } from '../lib/utils/timeSlots'
 
 let failures = 0
 
@@ -125,6 +125,18 @@ check('and the edit modal reads that back to where it started', () => {
     const [start, end] = stored.split(' - ').map((part) => formatTo24Hour(part.trim()))
     assert.equal(formatDbTimeRange(start, end), stored, `${stored} did not survive editing`)
   }
+})
+
+check('moving an afternoon slot keeps duration intact', () => {
+  const duration = getSlotDurationMinutes('15:00:00', '16:00:00')
+  assert.equal(duration, 60)
+  assert.equal(computeRescheduledEndClock('16:00', duration), '17:00')
+})
+
+check('moving a late-evening slot wraps past midnight cleanly', () => {
+  const duration = getSlotDurationMinutes('23:00:00', '00:30:00')
+  assert.equal(duration, 90)
+  assert.equal(computeRescheduledEndClock('23:30', duration), '01:00')
 })
 
 console.log(
