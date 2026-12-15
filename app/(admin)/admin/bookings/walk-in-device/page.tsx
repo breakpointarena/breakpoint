@@ -1268,7 +1268,18 @@ export default function WalkInBookingPage() {
                                         <div className="min-w-0 flex-1">
                                           <div className="flex items-start justify-between gap-2">
                                             <p className="truncate text-sm font-black text-white">
-                                              {stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number)}
+                                              {(() => {
+                                                const stationLabel = stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number);
+                                                const numberedStation = stationLabel.match(/^(.*?\s)(\d+)$/);
+                                                return (deviceType.name === "ps5" || deviceType.name === "medium_snooker") && numberedStation ? (
+                                                  <>
+                                                    {numberedStation[1]}
+                                                    <span className={`rounded-md px-2 py-0.5 leading-none font-black ${numberedStation[2] === "1" ? "bg-primary/20 text-primary" : "bg-amber-200/15 text-amber-200"}`}>
+                                                      #<span className="text-lg">{numberedStation[2]}</span>
+                                                    </span>
+                                                  </>
+                                                ) : stationLabel;
+                                              })()}
                                             </p>
                                             <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
                                               isSelected ? "border-primary bg-primary text-black" : "border-zinc-600"
