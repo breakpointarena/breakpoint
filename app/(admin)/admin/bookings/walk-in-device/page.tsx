@@ -1991,11 +1991,11 @@ export default function WalkInBookingPage() {
 
                   {startMode === "manual" && (
                     <div className="space-y-2 animate-in fade-in slide-in-from-top-1 duration-150">
-                      <Label className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white">
-                        <Clock className="h-5 w-5 text-zinc-200" />Started At
-                      </Label>
                       <div className="space-y-3 rounded-xl border border-zinc-800 bg-[#151619] p-4">
                       <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                        <Label className="flex items-center gap-2 text-sm font-black uppercase tracking-wider text-white sm:col-span-2">
+                          <Clock className="h-5 w-5 text-zinc-200" />Started At
+                        </Label>
                         <TimeOfDayField
                           name="walkInStartedAt"
                           label="Session start"
