@@ -35,6 +35,7 @@ import {
   formatClockTime12h,
 } from "@/lib/utils/dates";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
+import { supportsSplitOrLoserPayMode } from "@/lib/bookings/sharedPlay";
 
 export interface CheckInTargetBooking {
   id: string;
@@ -78,26 +79,15 @@ export function CheckInSessionDialog({
   const [selectedStationId, setSelectedStationId] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
-  const [playMode, setPlayMode] = useState<"standard" | "shared">("standard");
+  const [playMode, setPlayMode] = useState<"standard" | "shared" | "loser_pays">("standard");
 
   const isSession = target?.billed_on_actual_time === true;
   const firstSlot = target?.booking_device_slots?.[0] || null;
-  const sharedPlayDeviceTypes = new Set([
-    "standard_snooker",
-    "medium_snooker",
-    "american_pool",
-    "standard snooker",
-    "medium snooker",
-    "american pool",
-    "standard snooker table",
-    "medium snooker table",
-    "american pool table",
-  ]);
   const canChooseSharedPlay = [
     target?.walk_in_device_type_name,
     firstSlot?.device_type,
     deviceTypeName,
-  ].some((typeName) => sharedPlayDeviceTypes.has(String(typeName || "").trim().toLowerCase()));
+  ].some((typeName) => supportsSplitOrLoserPayMode(typeName));
   const todayStr = useMemo(() => arenaToday(new Date()), [open]);
   const yesterdayStr = useMemo(() => arenaDateOffset(-1), [open]);
 
@@ -191,6 +181,8 @@ export function CheckInSessionDialog({
     try {
       const enableSharedPlayAfterCheckIn = async (stationDetail?: string) => {
         const participantName = target.customer_name?.trim() || "Player 1";
+        const targetMode = playMode === "loser_pays" ? "loser_pays" : "shared";
+        const modeLabel = targetMode === "loser_pays" ? "Loser Pays" : "Shared Play";
         const sharedPlayResult = await setSharedPlayParticipants(
           target.id,
           true,
@@ -201,15 +193,20 @@ export function CheckInSessionDialog({
           null,
           null,
           null,
-          true
+          true,
+          targetMode
         );
         if (!sharedPlayResult.success) {
-          toast.error("Checked in, but Shared Play could not be enabled", {
+          toast.error(`Checked in, but ${modeLabel} could not be enabled`, {
             description: sharedPlayResult.error
           });
         } else {
-          toast.success("Checked in — Shared Play ready", {
-            description: `${stationDetail ? `${stationDetail} · ` : ""}select players and tap Sit in when the frame starts`
+          toast.success(`Checked in — ${modeLabel} ready`, {
+            description:
+              `${stationDetail ? `${stationDetail} · ` : ""}` +
+              (targetMode === "loser_pays"
+                ? "add players and start Frame 1"
+                : "select players and tap Sit in when the frame starts")
           });
         }
       };
@@ -226,7 +223,7 @@ export function CheckInSessionDialog({
           toast.error("Check-in failed", { description: result.error });
           return;
         }
-        if (playMode === "shared") {
+        if (playMode !== "standard") {
           await enableSharedPlayAfterCheckIn(`Station ${result.stationNumber}`);
         } else {
           toast.success("Checked in — playing now", {
@@ -253,7 +250,7 @@ export function CheckInSessionDialog({
             toast.error("Check-in failed", { description: result.error });
             return;
           }
-          if (playMode === "shared") {
+          if (playMode !== "standard") {
             await enableSharedPlayAfterCheckIn(`Station ${result.stationNumber}`);
           } else {
             toast.success("Customer checked in", {
@@ -268,7 +265,7 @@ export function CheckInSessionDialog({
             toast.error("Check-in failed", { description: result.error });
             return;
           }
-          if (playMode === "shared") {
+          if (playMode !== "standard") {
             await enableSharedPlayAfterCheckIn(target.booking_number ? `Booking ${target.booking_number}` : undefined);
           } else {
             toast.success("Customer checked in", {
@@ -336,7 +333,7 @@ export function CheckInSessionDialog({
                     Choose how this session will be tracked and billed.
                   </p>
                 </div>
-                <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Play mode">
+                <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="Play mode">
                   {[
                     {
                       value: "standard" as const,
@@ -347,6 +344,11 @@ export function CheckInSessionDialog({
                       value: "shared" as const,
                       title: "Shared play",
                       description: "Track participants’ play time and individual charges."
+                    },
+                    {
+                      value: "loser_pays" as const,
+                      title: "Loser Pays",
+                      description: "Frame-based play where losers pay the frame charge."
                     }
                   ].map((mode) => {
                     const selected = playMode === mode.value;

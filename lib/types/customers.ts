@@ -4,6 +4,7 @@ export interface CustomerRow {
   phone: string;
   email: string | null;
   date_of_birth: string;
+  photo_url?: string | null;
   created_at: string;
   subscription_name: string | null;
   subscription_status: "active" | "expired" | null;

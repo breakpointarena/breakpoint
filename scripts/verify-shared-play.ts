@@ -7,8 +7,13 @@ import {
   formatSharedPlayWalletSurplusNote,
   getSharedPlayParticipantChargeAmount,
   getFoodAssignableParticipants,
+  getParticipantFrameStats,
+  getSharedPlayFrames,
   getSharedPlaySessions,
+  getUnresolvedLoserPayFrames,
+  resolveBookingPlayMode,
   resolveSharedPlayOwnerParticipantId,
+  supportsSplitOrLoserPayMode,
 } from '../lib/bookings/sharedPlay'
 import { liveSessionEstimate } from '../lib/bookings/liveSessionAmount'
 
@@ -263,5 +268,70 @@ const walletSurplusNote = formatSharedPlayWalletSurplusNote({
   bookingNumber: 'BP-1234',
 })
 assert.equal(walletSurplusNote, 'Remaining from 15 Dec 2026 after ₹300.00 (BP-1234)')
+
+assert.equal(supportsSplitOrLoserPayMode('standard_snooker'), true)
+assert.equal(supportsSplitOrLoserPayMode('American Pool Table'), true)
+assert.equal(supportsSplitOrLoserPayMode('ps5'), false)
+
+assert.equal(resolveBookingPlayMode({ play_mode: 'loser_pays', shared_play_enabled: true }), 'loser_pays')
+assert.equal(resolveBookingPlayMode({ play_mode: 'shared', shared_play_enabled: true }), 'shared')
+assert.equal(resolveBookingPlayMode({ play_mode: null, shared_play_enabled: true }), 'shared')
+assert.equal(resolveBookingPlayMode({ play_mode: null, shared_play_enabled: false }), 'classic')
+
+const loserPayFrames = getSharedPlayFrames(
+  [
+    {
+      id: 'p1-f1',
+      participant_id: 'p1',
+      started_at: '2026-12-15T10:00:00.000Z',
+      ended_at: '2026-12-15T10:20:00.000Z',
+      frame_result: 'winner',
+    },
+    {
+      id: 'p2-f1',
+      participant_id: 'p2',
+      started_at: '2026-12-15T10:00:00.000Z',
+      ended_at: '2026-12-15T10:20:00.000Z',
+      frame_result: 'loser',
+    },
+    {
+      id: 'p1-f2',
+      participant_id: 'p1',
+      started_at: '2026-12-15T10:20:00.000Z',
+      ended_at: '2026-12-15T10:40:00.000Z',
+      frame_result: null,
+    },
+    {
+      id: 'p2-f2',
+      participant_id: 'p2',
+      started_at: '2026-12-15T10:20:00.000Z',
+      ended_at: '2026-12-15T10:40:00.000Z',
+      frame_result: null,
+    },
+    {
+      id: 'p1-f3',
+      participant_id: 'p1',
+      started_at: '2026-12-15T10:40:00.000Z',
+      ended_at: null,
+      frame_result: null,
+    },
+    {
+      id: 'p2-f3',
+      participant_id: 'p2',
+      started_at: '2026-12-15T10:40:00.000Z',
+      ended_at: null,
+      frame_result: null,
+    },
+  ],
+  new Date('2026-12-15T10:50:00.000Z')
+)
+
+const unresolvedFrames = getUnresolvedLoserPayFrames(loserPayFrames)
+assert.equal(unresolvedFrames.length, 1)
+assert.deepEqual(unresolvedFrames[0]?.periodIds, ['p1-f2', 'p2-f2'])
+
+const frameStats = getParticipantFrameStats(loserPayFrames)
+assert.deepEqual(frameStats.get('p1'), { won: 1, lost: 0, played: 2 })
+assert.deepEqual(frameStats.get('p2'), { won: 0, lost: 1, played: 2 })
 
 console.log('Shared-play time split and extra-player charges passed.')

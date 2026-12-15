@@ -6,7 +6,8 @@ import { toast } from "sonner";
 import { formatPlayedDuration, sessionTimes } from "@/lib/bookings/walkInSession";
 import { arenaClockTime, formatClockTime12h } from "@/lib/utils/dates";
 import { formatDbTimeRange } from "@/lib/utils/timeSlots";
-import { getSharedPlaySessions, type SharedPlayPeriod } from "@/lib/bookings/sharedPlay";
+import { getSharedPlaySessions, resolveBookingPlayMode, type SharedPlayPeriod } from "@/lib/bookings/sharedPlay";
+import type { BookingPlayMode } from "@/lib/types/shared-play";
 import { setOnlineBookingExpectedFinish, setWalkInPlannedEnd } from "@/app/(admin)/admin/bookings/actions";
 
 export function QuickExtendTill({
@@ -212,6 +213,7 @@ export function SessionTimesCell({
     completed_at?: string | null;
     walk_in_planned_end?: string | null;
     shared_play_enabled?: boolean | null;
+    play_mode?: BookingPlayMode | null;
     shared_play_participants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   };
 }) {
@@ -257,6 +259,7 @@ export function SessionSummaryLine({
   completedAt,
   plannedEndAt,
   sharedPlayEnabled,
+  playMode,
   sharedPlayParticipants = [],
   bookingId,
   billedOnActualTime = true,
@@ -264,11 +267,23 @@ export function SessionSummaryLine({
 }: SessionTimes & {
   status: string;
   sharedPlayEnabled?: boolean | null;
+  playMode?: BookingPlayMode | null;
   sharedPlayParticipants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   bookingId?: string;
   billedOnActualTime?: boolean | null;
   onPlannedEndSaved?: () => void | Promise<void>;
 }) {
+  const effectivePlayMode = resolveBookingPlayMode({
+    play_mode: playMode,
+    shared_play_enabled: sharedPlayEnabled,
+  });
+  const playModeLabel =
+    effectivePlayMode === "loser_pays"
+      ? "Loser Pays"
+      : effectivePlayMode === "shared"
+        ? "Shared"
+        : "Classic Play";
+  const isSplitOrLoserMode = effectivePlayMode !== "classic";
   if (status === "confirmed") {
     return (
       <span className="flex items-center gap-1.5 text-amber-400">
@@ -283,8 +298,8 @@ export function SessionSummaryLine({
       <span className="flex flex-col gap-0.5">
         <span className="flex items-center gap-1.5 text-white font-semibold">
           <UsersRound className="h-3 w-3 text-green-400" />
-          {sharedPlayEnabled ? "Shared" : "Classic Play"} ·{" "}
-          {sharedPlayEnabled ? (
+          {playModeLabel} ·{" "}
+          {isSplitOrLoserMode ? (
             <SharedPlayTimer participants={sharedPlayParticipants} showStatus />
           ) : (
             <>Playing <SessionTimer checkedInAt={checkedInAt} /></>
@@ -319,8 +334,8 @@ export function SessionSummaryLine({
       <span className="flex flex-col gap-0.5">
         <span className="flex items-center gap-1.5 text-secondary-content">
           <UsersRound className="h-3 w-3" />
-          {sharedPlayEnabled ? "Shared" : "Classic Play"} · Played{" "}
-          {sharedPlayEnabled ? (
+          {playModeLabel} · Played{" "}
+          {isSplitOrLoserMode ? (
             <SharedPlayTimer participants={sharedPlayParticipants} completedAt={completedAt} />
           ) : (
             formatPlayedDuration(sessionMinutes(checkedInAt, completedAt))
@@ -380,6 +395,7 @@ export function BookingTimingCell({
     completed_at?: string | null;
     walk_in_planned_end?: string | null;
     shared_play_enabled?: boolean | null;
+    play_mode?: BookingPlayMode | null;
     shared_play_participants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   };
   slot?: { slot_start_time?: string | null; slot_end_time?: string | null } | null;
@@ -394,6 +410,7 @@ export function BookingTimingCell({
         completedAt={booking.completed_at || null}
         plannedEndAt={booking.walk_in_planned_end || null}
         sharedPlayEnabled={booking.shared_play_enabled}
+        playMode={booking.play_mode}
         sharedPlayParticipants={booking.shared_play_participants || []}
         bookingId={booking.id}
         billedOnActualTime={booking.billed_on_actual_time}
@@ -467,6 +484,7 @@ export function SessionTimeline({
   plannedEndAt,
   totalAmount,
   sharedPlayEnabled = false,
+  playMode,
   sharedPlayParticipants = [],
   compact = false,
   expectedFinish
@@ -474,10 +492,15 @@ export function SessionTimeline({
   status: string;
   totalAmount?: number | null;
   sharedPlayEnabled?: boolean | null;
+  playMode?: BookingPlayMode | null;
   sharedPlayParticipants?: Array<{ id: string; shared_play_periods?: SharedPlayPeriod[] }>;
   compact?: boolean;
   expectedFinish?: ReactNode;
 }) {
+  const effectivePlayMode = resolveBookingPlayMode({
+    play_mode: playMode,
+    shared_play_enabled: sharedPlayEnabled,
+  });
   const sharedPlayPeriods = sharedPlayParticipants.flatMap((participant) =>
     (participant.shared_play_periods || []).map((period) => ({
       ...period,
@@ -558,9 +581,11 @@ export function SessionTimeline({
       icon: <LogOut className="h-3.5 w-3.5" />,
       label: "Checked out",
       value: timeOnly(completedAt),
-      note: sharedPlayEnabled
-        ? "Session closed; shared billing follows player sit-out times"
-        : "Billing stops here",
+      note: effectivePlayMode === "loser_pays"
+        ? "Session closed; billing follows completed frame winners/losers"
+        : sharedPlayEnabled
+          ? "Session closed; shared billing follows player sit-out times"
+          : "Billing stops here",
       tone: "text-blue-400"
     });
   }

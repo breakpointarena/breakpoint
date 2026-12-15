@@ -20,6 +20,7 @@ import { formatDbTime } from "@/lib/utils/timeSlots";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
 import { QuickExtendTill } from "./SessionTimeline";
+import { resolveBookingPlayMode } from "@/lib/bookings/sharedPlay";
 
 function WhatsAppIcon() {
   return (
@@ -42,6 +43,7 @@ interface BookingsGridProps {
   customerGroups: Array<{
     phone: string;
     customerName: string;
+    customerPhotoUrl?: string | null;
     bookings: any[];
     count: number;
     totalAmount: number;
@@ -182,7 +184,13 @@ export function BookingsGrid({
               ? `${Number(deviceSlot.duration_hours)}h`
               : "N/A";
           const deviceLabel = deviceSlot?.device_type || booking.walk_in_device_type_name || (isFoodOnly ? "Food order" : "Table session");
-          const playType = booking.shared_play_enabled ? "Shared" : "Classic Play";
+          const resolvedPlayMode = resolveBookingPlayMode(booking);
+          const playType =
+            resolvedPlayMode === "loser_pays"
+              ? "Loser Pays"
+              : resolvedPlayMode === "shared"
+                ? "Shared"
+                : "Classic Play";
           const playerCount = Number(deviceSlot?.player_count || booking.walk_in_player_count || 1);
           const showCheckIn = awaitingCheckIn || (!isFoodOnly && !isSession && booking.status === "confirmed");
           const showCheckOut = isPlaying || (!isFoodOnly && !isSession && booking.status === "checked_in");
@@ -220,8 +228,18 @@ export function BookingsGrid({
                 </div>
 
                 <div className="flex items-center gap-3">
-                  <div className="grid h-10 w-10 shrink-0 place-items-center rounded-full bg-sky-600 text-lg font-bold text-white">
-                    {isFoodOnly ? <UtensilsCrossed className="h-5 w-5" /> : (group.customerName || "C").charAt(0).toUpperCase()}
+                  <div className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-sky-600 text-lg font-bold text-white">
+                    {isFoodOnly ? (
+                      <UtensilsCrossed className="h-5 w-5" />
+                    ) : (booking.customer?.photo_url || group.customerPhotoUrl) ? (
+                      <img
+                        src={booking.customer?.photo_url || group.customerPhotoUrl}
+                        alt={group.customerName || "Customer"}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      (group.customerName || "C").charAt(0).toUpperCase()
+                    )}
                   </div>
                   <div className="min-w-0 flex-1">
                     <h3 className="truncate text-sm font-bold leading-tight text-white">{group.customerName}</h3>

@@ -142,6 +142,7 @@ interface DBCustomer {
   phone: string;
   email: string | null;
   date_of_birth: string;
+  photo_url?: string | null;
   created_at: string;
 }
 
@@ -203,7 +204,7 @@ export async function getLiveCustomerRegistryAction() {
     ] = await Promise.all([
       supabaseAdmin
         .from("customers")
-        .select("id, name, phone, email, date_of_birth,created_at")
+        .select("id, name, phone, email, date_of_birth, photo_url, created_at")
         .order("name", { ascending: true }),
 
       supabaseAdmin
@@ -305,6 +306,7 @@ export async function getLiveCustomerRegistryAction() {
       phone: customer.phone,
       email: customer.email,
       date_of_birth: customer.date_of_birth,
+      photo_url: customer.photo_url ?? null,
       created_at: customer.created_at,
       subscription_name: matchedPlanName,
       subscription_status: computedStatus,
@@ -392,6 +394,7 @@ export async function updateCustomerAction(input: {
   phone: string;
   email?: string;
   date_of_birth?: string;
+  photo_url?: string | null;
 }) {
   await requireStaff();
 
@@ -403,6 +406,8 @@ export async function updateCustomerAction(input: {
     : phoneDigits;
   const email = String(input?.email || "").trim() || null;
   const dateOfBirth = String(input?.date_of_birth || "").trim() || null;
+  const hasPhotoUpdate = input?.photo_url !== undefined;
+  const photoUrl = hasPhotoUpdate ? (String(input?.photo_url || "").trim() || null) : undefined;
 
   if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(id)) {
     return { success: false as const, error: "Choose a valid customer." };
@@ -415,6 +420,9 @@ export async function updateCustomerAction(input: {
   }
   if (email && (email.length > 100 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))) {
     return { success: false as const, error: "Enter a valid email address up to 100 characters." };
+  }
+  if (photoUrl && (photoUrl.length > 1000 || !/^https?:\/\//i.test(photoUrl))) {
+    return { success: false as const, error: "Choose a valid customer photo." };
   }
   if (dateOfBirth) {
     const parsedDate = new Date(`${dateOfBirth}T00:00:00.000Z`);
@@ -438,11 +446,22 @@ export async function updateCustomerAction(input: {
     return { success: false as const, error: "Another customer already uses this mobile number." };
   }
 
+  const updatePayload: Record<string, string | null> = {
+    name,
+    phone,
+    email,
+    date_of_birth: dateOfBirth,
+    updated_at: new Date().toISOString(),
+  };
+  if (hasPhotoUpdate) {
+    updatePayload.photo_url = photoUrl ?? null;
+  }
+
   const { data: updatedCustomer, error: updateError } = await supabaseAdmin
     .from("customers")
-    .update({ name, phone, email, date_of_birth: dateOfBirth, updated_at: new Date().toISOString() })
+    .update(updatePayload)
     .eq("id", id)
-    .select("id, name, phone, email, date_of_birth")
+    .select("id, name, phone, email, date_of_birth, photo_url")
     .maybeSingle();
 
   if (updateError?.code === "23505") {

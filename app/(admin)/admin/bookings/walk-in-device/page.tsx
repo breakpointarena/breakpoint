@@ -82,6 +82,7 @@ import { useHappyHours } from "@/lib/hooks/useHappyHours";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
 import { bookingNotificationId } from "@/lib/hooks/useAdminNotificationPolling";
 import { extraPlayersCharge, hourlyRateForPlayerCount, perExtraPlayerCharge, round2 } from "@/lib/payments/money";
+import { supportsSplitOrLoserPayMode } from "@/lib/bookings/sharedPlay";
 
 export default function WalkInBookingPage() {
   const router = useRouter();
@@ -157,7 +158,7 @@ export default function WalkInBookingPage() {
    * it is the one on its slot.
    */
   const [startMode, setStartMode] = useState<"now" | "manual">("manual");
-  const [playMode, setPlayMode] = useState<"standard" | "shared">("standard");
+  const [playMode, setPlayMode] = useState<"standard" | "shared" | "loser_pays">("standard");
   /** 24-hour `HH:MM`, as `TimeOfDayField` hands it over. */
   const [manualStart, setManualStart] = useState("");
   const [manualStartDate, setManualStartDate] = useState(() => arenaToday());
@@ -705,7 +706,15 @@ export default function WalkInBookingPage() {
       startedClock,
       startedDate,
       plannedEndClock,
-      sharedPlay: startMode === "manual" && playMode === "shared"
+      sharedPlay: startMode === "manual" && playMode !== "standard",
+      playMode:
+        startMode === "manual"
+          ? playMode === "loser_pays"
+            ? "loser_pays"
+            : playMode === "shared"
+              ? "shared"
+              : "classic"
+          : "classic"
     });
 
     if (result.success) {
@@ -723,8 +732,10 @@ export default function WalkInBookingPage() {
         message:
           `${customerName.trim()} • #${result.bookingNumber} • ${selectedDeviceType.display_name} • ` +
           (result.checkedIn && result.checkedInAt
-            ? playMode === "shared" && !result.sharedPlayError
-              ? "checked in · Shared Play ready · waiting for players to sit in"
+            ? playMode !== "standard" && !result.sharedPlayError
+              ? playMode === "loser_pays"
+                ? "checked in · Loser Pays ready · add players to start Frame 1"
+                : "checked in · Shared Play ready · waiting for players to sit in"
               : `playing since ${formatDateForDisplay(startedDate || arenaToday())} ${formatClockTime12h(result.checkedInAt)}` +
                 (plannedEndClock && result.heldUntil
                   ? ` · until ${formatClockTime12h(result.heldUntil)}`
@@ -1636,9 +1647,7 @@ export default function WalkInBookingPage() {
 
               {mode === "session" &&
                 startMode === "manual" &&
-                ["standard_snooker", "medium_snooker", "american_pool"].includes(
-                  String(selectedDeviceType.name || "").trim().toLowerCase()
-                ) && (
+                supportsSplitOrLoserPayMode(selectedDeviceType.name) && (
                   <div className="space-y-3 rounded-xl border border-zinc-900 bg-[var(--background)]/40 p-4">
                     <div>
                       <Label className="block text-xs font-black uppercase tracking-wider text-muted-content">
@@ -1648,7 +1657,7 @@ export default function WalkInBookingPage() {
                         Choose how this walk-in will be tracked and billed.
                       </p>
                     </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2" role="group" aria-label="Play mode">
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-3" role="group" aria-label="Play mode">
                       {([
                         {
                           value: "standard" as const,
@@ -1659,6 +1668,11 @@ export default function WalkInBookingPage() {
                           value: "shared" as const,
                           title: "Shared play",
                           detail: "Add all players, then start a frame for selected players."
+                        },
+                        {
+                          value: "loser_pays" as const,
+                          title: "Loser Pays",
+                          detail: "Track frames — winners pay ₹0, loser pays the frame."
                         }
                       ]).map((option) => {
                         const isSelected = playMode === option.value;
@@ -1684,9 +1698,11 @@ export default function WalkInBookingPage() {
                         );
                       })}
                     </div>
-                    {playMode === "shared" && (
+                    {playMode !== "standard" && (
                       <p className="text-[11px] font-bold text-emerald-400">
-                        Participant timers start only after you select players and tap Sit in.
+                        {playMode === "loser_pays"
+                          ? "Add players after check-in, then start Frame 1 and tap who won."
+                          : "Participant timers start only after you select players and tap Sit in."}
                       </p>
                     )}
                   </div>

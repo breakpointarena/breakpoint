@@ -389,3 +389,69 @@ export function formatSharedPlayWalletSurplusNote(input: {
   const ref = input.bookingNumber ? ` (${input.bookingNumber})` : "";
   return `Remaining from ${dayLabel} after ₹${appliedText}${ref}`;
 }
+
+export const SNK_POOL_PLAY_MODE_DEVICE_NAMES = new Set([
+  "standard_snooker",
+  "medium_snooker",
+  "american_pool",
+  "standard snooker",
+  "medium snooker",
+  "american pool",
+  "american snooker",
+  "standard snooker table",
+  "medium snooker table",
+  "american pool table",
+]);
+
+/** True when a device type supports Shared Play and Loser Pays (Snooker & Pool tables). */
+export function supportsSplitOrLoserPayMode(value: unknown): boolean {
+  return SNK_POOL_PLAY_MODE_DEVICE_NAMES.has(String(value || "").trim().toLowerCase());
+}
+
+/** Normalized play mode for a booking row, preserving legacy `shared_play_enabled`. */
+export function resolveBookingPlayMode(booking: {
+  play_mode?: string | null;
+  shared_play_enabled?: boolean | null;
+} | null | undefined): "classic" | "shared" | "loser_pays" {
+  if (booking?.play_mode === "loser_pays") return "loser_pays";
+  if (booking?.play_mode === "shared") return "shared";
+  if (booking?.shared_play_enabled) return "shared";
+  return "classic";
+}
+
+/** Finished frames with 2+ players that still need a winner/loser selected. */
+export function getUnresolvedLoserPayFrames(frames: SharedPlayFrame[]): SharedPlayFrame[] {
+  return frames.filter(
+    (frame) =>
+      !frame.active &&
+      frame.participantIds.length >= 2 &&
+      !(frame.winnerIds && frame.winnerIds.length > 0 && frame.loserIds && frame.loserIds.length > 0)
+  );
+}
+
+/** Per-participant won/lost/played frame counts across completed frames. */
+export function getParticipantFrameStats(
+  frames: SharedPlayFrame[]
+): Map<string, { won: number; lost: number; played: number }> {
+  const stats = new Map<string, { won: number; lost: number; played: number }>();
+  const ensure = (id: string) => {
+    const existing = stats.get(id);
+    if (existing) return existing;
+    const created = { won: 0, lost: 0, played: 0 };
+    stats.set(id, created);
+    return created;
+  };
+  for (const frame of frames) {
+    if (frame.active) continue;
+    for (const participantId of frame.participantIds) {
+      ensure(participantId).played += 1;
+    }
+    for (const winnerId of frame.winnerIds || []) {
+      ensure(winnerId).won += 1;
+    }
+    for (const loserId of frame.loserIds || []) {
+      ensure(loserId).lost += 1;
+    }
+  }
+  return stats;
+}

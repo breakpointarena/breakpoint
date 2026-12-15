@@ -842,6 +842,7 @@ export default function AdminBookingsPage() {
     return {
       phone,
       customerName: sorted[0].customer_name,
+      customerPhotoUrl: sorted.find((b: any) => b.customer?.photo_url)?.customer?.photo_url ?? null,
       bookings: sorted,
       count: sorted.length,
       totalAmount,
@@ -1476,7 +1477,16 @@ export default function AdminBookingsPage() {
                           </div>
                         </td>
                         <td className="py-4 px-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2.5">
+                            {group.customerPhotoUrl && (
+                              <span className="h-8 w-8 shrink-0 overflow-hidden rounded-full border border-zinc-700 bg-zinc-900">
+                                <img
+                                  src={group.customerPhotoUrl}
+                                  alt={group.customerName}
+                                  className="h-full w-full object-cover"
+                                />
+                              </span>
+                            )}
                             <div>
                               <p className="text-sm font-bold text-data-visible">{group.customerName}</p>
                               <p className="text-sm-readable text-secondary-content font-mono">{group.phone}</p>

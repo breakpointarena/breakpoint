@@ -1,8 +1,11 @@
+export type BookingPlayMode = "classic" | "shared" | "loser_pays";
+
 export interface SharedPlayCustomer {
   id: string;
   name: string;
   phone: string;
   email: string | null;
+  photo_url?: string | null;
 }
 
 export interface SharedPlayParticipant {
@@ -22,6 +25,7 @@ export interface SharedPlayParticipant {
     started_at: string;
     ended_at: string | null;
     amount?: number | null;
+    frame_result?: "winner" | "loser" | null;
   }>;
 }
 
