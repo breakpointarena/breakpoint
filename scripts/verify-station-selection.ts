@@ -33,10 +33,10 @@ check('enables individual selection for medium_snooker and ps5 only', () => {
 })
 
 check('formats booking space card labels for PS5 Station 1/2 and Medium 1/2', () => {
-  assert.equal(stationDisplayLabel('ps5', 'PS5 Console', 0), 'PS5 Station 1')
-  assert.equal(stationDisplayLabel('ps5', 'PS5 Console', 1), 'PS5 Station 2')
-  assert.equal(stationDisplayLabel('medium_snooker', 'Medium Snooker Table', 0), 'Medium Snooker Table 1')
-  assert.equal(stationDisplayLabel('medium_snooker', 'Medium Snooker Table', 1), 'Medium Snooker Table 2')
+  assert.equal(stationDisplayLabel('ps5', 'PS5 Console', '1'), 'PS5 Station 1')
+  assert.equal(stationDisplayLabel('ps5', 'PS5 Console', '2'), 'PS5 Station 2')
+  assert.equal(stationDisplayLabel('medium_snooker', 'Medium Snooker Table', '1'), 'Medium Snooker Table 1')
+  assert.equal(stationDisplayLabel('medium_snooker', 'Medium Snooker Table', '2'), 'Medium Snooker Table 2')
 })
 
 check('formats check-in picker labels for PS5 Station 1/2 and Medium 1/2', () => {

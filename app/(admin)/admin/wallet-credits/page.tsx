@@ -1,7 +1,9 @@
 'use client'
 
 import { useCallback, useEffect, useState, useTransition, type FormEvent } from 'react'
+import Link from 'next/link'
 import { Gift, Pencil, PlusCircle, Trash2, WalletCards } from 'lucide-react'
+import { getArenaSettingsAction } from '@/app/(admin)/admin/settings/actions'
 import { toast } from 'sonner'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -29,6 +31,8 @@ const currency = (value: number) => `₹${Number(value || 0).toLocaleString('en-
 export default function WalletCreditsPage() {
   const [offers, setOffers] = useState<WalletOffer[]>([])
   const [isLoading, setIsLoading] = useState(true)
+  const [walletEnabled, setWalletEnabled] = useState(true)
+  const [canEditSettings, setCanEditSettings] = useState(false)
   const [editingOffer, setEditingOffer] = useState<WalletOffer | null>(null)
   const [isFormOpen, setIsFormOpen] = useState(false)
   const [deletingOffer, setDeletingOffer] = useState<WalletOffer | null>(null)
@@ -38,6 +42,16 @@ export default function WalletCreditsPage() {
 
   const loadOffers = useCallback(async () => {
     setIsLoading(true)
+    const settingsRes = await getArenaSettingsAction().catch(() => null)
+    if (settingsRes?.success) {
+      setCanEditSettings(settingsRes.canEdit)
+      if (!settingsRes.settings.walletEnabled) {
+        setWalletEnabled(false)
+        setIsLoading(false)
+        return
+      }
+      setWalletEnabled(true)
+    }
     const result = await getWalletOffersAction()
     if (!result.success) {
       toast.error('Could not load wallet offers', { description: result.error })
@@ -122,6 +136,24 @@ export default function WalletCreditsPage() {
       setDeletingOffer(null)
       await loadOffers()
     })
+  }
+
+  if (!isLoading && !walletEnabled) {
+    return (
+      <div className="flex min-h-screen flex-col gap-6 bg-[var(--background)] p-4 text-white sm:p-8">
+        <Card className="border-zinc-900 bg-[var(--surface)] max-w-lg p-6 space-y-4">
+          <h1 className="text-xl font-black uppercase text-white">Wallet &amp; Credits Disabled</h1>
+          <p className="text-sm text-secondary-content">
+            Wallet &amp; Credits are currently turned off in Arena Settings.
+          </p>
+          {canEditSettings && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover w-fit">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </Card>
+      </div>
+    )
   }
 
   return (

@@ -74,9 +74,32 @@ export function AttentionBadges({
  * The same warnings spelled out, for the detail view where there is room to say
  * what to do about them.
  */
-export function AttentionPanel({ booking }: { booking: Parameters<typeof bookingAttention>[0] }) {
+export function AttentionPanel({
+  booking,
+  compact = false,
+}: {
+  booking: Parameters<typeof bookingAttention>[0];
+  compact?: boolean;
+}) {
   const flags = bookingAttention(booking);
   if (flags.length === 0) return null;
+
+  if (compact) {
+    return (
+      <span
+        title={flags.map((flag) => `${flag.label}: ${flag.detail}`).join("\n")}
+        className="inline-flex max-w-full flex-wrap items-center gap-x-1.5 gap-y-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-1 text-[10px] font-bold uppercase tracking-wide text-amber-300"
+      >
+        <AlertTriangle className="h-3 w-3 shrink-0" />
+        <span className="shrink-0">Needs attention</span>
+        {flags.map((flag) => (
+          <span key={flag.kind} className="font-medium normal-case tracking-normal">
+            · {flag.detail}
+          </span>
+        ))}
+      </span>
+    );
+  }
 
   return (
     <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">

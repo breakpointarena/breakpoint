@@ -28,6 +28,8 @@ import { AvailableDevicesModal } from "@/components/admin/dashboard/AvailableDev
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { CountUp, CurrencyCountUp } from "@/components/shared/CountUp";
 import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 
 export type DashboardInitialData = {
   stats: any;
@@ -48,6 +50,20 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
   const [recentBookings, setRecentBookings] = useState<any[]>(initialData.recentBookings);
   const [todaysSchedule, setTodaysSchedule] = useState<any[]>(initialData.schedule);
   const [quickStats, setQuickStats] = useState<any>(initialData.quickStats);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+
+  useEffect(() => {
+    const loadSettings = () => {
+      getArenaSettingsAction()
+        .then((res) => {
+          if (res.success) setArenaSettings(res.settings);
+        })
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
+  }, []);
 
   // Modal states
   const [revenueModalOpen, setRevenueModalOpen] = useState(false);
@@ -353,20 +369,22 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
           </div>
         </Card>
 
-        <Card className="h-full xl:min-h-[190px] bg-[var(--surface)] border-[#27272a] p-4">
-          <div className="flex items-center justify-between mb-3">
-            <p className="text-label-enhanced">
-              Today's Food Orders
+        {arenaSettings.foodEnabled && (
+          <Card className="h-full xl:min-h-[190px] bg-[var(--surface)] border-[#27272a] p-4">
+            <div className="flex items-center justify-between mb-3">
+              <p className="text-label-enhanced">
+                Today's Food Orders
+              </p>
+              <UtensilsCrossed className="h-4 w-4 text-muted-content" />
+            </div>
+            <h4 className="text-xl font-black text-white">
+              {quickStats?.todaysFoodOrders || 0}
+            </h4>
+            <p className="text-min-enhanced text-secondary-content mt-1">
+              Active F&B operations
             </p>
-            <UtensilsCrossed className="h-4 w-4 text-muted-content" />
-          </div>
-          <h4 className="text-xl font-black text-white">
-            {quickStats?.todaysFoodOrders || 0}
-          </h4>
-          <p className="text-min-enhanced text-secondary-content mt-1">
-            Active F&B operations
-          </p>
-        </Card>
+          </Card>
+        )}
 
         <Card className="h-full xl:min-h-[190px] bg-[var(--surface)] border-[#27272a] p-4">
           <div className="flex items-center justify-between mb-3">
@@ -567,15 +585,17 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
             </div>
           </div>
 
-          <div className="flex items-center gap-3 p-3 bg-[var(--background)] border border-[#27272a] rounded-lg">
-            <div className="p-2 bg-green-500/10 rounded-lg">
-              <CheckCircle2 className="h-5 w-5 text-green-500" />
+          {arenaSettings.foodEnabled && (
+            <div className="flex items-center gap-3 p-3 bg-[var(--background)] border border-[#27272a] rounded-lg">
+              <div className="p-2 bg-green-500/10 rounded-lg">
+                <CheckCircle2 className="h-5 w-5 text-green-500" />
+              </div>
+              <div>
+                <p className="text-xs text-muted-content">Food Orders</p>
+                <p className="text-sm font-bold text-white">Operational</p>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-muted-content">Food Orders</p>
-              <p className="text-sm font-bold text-white">Operational</p>
-            </div>
-          </div>
+          )}
 
           <div className="flex items-center gap-3 p-3 bg-[var(--background)] border border-[#27272a] rounded-lg">
             <div className="p-2 bg-green-500/10 rounded-lg">
@@ -596,6 +616,8 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
         bookings={revenueDetails}
         walletSales={revenueWalletSales}
         totalRevenue={stats?.todaysRevenue || 0}
+        foodEnabled={arenaSettings.foodEnabled}
+        walletEnabled={arenaSettings.walletEnabled}
         onBookingClick={handleBookingClick}
       />
 

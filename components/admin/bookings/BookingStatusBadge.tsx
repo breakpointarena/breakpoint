@@ -32,8 +32,8 @@ export function BookingStatusBadge({ status, size = "md" }: BookingStatusBadgePr
 
   if (statusClean === "completed") {
     return (
-      <span className={`inline-flex items-center gap-1 ${sizeClasses[size]} font-bold text-muted-content bg-zinc-500/10 border border-zinc-500/30 rounded-full whitespace-nowrap uppercase tracking-wide transition-all duration-300`}>
-        <span className="w-1 h-1 rounded-full bg-zinc-400" />
+      <span className={`inline-flex items-center gap-1 ${sizeClasses[size]} font-bold text-green-200 bg-emerald-500/15 border border-emerald-400/60 rounded-full whitespace-nowrap uppercase tracking-wide transition-all duration-300`}>
+        <span className="grid h-3.5 w-3.5 place-items-center rounded-full border border-emerald-400/70 text-[8px] leading-none">✓</span>
         COMPLETED
       </span>
     );

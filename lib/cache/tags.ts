@@ -8,6 +8,7 @@ export const CACHE_TAGS = {
   menuItems: 'menu-items',
   events: 'events',
   snookerAccessories: 'snooker-accessories',
+  arenaSettings: 'arena-settings',
 } as const
 
 export type CacheTag = (typeof CACHE_TAGS)[keyof typeof CACHE_TAGS]

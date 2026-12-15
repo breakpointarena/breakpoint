@@ -15,6 +15,7 @@ import { arenaDate } from "@/lib/utils/dates";
 import { randomUUID } from "node:crypto";
 import { CAPITAL_ASSET_CATEGORIES, OPERATING_EXPENSE_GROUPS } from "@/lib/expenses/categories";
 import type { ExpenseSubmissionInput } from "@/lib/expenses/types";
+import { getArenaSettings } from "@/lib/settings/server";
 
 /** The money columns, named as `revenueSplit` wants them. */
 function moneyOf(booking: any): BookingMoney {
@@ -1095,18 +1096,498 @@ export async function getMonthlyRevenueReports(fromMonth?: string, toMonth?: str
   }
 }
 
+// Accessories Reports
+export async function getAccessoriesReports(filters?: ReportFilters) {
+  await requireAdmin();
+
+  try {
+    const [directResult, bookingResult, catalogResult] = await Promise.all([
+      supabaseAdmin
+        .from("accessory_sales")
+        .select(`
+          id,
+          sale_number,
+          customer_name,
+          customer_phone,
+          accessory_id,
+          product_name,
+          category,
+          quantity,
+          unit_price,
+          discount_amount,
+          total_amount,
+          paid_amount,
+          payment_method,
+          payment_status,
+          sale_date,
+          created_at
+        `)
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("bookings")
+        .select(`
+          id,
+          booking_number,
+          customer_name,
+          customer_phone,
+          device_subtotal,
+          food_subtotal,
+          accessories_subtotal,
+          subscription_discount,
+          promo_discount,
+          happy_hour_discount,
+          hour_pass_discount,
+          manual_discount,
+          amount_paid,
+          wallet_amount,
+          status,
+          payment_status,
+          created_at,
+          updated_at,
+          checked_in_at,
+          booking_device_slots(slot_date),
+          payment_groups(paid_at),
+          booking_accessory_items(
+            id,
+            accessory_id,
+            item_name,
+            item_category,
+            player_name,
+            quantity,
+            unit_price,
+            line_total,
+            created_at
+          )
+        `)
+        .neq("status", "cancelled")
+        .gt("accessories_subtotal", 0)
+        .order("created_at", { ascending: false }),
+      supabaseAdmin
+        .from("snooker_accessories")
+        .select("id, name, category, inventory_rate"),
+    ]);
+
+    if (directResult.error) throw directResult.error;
+    if (bookingResult.error) throw bookingResult.error;
+    if (catalogResult.error) throw catalogResult.error;
+
+    const costById = new Map<string, number>();
+    const costByNameCategory = new Map<string, number>();
+    for (const product of catalogResult.data || []) {
+      const rate = Math.max(0, Number(product.inventory_rate || 0));
+      if (product.id) costById.set(String(product.id), rate);
+      const nameKey = `${String(product.name || "").trim().toLowerCase()}::${String(product.category || "").trim().toLowerCase()}`;
+      const nameOnlyKey = String(product.name || "").trim().toLowerCase();
+      if (!costByNameCategory.has(nameKey)) costByNameCategory.set(nameKey, rate);
+      if (!costByNameCategory.has(nameOnlyKey)) costByNameCategory.set(nameOnlyKey, rate);
+    }
+
+    const resolveInventoryRate = (
+      accessoryId: string | null | undefined,
+      itemName: string | null | undefined,
+      category: string | null | undefined
+    ): number => {
+      if (accessoryId && costById.has(String(accessoryId))) {
+        return costById.get(String(accessoryId)) || 0;
+      }
+      const nameOnly = String(itemName || "").trim().toLowerCase();
+      const nameCat = `${nameOnly}::${String(category || "").trim().toLowerCase()}`;
+      if (costByNameCategory.has(nameCat)) return costByNameCategory.get(nameCat) || 0;
+      if (costByNameCategory.has(nameOnly)) return costByNameCategory.get(nameOnly) || 0;
+      return 0;
+    };
+
+    const directSales = (directResult.data || []).filter((sale: any) => {
+      if (!filters?.dateFrom && !filters?.dateTo) return true;
+      const date = String(
+        sale.sale_date || (sale.created_at ? arenaDate(new Date(sale.created_at)) : "")
+      );
+      if (!date) return false;
+      if (filters.dateFrom && date < filters.dateFrom) return false;
+      if (filters.dateTo && date > filters.dateTo) return false;
+      return true;
+    });
+
+    const bookingSales = (bookingResult.data || []).filter((booking: any) => {
+      if (!filters?.dateFrom && !filters?.dateTo) return true;
+      const date = bookingRevenueDate(booking);
+      if (!date) return false;
+      if (filters.dateFrom && date < filters.dateFrom) return false;
+      if (filters.dateTo && date > filters.dateTo) return false;
+      return true;
+    });
+
+    const itemStats: Record<string, {
+      itemName: string;
+      category: string;
+      totalQuantity: number;
+      totalRevenue: number;
+      totalCost: number;
+      totalProfit: number;
+      profitMarginPercent: number;
+      markupPercent: number;
+      orderCount: number;
+      directQuantity: number;
+      bookingQuantity: number;
+    }> = {};
+
+    const categoryStats: Record<string, {
+      category: string;
+      totalQuantity: number;
+      totalRevenue: number;
+      totalCost: number;
+      totalProfit: number;
+      profitMarginPercent: number;
+      markupPercent: number;
+      itemNames: Set<string>;
+    }> = {};
+
+    let directRevenue = 0;
+    let bookingRevenue = 0;
+    let totalBilled = 0;
+    let totalCost = 0;
+    let directCost = 0;
+    let bookingCost = 0;
+    let directItemsSold = 0;
+    let bookingItemsSold = 0;
+    let totalDiscountsGiven = 0;
+    let outstandingAmount = 0;
+    let paidCount = 0;
+    let partialCount = 0;
+    let unpaidCount = 0;
+    let missingInventoryRateCount = 0;
+
+    const recentSales: Array<{
+      id: string;
+      saleNumber: string;
+      source: "shop" | "booking";
+      customerName: string;
+      itemName: string;
+      category: string;
+      quantity: number;
+      unitInventoryRate: number;
+      inventoryCost: number;
+      totalAmount: number;
+      paidAmount: number;
+      profitAmount: number;
+      profitMarginPercent: number;
+      markupPercent: number;
+      paymentStatus: string;
+      paymentMethod: string | null;
+      saleDate: string;
+      createdAt: string;
+    }> = [];
+
+    const recordStat = (
+      itemName: string,
+      category: string,
+      quantity: number,
+      revenue: number,
+      cost: number,
+      source: "shop" | "booking"
+    ) => {
+      const key = itemName.trim() || "Unknown Accessory";
+      const cat = category.trim() || "Other";
+
+      if (!itemStats[key]) {
+        itemStats[key] = {
+          itemName: key,
+          category: cat,
+          totalQuantity: 0,
+          totalRevenue: 0,
+          totalCost: 0,
+          totalProfit: 0,
+          profitMarginPercent: 0,
+          markupPercent: 0,
+          orderCount: 0,
+          directQuantity: 0,
+          bookingQuantity: 0,
+        };
+      }
+      itemStats[key].totalQuantity += quantity;
+      itemStats[key].totalRevenue += revenue;
+      itemStats[key].totalCost += cost;
+      itemStats[key].orderCount += 1;
+      if (source === "shop") {
+        itemStats[key].directQuantity += quantity;
+      } else {
+        itemStats[key].bookingQuantity += quantity;
+      }
+
+      if (!categoryStats[cat]) {
+        categoryStats[cat] = {
+          category: cat,
+          totalQuantity: 0,
+          totalRevenue: 0,
+          totalCost: 0,
+          totalProfit: 0,
+          profitMarginPercent: 0,
+          markupPercent: 0,
+          itemNames: new Set<string>(),
+        };
+      }
+      categoryStats[cat].totalQuantity += quantity;
+      categoryStats[cat].totalRevenue += revenue;
+      categoryStats[cat].totalCost += cost;
+      categoryStats[cat].itemNames.add(key);
+    };
+
+    for (const sale of directSales as any[]) {
+      const qty = Math.max(0, Number(sale.quantity || 0));
+      const total = Math.max(0, Number(sale.total_amount || 0));
+      const paid = Math.max(0, Number(sale.paid_amount || 0));
+      const discount = Math.max(0, Number(sale.discount_amount || 0));
+      const due = Math.max(0, total - paid);
+      const unitInventoryRate = resolveInventoryRate(
+        sale.accessory_id,
+        sale.product_name,
+        sale.category
+      );
+      if (qty > 0 && unitInventoryRate <= 0) {
+        missingInventoryRateCount += 1;
+      }
+      const inventoryCost = unitInventoryRate * qty;
+
+      directRevenue += paid;
+      totalBilled += total;
+      directCost += inventoryCost;
+      totalCost += inventoryCost;
+      directItemsSold += qty;
+      totalDiscountsGiven += discount;
+      outstandingAmount += due;
+
+      if (sale.payment_status === "paid") paidCount += 1;
+      else if (sale.payment_status === "partial") partialCount += 1;
+      else unpaidCount += 1;
+
+      recordStat(
+        sale.product_name || "Accessory",
+        sale.category || "Other",
+        qty,
+        paid,
+        inventoryCost,
+        "shop"
+      );
+
+      const saleProfit = total - inventoryCost;
+      const saleMargin = total > 0 ? (saleProfit / total) * 100 : 0;
+      const saleMarkup = inventoryCost > 0 ? (saleProfit / inventoryCost) * 100 : 0;
+
+      recentSales.push({
+        id: sale.id,
+        saleNumber: sale.sale_number,
+        source: "shop",
+        customerName: sale.customer_name || "Walk-in",
+        itemName: sale.product_name || "Accessory",
+        category: sale.category || "Other",
+        quantity: qty,
+        unitInventoryRate,
+        inventoryCost,
+        totalAmount: total,
+        paidAmount: paid,
+        profitAmount: saleProfit,
+        profitMarginPercent: saleMargin,
+        markupPercent: saleMarkup,
+        paymentStatus: sale.payment_status || (due <= 0.01 ? "paid" : paid > 0 ? "partial" : "unpaid"),
+        paymentMethod: sale.payment_method || null,
+        saleDate: String(
+          sale.sale_date || (sale.created_at ? arenaDate(new Date(sale.created_at)) : "")
+        ),
+        createdAt: sale.created_at || "",
+      });
+    }
+
+    let collectedBookingCount = 0;
+    for (const booking of bookingSales as any[]) {
+      const split = revenueSplit(moneyOf(booking));
+      const collected = split.accessoriesCollected;
+      const due = split.accessoriesOutstanding;
+      outstandingAmount += due;
+      totalBilled += split.accessoriesCharged;
+      totalDiscountsGiven += Math.max(
+        0,
+        Number(booking.accessories_subtotal || 0) - split.accessoriesCharged
+      );
+
+      if (collected <= 0 && due <= 0) continue;
+
+      const items = booking.booking_accessory_items || [];
+      const bookingDate = bookingRevenueDate(booking) || "";
+
+      if (collected > 0) {
+        collectedBookingCount += 1;
+        bookingRevenue += collected;
+      }
+
+      const totalLineTotal = items.reduce(
+        (sum: number, item: any) => sum + Math.max(0, Number(item.line_total || 0)),
+        0
+      );
+
+      if (items.length === 0) {
+        if (collected > 0) {
+          recordStat("Booking Accessories", "Other", 1, collected, 0, "booking");
+          bookingItemsSold += 1;
+        }
+        continue;
+      }
+
+      for (const item of items) {
+        const qty = Math.max(0, Number(item.quantity || 0));
+        const lineTotal = Math.max(0, Number(item.line_total || 0));
+        const share = totalLineTotal > 0 ? lineTotal / totalLineTotal : 1 / items.length;
+        const itemCollected = collected * share;
+        const itemCharged = split.accessoriesCharged * share;
+        const unitInventoryRate = resolveInventoryRate(
+          item.accessory_id,
+          item.item_name,
+          item.item_category
+        );
+        if (qty > 0 && unitInventoryRate <= 0) {
+          missingInventoryRateCount += 1;
+        }
+        const inventoryCost = unitInventoryRate * qty;
+
+        bookingItemsSold += qty;
+        bookingCost += inventoryCost;
+        totalCost += inventoryCost;
+        recordStat(
+          item.item_name || "Accessory",
+          item.item_category || "Other",
+          qty,
+          itemCollected,
+          inventoryCost,
+          "booking"
+        );
+
+        const itemProfit = itemCharged - inventoryCost;
+        const itemMargin = itemCharged > 0 ? (itemProfit / itemCharged) * 100 : 0;
+        const itemMarkup = inventoryCost > 0 ? (itemProfit / inventoryCost) * 100 : 0;
+
+        const playerName = String(item.player_name || "").trim();
+        const bookingCustomer = String(booking.customer_name || "").trim();
+        const customerName =
+          playerName && bookingCustomer && playerName.toLowerCase() !== bookingCustomer.toLowerCase()
+            ? `${playerName} (${bookingCustomer})`
+            : playerName || bookingCustomer || "Walk-in";
+
+        recentSales.push({
+          id: item.id,
+          saleNumber: booking.booking_number || "Booking",
+          source: "booking",
+          customerName,
+          itemName: item.item_name || "Accessory",
+          category: item.item_category || "Other",
+          quantity: qty,
+          unitInventoryRate,
+          inventoryCost,
+          totalAmount: itemCharged,
+          paidAmount: itemCollected,
+          profitAmount: itemProfit,
+          profitMarginPercent: itemMargin,
+          markupPercent: itemMarkup,
+          paymentStatus: itemCollected >= itemCharged - 0.01 ? "paid" : itemCollected > 0 ? "partial" : "unpaid",
+          paymentMethod: null,
+          saleDate: bookingDate,
+          createdAt: item.created_at || booking.created_at || "",
+        });
+      }
+    }
+
+    const totalRevenue = directRevenue + bookingRevenue;
+    const totalProfit = totalRevenue - totalCost;
+    const profitMarginPercent = totalRevenue > 0 ? (totalProfit / totalRevenue) * 100 : 0;
+    const markupPercent = totalCost > 0 ? (totalProfit / totalCost) * 100 : 0;
+    const projectedProfit = totalBilled - totalCost;
+    const projectedProfitMarginPercent = totalBilled > 0 ? (projectedProfit / totalBilled) * 100 : 0;
+    const totalItemsSold = directItemsSold + bookingItemsSold;
+    const totalSales = directSales.length + collectedBookingCount;
+
+    const topItems = Object.values(itemStats)
+      .map((entry) => {
+        const profit = entry.totalRevenue - entry.totalCost;
+        return {
+          ...entry,
+          totalProfit: profit,
+          profitMarginPercent: entry.totalRevenue > 0 ? (profit / entry.totalRevenue) * 100 : 0,
+          markupPercent: entry.totalCost > 0 ? (profit / entry.totalCost) * 100 : 0,
+        };
+      })
+      .sort((a, b) => b.totalRevenue - a.totalRevenue || b.totalQuantity - a.totalQuantity)
+      .slice(0, 10);
+
+    const categoryBreakdown = Object.values(categoryStats)
+      .map((entry) => {
+        const profit = entry.totalRevenue - entry.totalCost;
+        return {
+          category: entry.category,
+          totalQuantity: entry.totalQuantity,
+          totalRevenue: entry.totalRevenue,
+          totalCost: entry.totalCost,
+          totalProfit: profit,
+          profitMarginPercent: entry.totalRevenue > 0 ? (profit / entry.totalRevenue) * 100 : 0,
+          markupPercent: entry.totalCost > 0 ? (profit / entry.totalCost) * 100 : 0,
+          itemCount: entry.itemNames.size,
+        };
+      })
+      .sort((a, b) => b.totalRevenue - a.totalRevenue || b.totalQuantity - a.totalQuantity);
+
+    recentSales.sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+
+    return {
+      success: true,
+      summary: {
+        totalRevenue,
+        totalBilled,
+        directRevenue,
+        bookingRevenue,
+        totalCost,
+        directCost,
+        bookingCost,
+        totalProfit,
+        profitMarginPercent,
+        markupPercent,
+        projectedProfit,
+        projectedProfitMarginPercent,
+        missingInventoryRateCount,
+        totalItemsSold,
+        directItemsSold,
+        bookingItemsSold,
+        totalSales,
+        directSalesCount: directSales.length,
+        bookingSalesCount: collectedBookingCount,
+        averageOrderValue: totalSales > 0 ? totalRevenue / totalSales : 0,
+        totalDiscountsGiven,
+        outstandingAmount,
+        paidCount,
+        partialCount,
+        unpaidCount,
+      },
+      topItems,
+      categoryBreakdown,
+      recentSales: recentSales.slice(0, 25),
+    };
+  } catch (err: any) {
+    console.error("Get accessories reports error:", err);
+    return { success: false, error: err.message };
+  }
+}
+
 // Dashboard Summary (Overview)
 export async function getDashboardSummary(filters?: ReportFilters) {
   await requireAdmin();
 
   try {
-    const [foodResult, deviceResult, revenueResult] = await Promise.all([
+    const [foodResult, accessoriesResult, deviceResult, revenueResult] = await Promise.all([
       getFoodReports(filters),
+      getAccessoriesReports(filters),
       getDeviceReports(filters),
       getRevenueReports(filters)
     ]);
 
-    if (!foodResult.success || !deviceResult.success || !revenueResult.success) {
+    if (!foodResult.success || !accessoriesResult.success || !deviceResult.success || !revenueResult.success) {
       throw new Error("Failed to fetch dashboard data");
     }
 
@@ -1124,6 +1605,8 @@ export async function getDashboardSummary(filters?: ReportFilters) {
         averageRevenuePerBooking: revenueResult.summary?.averageRevenuePerBooking || 0,
         totalFoodOrders: foodResult.summary?.totalOrders || 0,
         totalItemsSold: foodResult.summary?.totalItemsSold || 0,
+        totalAccessorySales: accessoriesResult.summary?.totalSales || 0,
+        totalAccessoryItemsSold: accessoriesResult.summary?.totalItemsSold || 0,
         totalHoursBooked: deviceResult.summary?.totalHours || 0,
         // What was called off, so the overview says why the takings are what
         // they are rather than leaving a gap nobody can account for.
@@ -1393,6 +1876,10 @@ function prepareExpenseRecord(expense: ExpenseSubmissionInput):
 
 export async function addExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireAdmin();
+  const arenaSettings = await getArenaSettings();
+  if (!arenaSettings.expensesEnabled) {
+    return { success: false, error: "Expenses are currently disabled in Arena Settings." };
+  }
   const prepared = prepareExpenseRecord(expense);
   if (!prepared.success) return prepared;
   const receiptImagePath = expense.receiptImagePath || null;
@@ -1423,6 +1910,10 @@ export async function addExpense(expense: ExpenseSubmissionInput) {
 /** Staff may record an expense, but the action returns no ledger data. */
 export async function submitStaffExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireStaff();
+  const arenaSettings = await getArenaSettings();
+  if (!arenaSettings.expensesEnabled) {
+    return { success: false, error: "Expenses are currently disabled in Arena Settings." };
+  }
   const prepared = prepareExpenseRecord(expense);
   if (!prepared.success) return prepared;
   const receiptImagePath = expense.receiptImagePath || null;

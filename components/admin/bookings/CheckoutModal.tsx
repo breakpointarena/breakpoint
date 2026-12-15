@@ -21,15 +21,20 @@ import {
 } from "@/lib/bookings/paymentSplit";
 import { toast } from "sonner";
 import { getBookingBillingDetails, markBookingAsPaid, closeBooking, setBookingManualDiscount } from "@/app/(admin)/admin/bookings/actions";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 
 interface CheckoutModalProps {
   bookingId: string | null;
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
+  walletEnabled?: boolean;
 }
 
-export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: CheckoutModalProps) {
+export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess, walletEnabled: walletEnabledProp }: CheckoutModalProps) {
+  const [loadedWalletEnabled, setLoadedWalletEnabled] = useState(true);
+  const [duePaymentsEnabled, setDuePaymentsEnabled] = useState(true);
+  const walletEnabled = walletEnabledProp ?? loadedWalletEnabled;
   const [billing, setBilling] = useState<any>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [processingAction, setProcessingAction] = useState<"discount" | "pay" | "close" | null>(null);
@@ -38,6 +43,17 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
   const [paymentRequestId, setPaymentRequestId] = useState("");
   const [discountKind, setDiscountKind] = useState<"value" | "percentage">("value");
   const [discountValue, setDiscountValue] = useState("");
+
+  useEffect(() => {
+    getArenaSettingsAction()
+      .then((res) => {
+        if (res.success) {
+          if (walletEnabledProp === undefined) setLoadedWalletEnabled(res.settings.walletEnabled);
+          setDuePaymentsEnabled(res.settings.duePaymentsEnabled);
+        }
+      })
+      .catch(() => {});
+  }, [walletEnabledProp]);
 
   useEffect(() => {
     if (isOpen && bookingId) {
@@ -148,6 +164,14 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
   const handleCloseBooking = async () => {
     if (!bookingId) return;
 
+    // A checked-out booking is already complete. The billing dialog may still
+    // be open so staff can collect its balance; dismiss it instead of trying to
+    // close the booking a second time.
+    if (billing?.status === "completed") {
+      onClose();
+      return;
+    }
+
     if (billing?.payment_status !== "paid") {
       toast.error("Cannot Close", { description: "Payment must be settled before closing the booking" });
       return;
@@ -185,7 +209,8 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
    * not the customer turned up.
    */
   const awaitingCheckIn =
-    (billing?.booking_device_slots?.length ?? 0) > 0 && billing?.status !== "checked_in";
+    (billing?.booking_device_slots?.length ?? 0) > 0 && billing?.status === "confirmed";
+  const alreadyCompleted = billing?.status === "completed";
 
   /**
    * A walk-in session whose clock is still running. There is no bill to settle
@@ -390,12 +415,19 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
                     onChange={setPaymentSplit}
                     balanceDue={balanceDue}
                     walletBalance={walletBalance}
+                    hideWallet={!walletEnabled}
                     disabled={isProcessing || awaitingSessionBill}
                   />
 
+                  {!duePaymentsEnabled && isPartialSplit && (
+                    <p className="text-xs font-semibold text-amber-400">
+                      Partial / due payments are disabled in Arena Settings — enter the full ₹{balanceDue.toFixed(2)}.
+                    </p>
+                  )}
+
                   <Button
                     onClick={handleMarkAsPaid}
-                    disabled={isProcessing || awaitingSessionBill || !splitValid}
+                    disabled={isProcessing || awaitingSessionBill || !splitValid || (!duePaymentsEnabled && isPartialSplit)}
                     className="w-full bg-green-600 hover:bg-green-700 text-white font-black uppercase text-sm h-12 rounded-xl disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {processingAction === "pay" ? (
@@ -435,7 +467,7 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
               )}
 
               <Button
-                onClick={handleCloseBooking}
+                onClick={alreadyCompleted ? onClose : handleCloseBooking}
                 disabled={isProcessing || !isPaid || awaitingCheckIn || awaitingSessionBill}
                 className={`w-full font-black uppercase text-sm h-12 rounded-xl ${isPaid && !awaitingCheckIn
                     ? 'bg-primary hover:bg-primary-hover text-black'
@@ -451,7 +483,9 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess }: Checkou
                   ? 'Close Booking (Payment Required)'
                   : awaitingCheckIn
                     ? 'Close Booking (Check-In Required)'
-                    : 'Close Booking'}
+                    : alreadyCompleted
+                      ? 'Done'
+                      : 'Close Booking'}
               </Button>
 
               <Button

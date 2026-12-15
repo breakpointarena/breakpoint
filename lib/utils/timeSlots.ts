@@ -135,6 +135,39 @@ export function formatDbTimeRange(
   return `${formatDbTime(start, fallback)} - ${formatDbTime(end, fallback)}`;
 }
 
+/** Duration in minutes between two `HH:MM[:SS]` values, wrapping past midnight. */
+export function getSlotDurationMinutes(
+  startTime: string | null | undefined,
+  endTime: string | null | undefined,
+  fallbackHours = 1
+): number {
+  const startMatch = /^(\d{1,2}):([0-5]\d)/.exec(String(startTime || "").trim());
+  const endMatch = /^(\d{1,2}):([0-5]\d)/.exec(String(endTime || "").trim());
+  if (!startMatch || !endMatch) {
+    return Math.max(30, Math.round(fallbackHours * 60));
+  }
+  const startMins = Number(startMatch[1]) * 60 + Number(startMatch[2]);
+  let endMins = Number(endMatch[1]) * 60 + Number(endMatch[2]);
+  if (endMins <= startMins) {
+    endMins += 24 * 60;
+  }
+  return Math.max(1, endMins - startMins);
+}
+
+/** Given a 24h `HH:MM` start clock and duration in minutes, return wrapped `HH:MM`. */
+export function computeRescheduledEndClock(
+  startClock: string | null | undefined,
+  durationMinutes: number
+): string | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)/.exec(String(startClock || "").trim());
+  if (!match) return null;
+  const startMins = Number(match[1]) * 60 + Number(match[2]);
+  const endMins = ((startMins + Math.max(1, durationMinutes)) % 1440 + 1440) % 1440;
+  const h = Math.floor(endMins / 60);
+  const m = endMins % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
+}
+
 /**
  * Convert 12-hour time to 24-hour format
  */

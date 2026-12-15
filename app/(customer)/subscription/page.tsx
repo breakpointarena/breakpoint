@@ -8,6 +8,7 @@ import { getMyActivePlanSummary } from '@/app/(customer)/my-subscription/action'
 import { ActivePlanBanner } from '@/components/customer/subscription/ActivePlanBanner'
 import { WalletCreditPlans } from '@/components/customer/subscription/WalletCreditPlans'
 import { BrowsePlanTabs } from '@/components/customer/subscription/BrowsePlanTabs'
+import { getArenaSettings } from '@/lib/settings/server'
 
 /**
  * Reads the session cookie to decide whether to show the customer's own plan, so
@@ -28,10 +29,32 @@ export default async function SubscriptionPage() {
    * Null covers both "no membership" and "not signed in", and the banner does
    * not render.
    */
-  const [response, activePlan] = await Promise.all([
+  const [arenaSettings, response, activePlan] = await Promise.all([
+    getArenaSettings(),
     getPublicSubscriptionPlans(),
     getMyActivePlanSummary(),
   ])
+  const { subscriptionEnabled, walletEnabled } = arenaSettings
+
+  if (!subscriptionEnabled && !walletEnabled) {
+    return (
+      <main className="min-h-screen bg-[#0d0a14] text-white font-sans px-4 py-20 flex items-center justify-center">
+        <div className="max-w-md w-full rounded-2xl border border-zinc-900 bg-[#111] p-8 text-center space-y-4">
+          <h1 className="text-xl font-black uppercase text-white">Plans &amp; Wallet Unavailable</h1>
+          <p className="text-sm text-zinc-400">
+            Memberships and wallet plans are currently unavailable.
+          </p>
+          <Link
+            href="/"
+            className="inline-flex items-center justify-center rounded-lg bg-primary px-5 py-2.5 text-xs font-black uppercase text-black hover:bg-amber-300"
+          >
+            Back to Home
+          </Link>
+        </div>
+      </main>
+    )
+  }
+
   const plansData = response.success && response.data ? response.data : []
   const membershipPlans = plansData.filter(plan => plan.plan_type === 'membership')
   const hourPacks: any[] = []
@@ -56,34 +79,61 @@ export default async function SubscriptionPage() {
             </span>
           </div>
           <h1 className="text-4xl md:text-6xl font-black text-transparent bg-gradient-to-r from-white via-amber-100 to-white bg-clip-text mb-6 tracking-tight leading-tight">
-            Wallet or membership?
+            {subscriptionEnabled && walletEnabled
+              ? 'Wallet or membership?'
+              : walletEnabled
+                ? 'Wallet Credit Packs'
+                : 'Arena Memberships'}
           </h1>
           <p className="text-zinc-400 text-lg leading-relaxed">
-            Choose a wallet pack for flexible credit or a membership for ongoing booking benefits.
+            {subscriptionEnabled && walletEnabled
+              ? 'Choose a wallet pack for flexible credit or a membership for ongoing booking benefits.'
+              : walletEnabled
+                ? 'Choose a wallet credit pack for flexible booking and arena payments.'
+                : 'Choose a membership plan for ongoing booking benefits.'}
           </p>
         </div>
 
-        <BrowsePlanTabs
-          wallet={<WalletCreditPlans />}
-          subscription={(
-            <>
-              {activePlan && (
-                <div className="px-4 mb-6 animate-in fade-in slide-in-from-top-4 duration-500">
-                  <ActivePlanBanner plan={activePlan} />
+        {subscriptionEnabled && walletEnabled ? (
+          <BrowsePlanTabs
+            wallet={<WalletCreditPlans />}
+            subscription={(
+              <>
+                {activePlan && (
+                  <div className="px-4 mb-6 animate-in fade-in slide-in-from-top-4 duration-500">
+                    <ActivePlanBanner plan={activePlan} />
+                  </div>
+                )}
+                <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  <SubscriptionPricingCard initialPlans={membershipPlans} />
                 </div>
-              )}
-              <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
-                <SubscriptionPricingCard initialPlans={membershipPlans} />
+                <details className="mx-auto mt-5 max-w-5xl rounded-2xl border border-zinc-800 bg-zinc-950/50 p-4">
+                  <summary className="cursor-pointer text-center text-sm font-bold text-zinc-300">Compare membership benefits</summary>
+                  <div className="pt-4"><ComparisonTable plans={membershipPlans} /></div>
+                </details>
+              </>
+            )}
+          />
+        ) : walletEnabled ? (
+          <WalletCreditPlans />
+        ) : (
+          <>
+            {activePlan && (
+              <div className="px-4 mb-6 animate-in fade-in slide-in-from-top-4 duration-500">
+                <ActivePlanBanner plan={activePlan} />
               </div>
-              <details className="mx-auto mt-5 max-w-5xl rounded-2xl border border-zinc-800 bg-zinc-950/50 p-4">
-                <summary className="cursor-pointer text-center text-sm font-bold text-zinc-300">Compare membership benefits</summary>
-                <div className="pt-4"><ComparisonTable plans={membershipPlans} /></div>
-              </details>
-            </>
-          )}
-        />
+            )}
+            <div className="animate-in fade-in slide-in-from-bottom-4 duration-500">
+              <SubscriptionPricingCard initialPlans={membershipPlans} />
+            </div>
+            <details className="mx-auto mt-5 max-w-5xl rounded-2xl border border-zinc-800 bg-zinc-950/50 p-4">
+              <summary className="cursor-pointer text-center text-sm font-bold text-zinc-300">Compare membership benefits</summary>
+              <div className="pt-4"><ComparisonTable plans={membershipPlans} /></div>
+            </details>
+          </>
+        )}
 
-        {hourPacks.length > 0 && (
+        {subscriptionEnabled && hourPacks.length > 0 && (
           <section className="mt-14 px-4 animate-in fade-in slide-in-from-bottom-8 duration-700 delay-300">
             <div className="mb-6 text-center">
               <h2 className="text-2xl md:text-3xl font-black text-white">Prepaid Play Hours</h2>

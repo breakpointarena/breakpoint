@@ -18,9 +18,11 @@ import { AttentionPanel } from "./AttentionBadges";
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
 import { SessionTimeline } from "./SessionTimeline";
 import { ParticipantCustomerLinkControl } from "./ParticipantCustomerLinkControl";
+import { EditCustomerButton } from "@/components/admin/customers/EditCustomerButton";
 import { CheckInSessionDialog } from "@/components/admin/bookings/CheckInSessionDialog";
 import { bookedSlotEndAt, CheckOutSessionDialog } from "@/components/admin/bookings/CheckOutSessionDialog";
-import { getBookingDetails, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, undoLatestSharedPlayChange, deleteLatestSharedPlaySessionAndResumePrevious, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
+import { canRescheduleAdvanceBooking, RescheduleBookingDialog } from "@/components/admin/bookings/RescheduleBookingDialog";
+import { getBookingDetails, checkOutBooking, checkOutAdvanceSharedPlayPayLater, checkOutOnlineBookingAtTime, checkOutWalkInSession, editWalkInCheckoutTime, addFoodToBooking, increaseFoodItemQuantity, decreaseFoodItemQuantity, removeFoodItemFromBooking, getAvailableShopAccessories, addAccessoryToBooking, removeAccessoryItemFromBooking, setWalkInPlannedEnd, setOnlineBookingExpectedFinish, updatePlayerCount, setSharedPlayParticipants, setSharedPlayFrameLosers, finishAndRecordLoserPayFrame, setSharedPlayOnlineCreditParticipant, refreshUnpaidSharedPlayCharges, undoLatestSharedPlayChange, getCustomersForSharedPlay, linkSharedPlayParticipantToCustomer, getSharedPlayParticipantCheckoutQuote, getSharedPlayCheckoutAllQuotes, checkOutSharedPlayParticipant, checkOutAllSharedPlayParticipants, markSharedPlayParticipantBalanceAsPaid, changeBookingStation, changeCheckedInWalkInDevice, changeCheckedInSharedPlayDevice, changeCheckedInWalkInStartTime, getStationOptionsForTypes, deleteBooking } from "@/app/(admin)/admin/bookings/actions";
 import { requiresIndividualStationSelection, stationShortLabel } from "@/lib/bookings/stationSelection";
 import { getDeviceTypes } from "@/app/(admin)/admin/devices/actions";
 import { getMenuItems } from "@/app/(admin)/admin/food/actions";
@@ -28,9 +30,9 @@ import { createCustomerAction } from "@/app/(admin)/admin/customers/actions";
 import { Label } from "@/components/ui/label";
 import { QRCodeSVG } from "qrcode.react";
 import {
-  User, Phone, Mail, Calendar, Clock, IndianRupee, Pencil, X,
+  User, Phone, Mail, Calendar, Clock, CreditCard, IndianRupee, Pencil, X,
   Loader2, CheckCircle2, LogIn, LogOut, Undo2,
-  UtensilsCrossed, ShoppingBag, QrCode, MapPin, Gamepad2, Plus, Minus, Search, Filter, Trash2, Play, Pause, UserPlus, ChevronDown, Info
+  UtensilsCrossed, ShoppingBag, QrCode, Table2, Gamepad2, Plus, Minus, Search, Filter, Trash2, Play, Pause, UserPlus, ChevronDown, Info, AlertTriangle, Trophy
 } from "lucide-react";
 import { toast } from "sonner";
 import {
@@ -51,20 +53,34 @@ import { formatPlayedDuration, isSingleFixedOnlineBooking, playedMinutes, priceS
 import {
   calculateSharedPlayShares,
   canLinkSharedPlayParticipantCustomer,
+  computeSharedPlayPrepaidAllocation,
+  formatSharedPlayWalletSurplusNote,
+  getParticipantFrameStats,
+  getSharedPlayParticipantChargeAmount,
   getFoodAssignableParticipants,
+  getSharedPlayFrames,
   getSharedPlaySessions,
+  getUnresolvedLoserPayFrames,
+  resolveBookingPlayMode,
+  resolveSharedPlayOwnerParticipantId,
+  type SharedPlayFrame,
 } from "@/lib/bookings/sharedPlay";
-import type { SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
+import type { BookingPlayMode, SharedPlayCustomer, SharedPlayParticipant } from "@/lib/types/shared-play";
 import { getUserRole } from "@/lib/auth/roles";
 import { roundToTwo } from "@/lib/currency";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 
 interface BookingDetailModalProps {
   bookingId: string | null;
   open: boolean;
   onClose: () => void;
   onUpdate?: () => void;
+  onCheckoutComplete?: () => void;
   openFoodModalDirectly?: boolean;
   openAccessoryModalDirectly?: boolean;
+  foodEnabled?: boolean;
+  accessoriesEnabled?: boolean;
+  walletEnabled?: boolean;
   openSharedParticipantBilling?: boolean;
   onPendingPayment?: (bookingId: string, balanceDue: number, bookingNumber: string) => void;
   /**
@@ -82,7 +98,11 @@ interface BookingDetailModalProps {
   headerSlot?: React.ReactNode;
 }
 
-export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoodModalDirectly, openAccessoryModalDirectly, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
+export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheckoutComplete, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled: foodEnabledProp, accessoriesEnabled: accessoriesEnabledProp, walletEnabled: walletEnabledProp, openSharedParticipantBilling, onPendingPayment, variant = "modal", headerSlot }: BookingDetailModalProps) {
+  const [loadedArenaFlags, setLoadedArenaFlags] = useState({ foodEnabled: true, accessoriesEnabled: true, walletEnabled: true });
+  const foodEnabled = foodEnabledProp ?? loadedArenaFlags.foodEnabled;
+  const accessoriesEnabled = accessoriesEnabledProp ?? loadedArenaFlags.accessoriesEnabled;
+  const walletEnabled = walletEnabledProp ?? loadedArenaFlags.walletEnabled;
   const [booking, setBooking] = useState<any>(null);
   const participantBillingOpenedForRef = useRef<string | null>(null);
   const isFinalizedSharedPlayBilling = Boolean(
@@ -92,14 +112,27 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [deleteBookingOpen, setDeleteBookingOpen] = useState(false);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [loading, setLoading] = useState(false);
+  /**
+   * The fetch only starts in the effect below, i.e. after the first paint, so
+   * without this the first render has `loading === false` and `booking === null`
+   * and briefly shows "No booking data available" before the spinner appears.
+   * Barely visible inside an animating dialog; very visible on the standalone
+   * page, which is a cold load in a fresh tab.
+   */
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
+  const [refreshingFinalSharedCharges, setRefreshingFinalSharedCharges] = useState(false);
   const [checkInOpen, setCheckInOpen] = useState(false);
   const [checkOutOpen, setCheckOutOpen] = useState(false);
   const [checkOutMode, setCheckOutMode] = useState<"checkout" | "edit">("checkout");
   const [addFoodModalOpen, setAddFoodModalOpen] = useState(false);
   const [menuItems, setMenuItems] = useState<any[]>([]);
-  const [selectedFoodItems, setSelectedFoodItems] = useState<Record<string, number>>({});
+  const [foodDraftsByParticipant, setFoodDraftsByParticipant] = useState<Record<string, Record<string, number>>>({});
   const [foodParticipantId, setFoodParticipantId] = useState("");
+  const selectedFoodItems = foodDraftsByParticipant[foodParticipantId] || {};
+  const setSelectedFoodItems = (items: Record<string, number>) => {
+    setFoodDraftsByParticipant((current) => ({ ...current, [foodParticipantId]: items }));
+  };
   const [addAccessoryModalOpen, setAddAccessoryModalOpen] = useState(false);
   const [shopAccessories, setShopAccessories] = useState<any[]>([]);
   const [selectedAccessories, setSelectedAccessories] = useState<Record<string, number>>({});
@@ -110,6 +143,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [accessoryItemToRemove, setAccessoryItemToRemove] = useState<any>(null);
   const [removingAccessoryItem, setRemovingAccessoryItem] = useState(false);
   const [participantCheckoutQuote, setParticipantCheckoutQuote] = useState<any>(null);
+  const [participantOnlineCreditTargetId, setParticipantOnlineCreditTargetId] = useState<string | null>(null);
+  const [savingOnlineCreditRecipient, setSavingOnlineCreditRecipient] = useState(false);
   const [participantCheckoutCashAmount, setParticipantCheckoutCashAmount] = useState("0");
   const [participantCheckoutUpiAmount, setParticipantCheckoutUpiAmount] = useState("0");
   const [participantCheckoutCardAmount, setParticipantCheckoutCardAmount] = useState("0");
@@ -127,23 +162,41 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     (participantDiscountKind !== "percentage" || participantDiscountNumber <= 100) &&
     participantDiscountAmount <= participantRawTotal;
   const participantDiscountedTotal = participantDiscountValid ? Math.max(0, roundToTwo(participantRawTotal - participantDiscountAmount)) : participantRawTotal;
+  const participantPrepaidAvailable = roundToTwo(Number(participantCheckoutQuote?.prepaidAvailable || 0));
+  const isCurrentParticipantOnlineCreditTarget =
+    participantPrepaidAvailable > 0 &&
+    Boolean(participantCheckoutQuote?.participantId) &&
+    participantOnlineCreditTargetId === participantCheckoutQuote?.participantId;
+  const participantPrepaidAllocation = computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: participantPrepaidAvailable,
+    participantDue: participantDiscountedTotal,
+    applyToParticipant: isCurrentParticipantOnlineCreditTarget,
+  });
+  const participantPrepaidApplied = participantPrepaidAllocation.applied;
+  const participantAfterPrepaidDue = participantPrepaidAllocation.remainingParticipantDue;
+  const participantWalletAmount = participantCheckoutUseWallet
+    ? Math.min(participantAfterPrepaidDue, Number(participantCheckoutQuote?.walletBalance || 0))
+    : 0;
   const participantExternalDue = participantCheckoutQuote
-    ? participantDiscountedTotal - (participantCheckoutUseWallet
-      ? Math.min(participantDiscountedTotal, Number(participantCheckoutQuote.walletBalance))
-      : 0)
+    ? roundToTwo(Math.max(0, participantAfterPrepaidDue - participantWalletAmount))
     : 0;
   const participantSplitTotal = Number(participantCheckoutCashAmount || 0) + Number(participantCheckoutUpiAmount || 0) + Number(participantCheckoutCardAmount || 0);
-  const participantWalletAmount = participantCheckoutUseWallet
-    ? Math.min(participantDiscountedTotal, Number(participantCheckoutQuote?.walletBalance || 0))
-    : 0;
-  const participantPaymentAmount = roundToTwo(Math.min(participantDiscountedTotal, participantSplitTotal + participantWalletAmount));
+  const participantPaymentAmount = roundToTwo(Math.min(participantDiscountedTotal, participantPrepaidApplied + participantSplitTotal + participantWalletAmount));
   const participantBalanceAfterPayment = roundToTwo(Math.max(0, participantDiscountedTotal - participantPaymentAmount));
   const participantSplitValid = Number.isFinite(participantSplitTotal) && participantSplitTotal >= 0 &&
     participantSplitTotal <= participantExternalDue + 0.005 &&
-    (participantExternalDue < 0.005 || participantSplitTotal > 0);
+    (participantExternalDue < 0.005 ? participantSplitTotal <= 0.005 : participantSplitTotal > 0);
+  const participantSurplusNote = participantCheckoutQuote && isCurrentParticipantOnlineCreditTarget
+    ? formatSharedPlayWalletSurplusNote({
+        sessionDate: participantCheckoutQuote.sessionDate,
+        appliedAmount: participantPrepaidApplied,
+        bookingNumber: participantCheckoutQuote.bookingNumber,
+      })
+    : "";
   const [checkoutAllQuotes, setCheckoutAllQuotes] = useState<any[]>([]);
   const [checkoutAllOpen, setCheckoutAllOpen] = useState(false);
   const [checkoutAllWalletIds, setCheckoutAllWalletIds] = useState<string[]>([]);
+  const [checkoutAllOnlineCreditParticipantId, setCheckoutAllOnlineCreditParticipantId] = useState<string | null>(null);
   const [checkoutAllPaymentMethods, setCheckoutAllPaymentMethods] = useState<Record<string, "cash" | "upi" | "card">>({});
   const [checkoutAllCashAmount, setCheckoutAllCashAmount] = useState("0");
   const [checkoutAllUpiAmount, setCheckoutAllUpiAmount] = useState("0");
@@ -170,12 +223,33 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     checkoutAllGrossLeft = roundToTwo(checkoutAllGrossLeft - gross);
     return { ...quote, totalAmount: roundToTwo(gross - discount), manualDiscount: discount };
   });
-  const checkoutAllRemaining = checkoutAllDiscountedQuotes.reduce((sum, quote) => {
+  const checkoutAllPrepaidAvailable = roundToTwo(Number(checkoutAllQuotes[0]?.prepaidAvailable || 0));
+  const checkoutAllPrepaidRecipientQuote = checkoutAllDiscountedQuotes.find(
+    (quote: any) => quote.participantId === checkoutAllOnlineCreditParticipantId
+  ) || null;
+  const checkoutAllPrepaidAllocation = computeSharedPlayPrepaidAllocation({
+    prepaidAvailable: checkoutAllPrepaidAvailable,
+    participantDue: Number(checkoutAllPrepaidRecipientQuote?.totalAmount || 0),
+    applyToParticipant: checkoutAllPrepaidAvailable > 0 && Boolean(checkoutAllPrepaidRecipientQuote),
+  });
+  const checkoutAllSurplusNote = checkoutAllQuotes[0]
+    ? formatSharedPlayWalletSurplusNote({
+        sessionDate: checkoutAllQuotes[0].sessionDate,
+        appliedAmount: checkoutAllPrepaidAllocation.applied,
+        bookingNumber: checkoutAllQuotes[0].bookingNumber,
+      })
+    : "";
+  const checkoutAllRemaining = roundToTwo(checkoutAllDiscountedQuotes.reduce((sum, quote) => {
+    const prepaid = computeSharedPlayPrepaidAllocation({
+      prepaidAvailable: checkoutAllPrepaidAvailable,
+      participantDue: Number(quote.totalAmount || 0),
+      applyToParticipant: checkoutAllPrepaidAvailable > 0 && quote.participantId === checkoutAllOnlineCreditParticipantId,
+    });
     const wallet = checkoutAllWalletIds.includes(quote.participantId)
-                      ? Math.min(Number(quote.totalAmount || 0), Number(quote.walletBalance || 0))
+      ? Math.min(prepaid.remainingParticipantDue, Number(quote.walletBalance || 0))
       : 0;
-    return sum + Math.max(0, Number(quote.totalAmount || 0) - wallet);
-  }, 0);
+    return sum + Math.max(0, roundToTwo(prepaid.remainingParticipantDue - wallet));
+  }, 0));
   const checkoutAllSplitTotal = Number(checkoutAllCashAmount || 0) + Number(checkoutAllUpiAmount || 0) + Number(checkoutAllCardAmount || 0);
   const checkoutAllSplitValid = checkoutAllDiscountValid && Number.isFinite(checkoutAllSplitTotal) && Math.abs(checkoutAllSplitTotal - checkoutAllRemaining) < 0.005;
 
@@ -196,6 +270,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     }
     if (
       !bookingId ||
+      !hasLoaded ||
+      loading ||
       booking?.id !== bookingId ||
       booking?.status !== "completed" ||
       !booking?.shared_play_enabled ||
@@ -209,7 +285,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       const foodAmount = roundToTwo(foodItems.reduce((sum: number, item: any) => sum + Number(item.line_total || 0), 0));
       const accessoryItems = (booking.booking_accessory_items || []).filter((item: any) => item.participant_id === participant.id);
       const accessoriesAmount = roundToTwo(accessoryItems.reduce((sum: number, item: any) => sum + Number(item.line_total || 0), 0));
-      const chargeAmount = Number(participant.charge_amount ?? Number(participant.billed_amount || 0) + foodAmount + accessoriesAmount);
+      const chargeAmount = getSharedPlayParticipantChargeAmount({
+        chargeAmount: participant.charge_amount,
+        billedAmount: participant.billed_amount,
+        foodAmount,
+        accessoriesAmount,
+        manualDiscountAmount: participant.manual_discount_amount,
+        settledAmount: participant.settled_amount,
+      });
       const paidAmount = Number(participant.settled_amount || 0);
       const balanceDue = roundToTwo(Math.max(0, chargeAmount - paidAmount));
       if (balanceDue < 0.01) return [];
@@ -246,7 +329,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     setCheckoutAllCardAmount("0");
     setCheckoutAllKey(crypto.randomUUID());
     setCheckoutAllOpen(true);
-  }, [open, openSharedParticipantBilling, bookingId, booking]);
+  }, [open, openSharedParticipantBilling, bookingId, booking, hasLoaded, loading]);
   const [updatingPlayerCount, setUpdatingPlayerCount] = useState(false);
   const [foodItemToRemove, setFoodItemToRemove] = useState<any>(null);
   const [removingFoodItem, setRemovingFoodItem] = useState(false);
@@ -255,14 +338,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [selectedCategory, setSelectedCategory] = useState<string>("All");
   const foodCategoryList = Array.from(new Set(menuItems.map((item: any) => item.category as string)));
   const accessoryCategoryList = Array.from(new Set(shopAccessories.map((item: any) => item.category as string)));
-  /**
-   * The fetch only starts in the effect below, i.e. after the first paint, so
-   * without this the first render has `loading === false` and `booking === null`
-   * and briefly shows "No booking data available" before the spinner appears.
-   * Barely visible inside an animating dialog; very visible on the standalone
-   * page, which is a cold load in a fresh tab.
-   */
-  const [hasLoaded, setHasLoaded] = useState(false);
+  const [bookingInfoExpanded, setBookingInfoExpanded] = useState(false);
   /** Open while the desk is changing when the customer expects to finish. */
   const [editingPlannedEnd, setEditingPlannedEnd] = useState(false);
   /** 24-hour `HH:MM` being typed. Empty means "take the plan off". */
@@ -279,19 +355,25 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [startTimeDraft, setStartTimeDraft] = useState("");
   const [startDateDraft, setStartDateDraft] = useState("");
   const [savingStartTime, setSavingStartTime] = useState(false);
+  const [rescheduleOpen, setRescheduleOpen] = useState(false);
   const [sharedRoster, setSharedRoster] = useState<string[]>([]);
   const [activePlayers, setActivePlayers] = useState<string[]>([]);
-  const [newParticipantCustomerId, setNewParticipantCustomerId] = useState("");
+  const [addingParticipantCustomerId, setAddingParticipantCustomerId] = useState<string | null>(null);
   const [customerSearchQuery, setCustomerSearchQuery] = useState("");
   const [customerPickerOpen, setCustomerPickerOpen] = useState(false);
   const [addPlayerCustomerOpen, setAddPlayerCustomerOpen] = useState(false);
+  const [newCustomerPrefill, setNewCustomerPrefill] = useState<{ name: string; phone: string }>({ name: "", phone: "" });
   const [creatingPlayerCustomer, setCreatingPlayerCustomer] = useState(false);
   const [sharedPlayCustomers, setSharedPlayCustomers] = useState<SharedPlayCustomer[]>([]);
   const [loadingSharedPlayCustomers, setLoadingSharedPlayCustomers] = useState(false);
   const [selectedParticipants, setSelectedParticipants] = useState<string[]>([]);
   const [savingSharedPlay, setSavingSharedPlay] = useState(false);
   const [undoingSharedPlay, setUndoingSharedPlay] = useState(false);
-  const [rewindingSharedPlay, setRewindingSharedPlay] = useState(false);
+  const [frameResultSession, setFrameResultSession] = useState<SharedPlayFrame | null>(null);
+  const [frameWinnerIds, setFrameWinnerIds] = useState<string[]>([]);
+  const [savingFrameResult, setSavingFrameResult] = useState(false);
+  const [autoRematchLoserPays, setAutoRematchLoserPays] = useState(true);
+  const [savingLoserPayOutcome, setSavingLoserPayOutcome] = useState(false);
   const [sitInDialogOpen, setSitInDialogOpen] = useState(false);
   const [sitInClockDraft, setSitInClockDraft] = useState("");
   const [sitInDateDraft, setSitInDateDraft] = useState("");
@@ -301,6 +383,55 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const [participantCustomerDrafts, setParticipantCustomerDrafts] = useState<Record<string, string>>({});
   const [linkingParticipantCustomer, setLinkingParticipantCustomer] = useState<string | null>(null);
   const [sharedPlayNow, setSharedPlayNow] = useState(() => new Date());
+
+  const openFrameResult = (session: SharedPlayFrame) => {
+    if (session.active) return;
+    setFrameWinnerIds(session.winnerIds || []);
+    setFrameResultSession(session);
+  };
+
+  const saveFrameResult = async (winnerIds: string[], clearResult = false, startNextFrame = false) => {
+    if (!bookingId || !frameResultSession || savingFrameResult) return;
+    setSavingFrameResult(true);
+    const loserIds = clearResult
+      ? []
+      : frameResultSession.participantIds.filter((id) => !winnerIds.includes(id));
+    const result = await setSharedPlayFrameLosers(bookingId, frameResultSession.periodIds, loserIds);
+    setSavingFrameResult(false);
+    if (!result.success) {
+      toast.error("Could not save frame result", { description: result.error });
+      return;
+    }
+    const targetLineupIds = frameResultSession.participantIds;
+    setFrameResultSession(null);
+
+    if (startNextFrame && !clearResult && booking?.status === "checked_in") {
+      const lineupNames = targetLineupIds
+        .map((id) => booking?.shared_play_participants?.find((row: SharedPlayParticipant) => row.id === id)?.name)
+        .filter((name): name is string => Boolean(name));
+      if (lineupNames.length >= 2) {
+        const started = await handleSaveSharedPlay(
+          true,
+          sharedRoster,
+          lineupNames,
+          `${result.message} Next frame started.`
+        );
+        if (started) {
+          setActivePlayers(lineupNames);
+          setSelectedParticipants([]);
+          return;
+        }
+      }
+    }
+
+    toast.success(result.message);
+    await loadBookingDetails();
+    onUpdate?.();
+  };
+
+  useEffect(() => {
+    setBookingInfoExpanded(false);
+  }, [bookingId, open]);
 
   useEffect(() => {
     let active = true;
@@ -358,7 +489,40 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   };
 
   useEffect(() => {
-    if (open && bookingId) {
+    if (foodEnabledProp !== undefined && accessoriesEnabledProp !== undefined && walletEnabledProp !== undefined) return;
+    getArenaSettingsAction()
+      .then((res) => {
+        if (res.success) {
+          setLoadedArenaFlags({
+            foodEnabled: res.settings.foodEnabled,
+            accessoriesEnabled: res.settings.accessoriesEnabled,
+            walletEnabled: res.settings.walletEnabled,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [foodEnabledProp, accessoriesEnabledProp, walletEnabledProp]);
+
+  useEffect(() => {
+    if (!open) {
+      setCheckInOpen(false);
+      setCheckOutOpen(false);
+      setDeleteBookingOpen(false);
+      setAddFoodModalOpen(false);
+      setAddAccessoryModalOpen(false);
+      setCheckoutAllOpen(false);
+      setParticipantCheckoutQuote(null);
+      setFrameResultSession(null);
+      setSitInDialogOpen(false);
+      setSitOutDialogOpen(false);
+      setAddPlayerCustomerOpen(false);
+      setFoodItemToRemove(null);
+      setAccessoryItemToRemove(null);
+      setHasLoaded(false);
+      setBooking(null);
+      return;
+    }
+    if (bookingId) {
       // Reset so switching to a different booking shows the loader again rather
       // than the previous booking's details.
       setHasLoaded(false);
@@ -366,13 +530,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       loadMenuItems();
       loadShopAccessories();
       loadSharedPlayCustomers();
-      if (openFoodModalDirectly) {
+      if (openFoodModalDirectly && foodEnabled) {
         setFoodParticipantId("");
         setFoodSearchQuery("");
         setSelectedCategory("All");
         setAddFoodModalOpen(true);
       }
-      if (openAccessoryModalDirectly) {
+      if (openAccessoryModalDirectly && accessoriesEnabled) {
         setAccessoryParticipantId("");
         setAccessoryPlayerName("");
         setAccessorySearchQuery("");
@@ -380,18 +544,38 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         setAddAccessoryModalOpen(true);
       }
     }
-  }, [open, bookingId, openFoodModalDirectly, openAccessoryModalDirectly]);
+  }, [open, bookingId, openFoodModalDirectly, openAccessoryModalDirectly, foodEnabled, accessoriesEnabled]);
 
   useEffect(() => {
-    if (!open || booking?.billed_on_actual_time !== true || booking.status !== "checked_in") return;
-    const timer = window.setInterval(() => setSharedPlayNow(new Date()), 10_000);
+    if (!open || (!booking?.billed_on_actual_time && !booking?.shared_play_enabled) || booking.status !== "checked_in") return;
+    const isLive1v1Clock = Boolean(
+      resolveBookingPlayMode(booking) === "loser_pays" &&
+      (booking?.shared_play_participants || []).length === 2 &&
+      (booking?.shared_play_participants || []).some((participant: SharedPlayParticipant) =>
+        (participant.shared_play_periods || []).some((period) => !period.ended_at)
+      )
+    );
+    const timer = window.setInterval(() => setSharedPlayNow(new Date()), isLive1v1Clock ? 1_000 : 10_000);
     return () => window.clearInterval(timer);
-  }, [open, booking?.billed_on_actual_time, booking?.status]);
+  }, [open, booking?.billed_on_actual_time, booking?.shared_play_enabled, booking?.play_mode, booking?.shared_play_participants, booking?.status]);
 
   const foodEligibleParticipants = useMemo(
     () => getFoodAssignableParticipants(booking?.status, booking?.shared_play_participants),
     [booking?.status, booking?.shared_play_participants]
   );
+  const selectableSharedRoster = useMemo(
+    () => sharedRoster.filter((name) =>
+      !booking?.shared_play_participants?.find(
+        (participant: SharedPlayParticipant) => participant.name.toLowerCase() === name.toLowerCase()
+      )?.checked_out_at
+    ),
+    [booking?.shared_play_participants, sharedRoster]
+  );
+  const allSelectableParticipantsSelected =
+    selectableSharedRoster.length > 0 &&
+    selectableSharedRoster.every((name) =>
+      selectedParticipants.some((selected) => selected.toLowerCase() === name.toLowerCase())
+    );
 
   useEffect(() => {
     if (!addFoodModalOpen || !booking?.shared_play_enabled || foodParticipantId) return;
@@ -412,22 +596,43 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const loadBookingDetails = async () => {
     if (!bookingId) return;
     setLoading(true);
-    const result = await getBookingDetails(bookingId);
-    if (result.success) {
-      setBooking(result.booking);
-      const participants: SharedPlayParticipant[] = result.booking.shared_play_participants || [];
-      setSharedRoster(participants.map((participant) => participant.name));
-      setActivePlayers(participants
-        .filter((participant) => participant.shared_play_periods?.some((period) => !period.ended_at))
-        .map((participant) => participant.name));
-      setSelectedParticipants([]);
-    } else {
-      toast.error("Failed to load booking details", { description: result.error });
+    try {
+      const result = await getBookingDetails(bookingId);
+      if (result.success) {
+        setBooking(result.booking);
+        const participants: SharedPlayParticipant[] = result.booking.shared_play_participants || [];
+        setSharedRoster(participants.map((participant) => participant.name));
+        setActivePlayers(participants
+          .filter((participant) => participant.shared_play_periods?.some((period) => !period.ended_at))
+          .map((participant) => participant.name));
+        setSelectedParticipants([]);
+      } else {
+        toast.error("Failed to load booking details", { description: result.error });
+      }
+    } catch (error: any) {
+      toast.error("Failed to load booking details", { description: error?.message || "Please try again." });
+    } finally {
+      setLoading(false);
+      // Set on failure too, so a booking that cannot be fetched falls through to
+      // the empty state instead of spinning forever.
+      setHasLoaded(true);
     }
-    setLoading(false);
-    // Set on failure too, so a booking that cannot be fetched falls through to
-    // the empty state instead of spinning forever.
-    setHasLoaded(true);
+  };
+
+  const handleRefreshFinalSharedCharges = async () => {
+    if (!bookingId || refreshingFinalSharedCharges) return;
+    setRefreshingFinalSharedCharges(true);
+    const result = await refreshUnpaidSharedPlayCharges(bookingId);
+    if (!result.success) {
+      toast.error("Could not refresh Shared Play charges", { description: result.error });
+      setRefreshingFinalSharedCharges(false);
+      return;
+    }
+    participantBillingOpenedForRef.current = null;
+    await loadBookingDetails();
+    onUpdate?.();
+    toast.success("Shared Play charges refreshed");
+    setRefreshingFinalSharedCharges(false);
   };
 
   const handleDeleteBooking = async () => {
@@ -502,7 +707,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
     if (result.success) {
       toast.success("Food items added successfully!");
-      setSelectedFoodItems({});
+      setFoodDraftsByParticipant({});
       setFoodSearchQuery("");
       setSelectedCategory("All");
       setAddFoodModalOpen(false);
@@ -579,6 +784,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
   const handleOpenParticipantCheckout = async (participantId: string) => {
     if (!bookingId) return;
+    if (hasUnresolvedLoserFrames) {
+      toast.error("Select winner(s) for every finished frame before checking out.");
+      return;
+    }
     const participant = booking?.shared_play_participants?.find(
       (row: SharedPlayParticipant) => row.id === participantId
     ) as SharedPlayParticipant | undefined;
@@ -594,95 +803,152 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       toast.error("Could not calculate participant bill", { description: result.error });
       return;
     }
+    const initialCreditTargetId = result.quote.selectedCreditParticipantId || result.quote.ownerParticipantId || null;
+    const initialPrepaidAvailable = roundToTwo(Number(result.quote.prepaidAvailable || 0));
+    const initialPrepaidApplied =
+      initialPrepaidAvailable > 0 && initialCreditTargetId === result.quote.participantId
+        ? Math.min(Number(result.quote.totalAmount || 0), initialPrepaidAvailable)
+        : 0;
     setParticipantCheckoutQuote(result.quote);
+    setParticipantOnlineCreditTargetId(initialCreditTargetId);
     setParticipantCheckoutUseWallet(false);
     setParticipantDiscountKind("value");
     setParticipantDiscountValue("");
     setParticipantCheckoutCashAmount("0");
-    setParticipantCheckoutUpiAmount(Number(result.quote.totalAmount).toFixed(2));
+    setParticipantCheckoutUpiAmount(Math.max(0, Number(result.quote.totalAmount) - initialPrepaidApplied).toFixed(2));
     setParticipantCheckoutCardAmount("0");
     setParticipantCheckoutKey(crypto.randomUUID());
   };
 
   const handleOpenCheckoutAll = async () => {
     if (!bookingId || participantCheckoutLoading) return;
-    const activeParticipants = (booking?.shared_play_participants || []).filter(
-      (participant: SharedPlayParticipant) =>
-        !participant.checked_out_at && participant.shared_play_periods?.some((period) => !period.ended_at)
-    ) as SharedPlayParticipant[];
-    if (activeParticipants.length > 0) {
-      setParticipantCheckoutLoading(true);
-      const saved = await handleSetSelectedParticipantsPlaying(
-        false,
-        null,
-        arenaClockTime(new Date()).slice(0, 5),
-        activeParticipants.map((participant) => participant.name)
-      );
-      if (!saved) {
-        setParticipantCheckoutLoading(false);
-        return;
-      }
-    }
-    setParticipantCheckoutLoading(true);
-    const result = await getSharedPlayCheckoutAllQuotes(bookingId);
-    setParticipantCheckoutLoading(false);
-    if (!result.success) {
-      toast.error("Could not calculate group bill", { description: result.error });
+    if (hasUnresolvedLoserFrames) {
+      toast.error("Select winner(s) for every finished frame before checking out.");
       return;
     }
-    setCheckoutAllQuotes(result.quotes);
-    setCheckoutAllWalletIds([]);
-    setCheckoutAllPaymentMethods(Object.fromEntries(
-      result.quotes.map((quote: any) => [quote.participantId, "upi"])
-    ));
-    setCheckoutAllDiscountKind("value");
-    setCheckoutAllDiscountValue("");
-    const due = result.quotes.reduce((sum: number, quote: any) => sum + Number(quote.totalAmount || 0), 0);
-    setCheckoutAllCashAmount("0");
-    setCheckoutAllUpiAmount(due.toFixed(2));
-    setCheckoutAllCardAmount("0");
-    setCheckoutAllKey(crypto.randomUUID());
-    setCheckoutAllOpen(true);
+    try {
+      const activeParticipants = (booking?.shared_play_participants || []).filter(
+        (participant: SharedPlayParticipant) =>
+          !participant.checked_out_at && participant.shared_play_periods?.some((period) => !period.ended_at)
+      ) as SharedPlayParticipant[];
+      if (activeParticipants.length > 0) {
+        toast.error("Sit out all active players before checking out.");
+        return;
+      }
+      setParticipantCheckoutLoading(true);
+      const result = await getSharedPlayCheckoutAllQuotes(bookingId);
+      if (!result.success) {
+        toast.error("Could not calculate group bill", { description: result.error });
+        return;
+      }
+      const preferredCreditId = result.quotes[0]?.selectedCreditParticipantId || result.quotes[0]?.ownerParticipantId || null;
+      const defaultCreditRecipientId = result.quotes.some((quote: any) => quote.participantId === preferredCreditId)
+        ? preferredCreditId
+        : (result.quotes[0]?.participantId || null);
+      const prepaidAvailable = roundToTwo(Number(result.quotes[0]?.prepaidAvailable || 0));
+      const recipientQuote = result.quotes.find((quote: any) => quote.participantId === defaultCreditRecipientId);
+      const prepaidApplied = prepaidAvailable > 0 && recipientQuote
+        ? Math.min(Number(recipientQuote.totalAmount || 0), prepaidAvailable)
+        : 0;
+      setCheckoutAllQuotes(result.quotes);
+      setCheckoutAllWalletIds([]);
+      setCheckoutAllOnlineCreditParticipantId(defaultCreditRecipientId);
+      setCheckoutAllPaymentMethods(Object.fromEntries(
+        result.quotes.map((quote: any) => [quote.participantId, "upi"])
+      ));
+      setCheckoutAllDiscountKind("value");
+      setCheckoutAllDiscountValue("");
+      const due = Math.max(
+        0,
+        result.quotes.reduce((sum: number, quote: any) => sum + Number(quote.totalAmount || 0), 0) - prepaidApplied
+      );
+      setCheckoutAllCashAmount("0");
+      setCheckoutAllUpiAmount(due.toFixed(2));
+      setCheckoutAllCardAmount("0");
+      setCheckoutAllKey(crypto.randomUUID());
+      setCheckoutAllOpen(true);
+    } catch (error) {
+      toast.error("Could not prepare group checkout", {
+        description: error instanceof Error ? error.message : "Please try again."
+      });
+    } finally {
+      setParticipantCheckoutLoading(false);
+    }
   };
 
   const handleConfirmCheckoutAll = async () => {
     if (!bookingId || checkoutAllQuotes.length === 0) return;
     setParticipantCheckoutLoading(true);
-    const result = await checkOutAllSharedPlayParticipants({
-      bookingId,
-      useWalletFor: checkoutAllWalletIds,
-      cashAmount: Number(checkoutAllCashAmount),
-      upiAmount: Number(checkoutAllUpiAmount),
-      cardAmount: Number(checkoutAllCardAmount),
-      idempotencyKey: checkoutAllKey,
-      discountKind: checkoutAllDiscountKind,
-      discountValue: checkoutAllDiscountNumber
-    });
-    setParticipantCheckoutLoading(false);
-    if (!result.success) {
+    try {
+      const result = await checkOutAllSharedPlayParticipants({
+        bookingId,
+        useWalletFor: checkoutAllWalletIds,
+        cashAmount: Number(checkoutAllCashAmount),
+        upiAmount: Number(checkoutAllUpiAmount),
+        cardAmount: Number(checkoutAllCardAmount),
+        idempotencyKey: checkoutAllKey,
+        discountKind: checkoutAllDiscountKind,
+        discountValue: checkoutAllDiscountNumber,
+        onlineCreditParticipantId: checkoutAllOnlineCreditParticipantId,
+      });
+      if (!result.success) {
+        setCheckoutAllOpen(false);
+        toast.error(result.settledParticipants.length
+          ? `Checked out ${result.settledParticipants.length} participant${result.settledParticipants.length === 1 ? "" : "s"}; the rest are still active`
+          : "Checkout all failed", { description: result.error });
+        if (variant === "modal") {
+          onClose();
+          return;
+        }
+        await loadBookingDetails();
+        onUpdate?.();
+        return;
+      }
+
       setCheckoutAllOpen(false);
-      toast.error(result.settledParticipants.length
-        ? `Checked out ${result.settledParticipants.length} participant${result.settledParticipants.length === 1 ? "" : "s"}; the rest are still active`
-        : "Checkout all failed", { description: result.error });
+      setCheckoutAllQuotes([]);
+      let bookingClosed = false;
+      try {
+        const closeResult = booking?.billed_on_actual_time
+          ? await checkOutWalkInSession(bookingId)
+          : await checkOutBooking(bookingId);
+        if (!closeResult.success) {
+          toast.error("Everyone paid, but the booking could not be closed", { description: closeResult.error });
+        } else {
+          const surplusNote = Number((result as any).surplusCreditedToWallet || 0) > 0
+            ? ` ₹${Number((result as any).surplusCreditedToWallet).toFixed(2)} credited to owner wallet.`
+            : "";
+          toast.success("Everyone checked out", {
+            description: `${result.settledParticipants.length} participants settled.${surplusNote}`
+          });
+          bookingClosed = true;
+        }
+      } catch (error) {
+        toast.error("Everyone paid, but the booking could not be closed", {
+          description: error instanceof Error ? error.message : "Please check the booking status."
+        });
+      }
+      if (variant === "modal") {
+        if (bookingClosed) onCheckoutComplete?.();
+        onClose();
+        return;
+      }
       await loadBookingDetails();
       onUpdate?.();
-      return;
-    }
-
-    setCheckoutAllOpen(false);
-    setCheckoutAllQuotes([]);
-    const closeResult = booking?.billed_on_actual_time
-      ? await checkOutWalkInSession(bookingId)
-      : await checkOutBooking(bookingId);
-    if (!closeResult.success) {
-      toast.error("Everyone paid, but the booking could not be closed", { description: closeResult.error });
-    } else {
-      toast.success("Everyone checked out", {
-        description: `${result.settledParticipants.length} participants settled.`
+    } catch (error) {
+      toast.error("Checkout all failed", {
+        description: error instanceof Error ? error.message : "The result could not be confirmed. Check the booking before retrying."
       });
+      setCheckoutAllOpen(false);
+      if (variant === "modal") {
+        onClose();
+      } else {
+        await loadBookingDetails();
+        onUpdate?.();
+      }
+    } finally {
+      setParticipantCheckoutLoading(false);
     }
-    await loadBookingDetails();
-    onUpdate?.();
   };
 
   const handleMarkCheckoutAllParticipantPaid = async (quote: any) => {
@@ -819,7 +1085,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       cardAmount: Number(participantCheckoutCardAmount),
       idempotencyKey: participantCheckoutKey,
       discountKind: participantDiscountKind,
-      discountValue: participantDiscountNumber
+      discountValue: participantDiscountNumber,
+      onlineCreditParticipantId: participantOnlineCreditTargetId,
     });
     setParticipantCheckoutLoading(false);
     if (!result.success) {
@@ -828,8 +1095,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     }
     const remainingDue = Number(result.remainingDue || 0);
     const paidAmount = Number(result.paidAmount || 0);
+    const prepaidApplied = Number((result as any).prepaidCreditApplied || 0);
+    const surplusCredited = Number((result as any).surplusCreditedToWallet || 0);
+    const creditParts = [
+      prepaidApplied > 0 ? `₹${prepaidApplied.toFixed(2)} from online credit` : "",
+      surplusCredited > 0 ? `₹${surplusCredited.toFixed(2)} surplus credited to owner wallet` : "",
+    ].filter(Boolean);
     toast.success(remainingDue >= 0.01 ? "Partial payment recorded" : `${participantCheckoutQuote.participantName} checked out`, {
-      description: `${participantCheckoutQuote.participantName} paid ₹${paidAmount.toFixed(2)}${remainingDue >= 0.01 ? `; ₹${remainingDue.toFixed(2)} remains due` : "."}`
+      description: `${participantCheckoutQuote.participantName} paid ₹${paidAmount.toFixed(2)}${creditParts.length ? ` (${creditParts.join(", ")})` : ""}${remainingDue >= 0.01 ? `; ₹${remainingDue.toFixed(2)} remains due` : "."}`
     });
     setParticipantCheckoutQuote(null);
     const remainingParticipants = (booking.shared_play_participants || []).filter(
@@ -852,8 +1125,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   const isFixedOnline = isSingleFixedOnlineBooking(booking);
   const canEditBilling = !!booking &&
     booking.status !== "cancelled" &&
-    (booking.payment_status !== "paid" || (booking.shared_play_enabled && booking.status === "checked_in")) &&
+    booking.payment_status !== "paid" &&
     booking.payment_status !== "refunded";
+  const canAddItems = canEditBilling || (
+    !!booking && ["checked_in", "completed"].includes(booking.status) && booking.payment_status === "paid"
+  );
 
   const handleSessionCheckIn = () => {
     if (!bookingId) return;
@@ -869,6 +1145,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
    */
   const handleSessionCheckOut = () => {
     if (!bookingId) return;
+    if (booking?.shared_play_enabled && activePlayers.length > 0) {
+      toast.error("Sit out all active players before checking out.");
+      return;
+    }
+    if (hasUnresolvedLoserFrames) {
+      toast.error("Select winner(s) for every finished frame before checking out.");
+      return;
+    }
     setCheckOutMode("checkout");
     setCheckOutOpen(true);
   };
@@ -882,38 +1166,59 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (!bookingId) return;
     if (checkOutMode === "edit" && !statedEnd) return;
     setActionLoading(true);
-
-    const result = checkOutMode === "edit"
-      ? await editWalkInCheckoutTime(bookingId, statedEnd!)
-      : isFixedOnline
-        ? await checkOutOnlineBookingAtTime(bookingId, statedEnd)
-        : await checkOutWalkInSession(bookingId, statedEnd);
-    if (result.success) {
-      setCheckOutOpen(false);
-      if (checkOutMode === "edit") {
-        toast.success("Checkout time updated", {
-          description: `Recalculated bill: ₹${Number(result.totalAmount).toFixed(2)}.`
-        });
-        loadBookingDetails();
+    try {
+      const result = checkOutMode === "edit"
+        ? await editWalkInCheckoutTime(bookingId, statedEnd!)
+        : isFixedOnline
+          ? await checkOutOnlineBookingAtTime(bookingId, statedEnd)
+          : !isSession && booking?.shared_play_enabled
+            ? await checkOutAdvanceSharedPlayPayLater(bookingId, statedEnd)
+            : await checkOutWalkInSession(bookingId, statedEnd);
+      if (result.success) {
+        setCheckOutOpen(false);
+        if (checkOutMode === "edit") {
+          toast.success("Checkout time updated", {
+            description: `Recalculated bill: ₹${Number(result.totalAmount).toFixed(2)}.`
+          });
+          void loadBookingDetails();
+          onUpdate?.();
+          return;
+        }
+        if (isFixedOnline) {
+          toast.success("Booking checked out", {
+            description: `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
+          });
+        } else {
+          toast.success(`Checked out — ${result.durationLabel} played`, {
+            description: `₹${Number(result.totalAmount).toFixed(2)} is due. Payment was not recorded.`
+          });
+        }
+        if (variant === "modal") {
+          onCheckoutComplete?.();
+          onClose();
+          return;
+        }
+        void loadBookingDetails();
         onUpdate?.();
-        setActionLoading(false);
-        return;
-      }
-      if (isFixedOnline) {
-        toast.success("Booking checked out", {
-          description: `Checkout time saved. Final total: ₹${Number(result.totalAmount).toFixed(2)}.`
-        });
       } else {
-        toast.success(`Checked out — ${result.durationLabel} played`, {
-          description: `₹${Number(result.totalAmount).toFixed(2)} is due. Payment was not recorded.`
-        });
+        toast.error("Check-out failed", { description: result.error });
       }
-      loadBookingDetails();
-      onUpdate?.();
-    } else {
-      toast.error("Check-out failed", { description: result.error });
+    } catch (error) {
+      toast.error("Check-out could not be confirmed", {
+        description: error instanceof Error ? error.message : "Please check the booking status before retrying."
+      });
+      if (checkOutMode === "checkout") {
+        setCheckOutOpen(false);
+        if (variant === "modal") {
+          onClose();
+        } else {
+          void loadBookingDetails();
+          onUpdate?.();
+        }
+      }
+    } finally {
+      setActionLoading(false);
     }
-    setActionLoading(false);
   };
 
   const handleCheckIn = () => {
@@ -925,6 +1230,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     if (!bookingId || !booking) return;
 
     if (booking.shared_play_enabled) {
+      if (hasUnresolvedLoserFrames) {
+        toast.error("Select winner(s) for every finished frame before checking out.");
+        return;
+      }
       const remainingParticipants = (booking.shared_play_participants || []).filter((participant: any) => !participant.checked_out_at);
       if (remainingParticipants.length > 0) {
         await handleOpenCheckoutAll();
@@ -1072,33 +1381,163 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     sitInClock: string | null = null,
     sitOutClock: string | null = null,
     sitInDate: string | null = null,
-    sitOutDate: string | null = null
+    sitOutDate: string | null = null,
+    discardInitialPeriod = false,
+    playModeOverride?: BookingPlayMode | null
   ): Promise<boolean> => {
     if (!bookingId) return false;
     const roster = rosterOverride ?? sharedRoster;
     const active = activeOverride ?? activePlayers;
     setSavingSharedPlay(true);
-    const result = await setSharedPlayParticipants(
-      bookingId,
-      enabled,
-      roster,
-      active,
-      rosterCustomers,
-      sitInClock,
-      sitOutClock,
-      sitInDate,
-      sitOutDate
-    );
-    setSavingSharedPlay(false);
+    let result: Awaited<ReturnType<typeof setSharedPlayParticipants>> | null = null;
+    let actionFailed = false;
+    let actionError: unknown;
+    try {
+      result = await setSharedPlayParticipants(
+        bookingId,
+        enabled,
+        roster,
+        active,
+        rosterCustomers,
+        sitInClock,
+        sitOutClock,
+        sitInDate,
+        sitOutDate,
+        discardInitialPeriod,
+        playModeOverride
+      );
+    } catch (error: any) {
+      actionFailed = true;
+      actionError = error;
+    } finally {
+      setSavingSharedPlay(false);
+    }
+    if (actionFailed) {
+      toast.error("Could not update shared play", {
+        description: actionError instanceof Error ? actionError.message : "Please try again."
+      });
+      await loadBookingDetails();
+      return false;
+    }
+    if (!result) return false;
     if (!result.success) {
       toast.error("Could not update shared play", { description: result.error });
       await loadBookingDetails();
       return false;
     }
-    toast.success(successMessage || (enabled ? "Shared play started" : "Standard play selected"));
+    toast.success(successMessage || (enabled ? "Shared play started" : "Classic Play selected"));
     await loadBookingDetails();
     onUpdate?.();
     return true;
+  };
+
+  const handleEnableSharedPlay = (mode: "shared" | "loser_pays" = "shared") => {
+    if (!booking || savingSharedPlay || booking.shared_play_enabled) return;
+    const modeLabel = mode === "loser_pays" ? "Loser Pays" : "Shared Play";
+    if (!window.confirm(
+      `This will clear the initial Classic Play time since check-in. ${modeLabel} charges will start when a frame begins. Continue?`
+    )) return;
+    const roster = sharedRoster.length > 0
+      ? sharedRoster
+      : [booking.customer_name || "Player 1"];
+    const active: string[] = [];
+    setSharedRoster(roster);
+    setActivePlayers(active);
+    void handleSaveSharedPlay(
+      true,
+      roster,
+      active,
+      mode === "loser_pays"
+        ? "Loser Pays enabled. Add players and start Frame 1."
+        : "Shared Play enabled. Select players and tap Sit in to start the first frame.",
+      [],
+      null,
+      null,
+      null,
+      null,
+      true,
+      mode
+    );
+  };
+
+  const handleQuickLoserPayWinner = async (winnerIds: string[], startNextFrame: boolean) => {
+    if (!bookingId || savingLoserPayOutcome || savingSharedPlay) return;
+    setSavingLoserPayOutcome(true);
+    const result = await finishAndRecordLoserPayFrame({
+      bookingId,
+      winnerParticipantIds: winnerIds,
+      startNextFrame,
+    });
+    setSavingLoserPayOutcome(false);
+    if (!result.success) {
+      toast.error("Could not save frame result", { description: result.error });
+      await loadBookingDetails();
+      return;
+    }
+    toast.success(result.nextFrameStarted ? "Winner saved — next frame started!" : "Frame winner saved");
+    setSelectedParticipants([]);
+    await loadBookingDetails();
+    onUpdate?.();
+  };
+
+  const handleFinishAndOpenWinnerPicker = async () => {
+    if (!bookingId || savingSharedPlay || savingLoserPayOutcome) return;
+    const currentLineup = [...activePlayers];
+    if (currentLineup.length === 0) return;
+    const saved = await handleSetSelectedParticipantsPlaying(
+      false,
+      null,
+      null,
+      currentLineup,
+      null,
+      null,
+      "Frame stopped — select the winner(s)"
+    );
+    if (!saved) return;
+    const updated = await getBookingDetails(bookingId);
+    if (updated.success && updated.booking) {
+      const periods = (updated.booking.shared_play_participants || []).flatMap((participant: any) =>
+        (participant.shared_play_periods || []).map((period: any) => ({
+          id: period.id,
+          participant_id: participant.id,
+          started_at: period.started_at,
+          ended_at: period.ended_at,
+          hourly_rate: period.hourly_rate,
+          extra_player_rate: period.extra_player_rate,
+          included_players: period.included_players,
+          frame_result: period.frame_result,
+        }))
+      );
+      const frames = getSharedPlayFrames(periods, new Date());
+      const latestFinished = [...frames]
+        .reverse()
+        .find((frame) => !frame.active && frame.participantIds.length >= 2 && (!frame.loserIds || frame.loserIds.length === 0));
+      if (latestFinished) {
+        openFrameResult(latestFinished);
+      }
+    }
+  };
+
+  const handleFlip1v1FrameWinner = async (session: SharedPlayFrame) => {
+    if (!bookingId || savingFrameResult || savingLoserPayOutcome) return;
+    if (session.participantIds.length !== 2 || !session.loserIds || session.loserIds.length !== 1) {
+      openFrameResult(session);
+      return;
+    }
+    const currentLoserId = session.loserIds[0];
+    const nextLoserId = session.participantIds.find((id) => id !== currentLoserId);
+    if (!nextLoserId) return;
+    setSavingFrameResult(true);
+    const result = await setSharedPlayFrameLosers(bookingId, session.periodIds, [nextLoserId]);
+    setSavingFrameResult(false);
+    if (!result.success) {
+      toast.error("Could not change winner", { description: result.error });
+      return;
+    }
+    const winnerName = booking?.shared_play_participants?.find((row: SharedPlayParticipant) => row.id === currentLoserId)?.name || "Player";
+    toast.success(`Updated winner to ${winnerName}`);
+    await loadBookingDetails();
+    onUpdate?.();
   };
 
   const handleUndoSharedPlayChange = async () => {
@@ -1112,26 +1551,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       return;
     }
     toast.success(`${result.action} change undone`, { description: "Previous players and session times restored." });
-    await loadBookingDetails();
-    onUpdate?.();
-  };
-
-  const handleDeleteLatestSharedPlaySession = async () => {
-    if (!bookingId || rewindingSharedPlay) return;
-    const confirmed = window.confirm(
-      "Delete the most recent completed play interval and start a new interval for the previous players now?"
-    );
-    if (!confirmed) return;
-
-    setRewindingSharedPlay(true);
-    const result = await deleteLatestSharedPlaySessionAndResumePrevious(bookingId);
-    setRewindingSharedPlay(false);
-    if (!result.success) {
-      toast.error("Could not resume the previous play", { description: result.error });
-      await loadBookingDetails();
-      return;
-    }
-    toast.success("Last play interval deleted", { description: "The previous players have resumed from now." });
     await loadBookingDetails();
     onUpdate?.();
   };
@@ -1175,57 +1594,53 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     onUpdate?.();
   };
 
-  const handleAddSharedParticipant = async (customerOverride?: SharedPlayCustomer) => {
-    if (savingSharedPlay) return;
-    const customer = customerOverride ||
-      sharedPlayCustomers.find((entry) => entry.id === newParticipantCustomerId);
-    if (!customer) {
-      toast.error("Select a customer profile");
+  const openCreatePlayerCustomerDialog = (prefillFromSearch = "") => {
+    const query = prefillFromSearch.trim();
+    const looksLikePhone = /^[\d+\s()-]{3,}$/.test(query);
+    setNewCustomerPrefill({
+      name: query && !looksLikePhone ? query : "",
+      phone: query && looksLikePhone ? query.replace(/[^\d+]/g, "") : "",
+    });
+    setCustomerPickerOpen(false);
+    setAddPlayerCustomerOpen(true);
+  };
+
+  const handleAddSharedParticipant = async (customer: SharedPlayCustomer) => {
+    if (savingSharedPlay || !customer) return;
+    const normalizedName = customer.name.trim().toLocaleLowerCase();
+    const nextRoster = [...sharedRoster];
+    const existingRosterName = nextRoster.find((entry) => entry.toLowerCase() === normalizedName);
+    const existingParticipant = existingRosterName
+      ? booking?.shared_play_participants?.find((participant: SharedPlayParticipant) =>
+          participant.name.toLowerCase() === existingRosterName.toLowerCase())
+      : null;
+    if (existingParticipant?.customer_id === customer.id) {
+      toast.error(`${customer.name} is already on the player list.`);
       return;
     }
-    const existingRosterName = sharedRoster.find(
-      (entry) => entry.toLowerCase() === customer.name.toLowerCase()
-    );
-    if (existingRosterName) {
-      const existingParticipant = booking?.shared_play_participants?.find(
-        (participant: SharedPlayParticipant) =>
-          participant.name.toLowerCase() === existingRosterName.toLowerCase()
-      );
-      if (existingParticipant?.customer_id === customer.id) {
-        toast.error("This customer is already on the player list.");
-        return;
-      }
-      if (existingParticipant?.customer_id) {
-        toast.error("This player is already linked to a different customer account.");
-        return;
-      }
-
-      const linked = await handleSaveSharedPlay(
-        true,
-        sharedRoster,
-        activePlayers,
-        `${customer.name}'s customer profile linked to this player.`,
-        [{ customerId: customer.id, name: existingRosterName }]
-      );
-      if (linked) {
-        setNewParticipantCustomerId("");
-        setSelectedParticipants([existingRosterName]);
-      }
+    if (existingParticipant?.customer_id) {
+      toast.error(`${customer.name} is linked to a different customer account.`);
       return;
     }
+    const rosterName = existingRosterName || customer.name;
+    if (!existingRosterName) nextRoster.push(customer.name);
+    const customerLinks = [{ customerId: customer.id, name: rosterName }];
 
-    const nextRoster = [...sharedRoster, customer.name];
-    setSharedRoster(nextRoster);
+    setAddingParticipantCustomerId(customer.id);
     const saved = await handleSaveSharedPlay(
       true,
       nextRoster,
       activePlayers,
-      `${customer.name} added. Select them and tap Sit in to start their timer.`,
-      [{ customerId: customer.id, name: customer.name }]
+      `${rosterName} added. Select players and tap Sit in to start their timer.`,
+      customerLinks
     );
+    setAddingParticipantCustomerId(null);
     if (saved) {
-      setNewParticipantCustomerId("");
-      setSelectedParticipants([customer.name]);
+      setSelectedParticipants((current) =>
+        current.some((name) => name.toLowerCase() === rosterName.toLowerCase())
+          ? current
+          : [...current, rosterName]
+      );
     }
   };
 
@@ -1253,8 +1668,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
     const createdCustomer: SharedPlayCustomer = result.customer;
     setSharedPlayCustomers((current) => [...current, createdCustomer].sort((a, b) => a.name.localeCompare(b.name)));
-    setNewParticipantCustomerId(createdCustomer.id);
     setAddPlayerCustomerOpen(false);
+    setNewCustomerPrefill({ name: "", phone: "" });
     form.reset();
     await handleAddSharedParticipant(createdCustomer);
   };
@@ -1265,9 +1680,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     sitOutClock: string | null = null,
     selectedNamesOverride?: string[],
     sitInDate: string | null = null,
-    sitOutDate: string | null = null
+    sitOutDate: string | null = null,
+    successMessageOverride?: string
   ): Promise<boolean> => {
     if (savingSharedPlay) return false;
+    if (sitIn && activePlayers.length > 0) {
+      toast.error("Sit out all active players before starting the next frame.");
+      return false;
+    }
     const selectedNames = selectedNamesOverride ?? sharedRoster.filter((name) =>
       selectedParticipants.some((selected) => selected.toLowerCase() === name.toLowerCase())
     );
@@ -1285,12 +1705,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       return false;
     }
 
-    setActivePlayers(nextActive);
     const saved = await handleSaveSharedPlay(
       true,
       sharedRoster,
       nextActive,
-      `${selectedNames.length} player${selectedNames.length === 1 ? "" : "s"} ${sitIn ? "sat in" : "marked sitting out"}`,
+      successMessageOverride || `${selectedNames.length} player${selectedNames.length === 1 ? "" : "s"} ${sitIn ? "sat in" : "marked sitting out"}`,
       [],
       sitInClock,
       sitOutClock,
@@ -1298,6 +1717,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       sitOutDate
     );
     if (saved) {
+      setActivePlayers(nextActive);
       setSelectedParticipants([]);
       if (sitIn) setSitInDialogOpen(false);
       else if (sitOutClock) setSitOutDialogOpen(false);
@@ -1320,12 +1740,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     void handleSetSelectedParticipantsPlaying(true, sitInClockDraft, null, undefined, sitInDateDraft);
   };
 
-  const openSitOutDialog = () => {
-    setSitOutClockDraft(arenaClockTime(sharedPlayNow).slice(0, 5));
-    setSitOutDateDraft(getSelectedOpenPlayDate());
-    setSitOutDialogOpen(true);
-  };
-
   const openSitOutAllDialog = () => {
     if (activePlayers.length === 0) return;
     setSelectedParticipants([...activePlayers]);
@@ -1345,13 +1759,21 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     return start ? arenaDate(new Date(start)) : arenaDate(sharedPlayNow);
   };
 
-  const confirmSitOut = () => {
-    const ended = resolveBackdatedStartOnDate(sitOutDateDraft, sitOutClockDraft, sharedPlayNow);
-    if (!ended.ok) {
-      toast.error("Check the sit-out time", { description: ended.error });
+  const confirmSitOutAll = () => {
+    const proposedAt = new Date(`${sitOutDateDraft}T${sitOutClockDraft}:00+05:30`);
+    if (!Number.isFinite(proposedAt.getTime()) || arenaDate(proposedAt) !== sitOutDateDraft || arenaClockTime(proposedAt).slice(0, 5) !== sitOutClockDraft) {
+      toast.error("Choose a valid sit-out date and time.");
       return;
     }
-    void handleSetSelectedParticipantsPlaying(false, null, sitOutClockDraft, undefined, null, sitOutDateDraft);
+    void handleSetSelectedParticipantsPlaying(
+      false,
+      null,
+      sitOutClockDraft,
+      undefined,
+      null,
+      sitOutDateDraft,
+      `All active players sat out at ${formatClockTime12h(proposedAt)} on ${formatDateForDisplay(sitOutDateDraft)}`
+    );
   };
 
   const deviceSlot = booking?.booking_device_slots?.[0];
@@ -1496,6 +1918,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     await loadBookingDetails();
     onUpdate?.();
   };
+
+  const canRescheduleAdvanceSlot = canRescheduleAdvanceBooking(booking);
   const isFiSimulator =
     booking?.walk_in_device_type_name?.trim().toLowerCase() === "fi simulator" ||
     ["fi_simulator", "other"].includes(deviceSlot?.devices?.device_type?.name) ||
@@ -1522,6 +1946,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         hourly_rate: period.hourly_rate,
         extra_player_rate: period.extra_player_rate,
         included_players: period.included_players,
+        frame_result: period.frame_result,
       }))
     ),
     [booking?.shared_play_participants]
@@ -1530,7 +1955,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     ? new Date(booking.completed_at)
     : sharedPlayNow;
   const sharedPlaySessions = useMemo(
-    () => getSharedPlaySessions(sharedPlayPeriods, sharedPlayEnd),
+    () => getSharedPlayFrames(sharedPlayPeriods, sharedPlayEnd),
     [sharedPlayPeriods, sharedPlayEnd]
   );
   const sharedPlayCalculation = useMemo(() => {
@@ -1544,8 +1969,79 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       sharedPlayEnd,
     );
   }, [booking?.shared_play_enabled, booking?.status, deviceSlot, sharedPlayPeriods, sharedPlayEnd]);
+  const bookingPlayMode = resolveBookingPlayMode(booking);
+  const isLoserPaysMode = bookingPlayMode === "loser_pays";
+  const unresolvedLoserFrames = useMemo(
+    () => (isLoserPaysMode ? getUnresolvedLoserPayFrames(sharedPlaySessions) : []),
+    [isLoserPaysMode, sharedPlaySessions]
+  );
+  const hasUnresolvedLoserFrames = unresolvedLoserFrames.length > 0;
+  const participantFrameStats = useMemo(
+    () => getParticipantFrameStats(sharedPlaySessions),
+    [sharedPlaySessions]
+  );
+  const activeSharedPlayFrame = useMemo(
+    () => sharedPlaySessions.find((session) => session.active) || null,
+    [sharedPlaySessions]
+  );
+  const activeSharedPlayFrameAmount = useMemo(() => {
+    if (!activeSharedPlayFrame || !sharedPlayCalculation) return 0;
+    const idx = sharedPlaySessions.indexOf(activeSharedPlayFrame);
+    return idx >= 0 ? Number(sharedPlayCalculation.sessions[idx]?.amount || 0) : 0;
+  }, [activeSharedPlayFrame, sharedPlayCalculation, sharedPlaySessions]);
+  const isTwoPlayerLoserPays = Boolean(
+    isLoserPaysMode &&
+    booking?.status === "checked_in" &&
+    (booking?.shared_play_participants || []).length === 2 &&
+    !(booking?.shared_play_participants || []).some((participant: SharedPlayParticipant) => participant.checked_out_at)
+  );
+  const frameResultAmount = frameResultSession
+    ? sharedPlayCalculation?.sessions.find((session) =>
+        session.startedAt === frameResultSession.startedAt && session.endedAt === frameResultSession.endedAt
+      )?.amount
+    : undefined;
   const isLiveActualSession =
-    booking?.billed_on_actual_time === true && booking.status === "checked_in";
+    (booking?.billed_on_actual_time === true || booking?.shared_play_enabled === true) &&
+    booking?.status === "checked_in";
+  const sharedPlayOwnerParticipantId = useMemo(
+    () =>
+      booking?.shared_play_participants
+        ? resolveSharedPlayOwnerParticipantId(
+            { customer_id: booking.customer_id, customer_name: booking.customer_name },
+            booking.shared_play_participants
+          )
+        : null,
+    [booking?.customer_id, booking?.customer_name, booking?.shared_play_participants]
+  );
+  const sharedPlayPrepaidAvailable = roundToTwo(
+    Number(booking?.shared_play_prepaid_available || 0)
+  );
+  const effectiveOnlineCreditParticipantId = useMemo(() => {
+    const participants = (booking?.shared_play_participants || []) as SharedPlayParticipant[];
+    if (
+      booking?.shared_play_online_credit_participant_id &&
+      participants.some((participant) => participant.id === booking.shared_play_online_credit_participant_id)
+    ) {
+      return booking.shared_play_online_credit_participant_id as string;
+    }
+    return sharedPlayOwnerParticipantId;
+  }, [booking?.shared_play_online_credit_participant_id, booking?.shared_play_participants, sharedPlayOwnerParticipantId]);
+  const handleChangeOnlineCreditParticipant = async (participantId: string) => {
+    if (!bookingId || savingOnlineCreditRecipient) return;
+    setSavingOnlineCreditRecipient(true);
+    try {
+      const result = await setSharedPlayOnlineCreditParticipant(bookingId, participantId || null);
+      if (!result.success) {
+        toast.error("Could not update online credit recipient", { description: result.error });
+        return;
+      }
+      toast.success("Online payment credit updated");
+      await loadBookingDetails();
+      onUpdate?.();
+    } finally {
+      setSavingOnlineCreditRecipient(false);
+    }
+  };
   const sharedParticipantShares = useMemo(
     () => new Map((sharedPlayCalculation?.shares || []).map((share) => [share.participantId, share.amount])),
     [sharedPlayCalculation]
@@ -1591,6 +2087,329 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
     return Math.max(0, Number((liveTotal - Number(booking?.amount_paid || 0)).toFixed(2)));
   })();
 
+  const primaryCustomer =
+    booking?.customer ??
+    booking?.shared_play_participants?.find(
+      (participant: SharedPlayParticipant) =>
+        participant.name.trim().toLowerCase() === String(booking?.customer_name || "Player 1").trim().toLowerCase()
+    )?.customer ??
+    null;
+
+  const dialogMetadata = booking ? (
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm text-secondary-content">
+      <div className="flex items-center gap-2">
+        <Calendar className="h-4 w-4 shrink-0 text-secondary-content" />
+        <span>
+          Created: <span className="font-medium text-secondary-content">
+            {new Date(booking.created_at).toLocaleString("en-US", {
+              month: "2-digit",
+              day: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit"
+            })}
+          </span>
+        </span>
+      </div>
+      {booking.checked_in_at && (
+        <div className="flex flex-wrap items-center gap-2 text-emerald-300">
+          <LogIn className="h-4 w-4 shrink-0" />
+          {editingStartTime ? (
+            <>
+              <span>Checked In:</span>
+              <Input
+                type="date"
+                aria-label="Session start date"
+                min={arenaDateOffset(-1)}
+                max={arenaDate(new Date())}
+                value={startDateDraft}
+                onChange={(event) => setStartDateDraft(event.target.value)}
+                className="h-8 w-[145px] border-[#3f3f46] bg-[var(--surface)] px-2 text-xs text-white [color-scheme:dark]"
+              />
+              <TimeOfDayField
+                name="booking-start-time"
+                label="Session start time"
+                defaultValue={startTimeDraft}
+                onChange={setStartTimeDraft}
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Save start time"
+                title="Save start time"
+                onClick={() => void saveStartTimeChange()}
+                disabled={savingStartTime || !startTimeDraft || !startDateDraft}
+                className="h-8 w-8 shrink-0 text-emerald-400 hover:text-emerald-300"
+              >
+                {savingStartTime ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Cancel start time change"
+                title="Cancel start time change"
+                onClick={() => setEditingStartTime(false)}
+                disabled={savingStartTime}
+                className="h-8 w-8 shrink-0 text-secondary-content hover:text-white"
+              >
+                <X className="h-4 w-4" />
+              </Button>
+            </>
+          ) : (
+            <>
+              <span>
+                Checked In: {new Date(booking.checked_in_at).toLocaleString("en-US", {
+                  month: "2-digit",
+                  day: "2-digit",
+                  year: "numeric",
+                  hour: "2-digit",
+                  minute: "2-digit"
+                })}
+              </span>
+              {canChangeActiveWalkInDevice && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Edit session start time"
+                  title="Edit session start time"
+                  onClick={openStartTimeEditor}
+                  className="h-7 w-7 text-secondary-content hover:text-primary"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </Button>
+              )}
+            </>
+          )}
+        </div>
+      )}
+      {booking.completed_at && (
+        <div className="flex items-center gap-2 text-sky-300">
+          <LogOut className="h-4 w-4 shrink-0" />
+          <span>
+            Checked Out: {new Date(booking.completed_at).toLocaleString("en-US", {
+              month: "2-digit",
+              day: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit"
+            })}
+          </span>
+          {isAdmin && isSession && booking.status === "completed" && (
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon"
+              aria-label="Edit checkout time"
+              title={Number(booking.amount_paid || 0) > 0 || booking.payment_status === "paid"
+                ? "Checkout time can only be edited before payment is recorded"
+                : booking.shared_play_enabled
+                  ? "Checkout time editing is not available for shared-play sessions"
+                  : Number(booking.hour_pass_discount || 0) > 0 || Number(booking.manual_discount || 0) > 0
+                    ? "Checkout time cannot be edited after an hour-pass or manual discount"
+                    : "Edit checkout time and recalculate the bill"}
+              disabled={
+                Number(booking.amount_paid || 0) > 0 ||
+                booking.payment_status === "paid" ||
+                booking.payment_status === "refunded" ||
+                booking.shared_play_enabled ||
+                Number(booking.hour_pass_discount || 0) > 0 ||
+                Number(booking.manual_discount || 0) > 0
+              }
+              onClick={handleEditSessionCheckout}
+              className="h-7 w-7 text-secondary-content hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <Pencil className="h-3.5 w-3.5" />
+            </Button>
+          )}
+        </div>
+      )}
+    </div>
+  ) : null;
+
+  const defaultPlannedEndClock = booking?.checked_in_at
+    ? arenaClockTime(new Date(new Date(booking.checked_in_at).getTime() + 60 * 60 * 1000)).slice(0, 5)
+    : "";
+
+  const canEditAdvanceExpectedFinish =
+    isFixedOnline ||
+    (booking?.billed_on_actual_time !== true &&
+      booking?.shared_play_enabled === true &&
+      (booking?.booking_device_slots?.length ?? 0) === 1);
+
+  const compactExpectedFinish =
+    booking &&
+    booking.status === "checked_in" &&
+    (isSession || canEditAdvanceExpectedFinish) ? (
+      editingPlannedEnd ? (
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-white">Expected Finish</p>
+          <TimeOfDayField
+            name="plannedEndDraft"
+            label="Expected finish"
+            defaultValue={plannedEndDraft}
+            onChange={setPlannedEndDraft}
+          />
+          {!plannedEndDraft && isSession ? (
+            <p className="text-[11px] text-muted-content">
+              Leave blank to hold the station until checkout.
+            </p>
+          ) : plannedEndDraftCheck?.ok ? (
+            <p className="text-[11px] font-bold text-emerald-400">
+              Held until {formatDbTime(plannedEndDraftCheck.session.end.clock)}
+            </p>
+          ) : (
+            <p className="text-[11px] font-bold text-amber-500">
+              {plannedEndDraftCheck?.error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button
+              type="button"
+              onClick={() => {
+                setEditingPlannedEnd(false);
+                setPlannedEndDraft("");
+              }}
+              variant="ghost"
+              className="h-8 border border-zinc-800 px-3 text-xs text-muted-content hover:text-white"
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              onClick={handleSavePlannedEnd}
+              disabled={
+                savingPlannedEnd ||
+                (!plannedEndDraft && !isSession) ||
+                (!!plannedEndDraft && !plannedEndDraftCheck?.ok)
+              }
+              className="h-8 bg-primary px-3 text-xs font-bold text-[var(--button-text)] hover:bg-primary-hover disabled:opacity-50"
+            >
+              {savingPlannedEnd ? <Loader2 className="h-4 w-4 animate-spin" /> : plannedEndDraft ? "Save" : "Remove"}
+            </Button>
+          </div>
+        </div>
+      ) : (
+        <div className="flex items-center justify-between gap-3">
+          <div>
+            <p className="text-sm font-semibold text-white">Expected Finish</p>
+            <p className="text-xs text-secondary-content">
+              {booking.walk_in_planned_end
+                ? formatClockTime12h(booking.walk_in_planned_end)
+                : defaultPlannedEndClock ? formatDbTime(defaultPlannedEndClock) : "Open / Not set"}
+            </p>
+          </div>
+          <Button
+            type="button"
+            onClick={() => {
+              setPlannedEndDraft(
+                booking.walk_in_planned_end
+                  ? arenaClockTime(new Date(booking.walk_in_planned_end)).slice(0, 5)
+                  : defaultPlannedEndClock || (isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : "")
+              );
+              setEditingPlannedEnd(true);
+            }}
+            variant="outline"
+            className="h-8 shrink-0 border-zinc-700 px-3 text-xs font-semibold text-white hover:bg-white/5"
+          >
+            {booking.walk_in_planned_end ? "Change" : "Set Finish Time"}
+          </Button>
+        </div>
+      )
+    ) : null;
+
+  const hasActiveSharedPlayPlayers = Boolean(booking?.shared_play_enabled && activePlayers.length > 0);
+
+  const actionFooter = booking && !loading && !(bookingId && !hasLoaded) ? (
+    <div className={`flex shrink-0 flex-col gap-2 sm:flex-row sm:flex-wrap sm:gap-3 ${variant === "modal"
+      ? "border-t border-[#27272a] bg-[var(--surface)] px-3 py-2 sm:items-center sm:px-6 sm:py-3"
+      : "border-t-2 border-[#27272a] pt-6"}`}>
+      {variant === "modal" && (
+        <p className="hidden flex-1 items-center text-sm text-secondary-content sm:flex">
+          {hasActiveSharedPlayPlayers
+            ? "Players are still active. Sit them out or pick the frame winner before checkout."
+            : hasUnresolvedLoserFrames
+              ? "Select winner(s) for every finished frame before checking out."
+              : "Includes device charges and add-ons. Unpaid balance until checkout."}
+        </p>
+      )}
+      {variant === "modal" && (
+        <Button
+          onClick={onClose}
+          variant="outline"
+          className="h-9 w-full justify-center border-[#3f3f46] px-5 text-sm font-medium text-white hover:bg-white/5 hover:text-white sm:w-auto"
+        >
+          Close
+        </Button>
+      )}
+      {isSession && booking.status === "confirmed" && (
+        <Button
+          onClick={handleSessionCheckIn}
+          disabled={actionLoading}
+          className="flex h-10 w-full items-center justify-center gap-2 bg-green-600 px-6 text-sm font-black uppercase text-white hover:bg-green-700 sm:w-auto"
+        >
+          {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogIn className="h-5 w-5" />}
+          Check In &amp; Start Session
+        </Button>
+      )}
+      {booking.status === "checked_in" && (
+        isSession
+          ? (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at))
+          : booking.shared_play_enabled && (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)
+      ) && (
+        <Button
+          onClick={handleSessionCheckOut}
+          disabled={actionLoading || (booking.shared_play_enabled && (participantCheckoutLoading || hasActiveSharedPlayPlayers || hasUnresolvedLoserFrames))}
+          title={hasActiveSharedPlayPlayers
+            ? "Sit out all active players before checking out"
+            : hasUnresolvedLoserFrames
+              ? "Select winner(s) for every finished frame before checking out"
+              : undefined}
+          className="flex h-9 w-full items-center justify-center gap-2 bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+        >
+          {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
+          {booking.shared_play_enabled ? "Check Out All & Pay Later" : "Check Out & Calculate Bill"}
+        </Button>
+      )}
+      {!isSession && booking.status === "confirmed" && (
+        <Button
+          onClick={handleCheckIn}
+          disabled={actionLoading}
+          className="flex h-10 w-full items-center justify-center gap-2 bg-green-600 px-6 text-sm font-black uppercase text-white hover:bg-green-700 sm:w-auto"
+        >
+          {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogIn className="h-5 w-5" />}
+          Check In Customer
+        </Button>
+      )}
+      {!isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
+        <Button
+          onClick={handleCheckOut}
+          disabled={actionLoading || (booking.shared_play_enabled && (participantCheckoutLoading || hasActiveSharedPlayPlayers || hasUnresolvedLoserFrames)) || (!isFixedOnline && !booking.shared_play_enabled && Number(booking.balance_due || 0) > 0 && booking.payment_status !== 'paid')}
+          title={hasActiveSharedPlayPlayers
+            ? "Sit out all active players before checking out"
+            : hasUnresolvedLoserFrames
+              ? "Select winner(s) for every finished frame before checking out"
+              : undefined}
+          className="flex h-9 w-full items-center justify-center gap-2 bg-blue-600 px-5 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto"
+        >
+          {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
+          {booking.shared_play_enabled ? "Check Out All" : "Check Out Customer"}
+        </Button>
+      )}
+      {variant === "page" && (
+        <Button
+          onClick={onClose}
+          variant="outline"
+          className="h-10 w-full border-[#3f3f46] px-6 text-sm font-bold text-white hover:bg-white/5 hover:text-white sm:ml-auto sm:w-auto"
+        >
+          Close
+        </Button>
+      )}
+    </div>
+  ) : null;
+
   // The detail panel itself, wrapped either in a Dialog or in plain page markup
   // further down. Kept as one expression so both modes render exactly the same
   // thing and cannot drift apart.
@@ -1601,194 +2420,224 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               <BreakpointLoader size="md" text="Loading Booking..." />
             </div>
           ) : booking ? (
-            <div className="space-y-6 mt-4">
-              {/* QR Code and Booking Number */}
-              <Card className="bg-[var(--background)] border-[#27272a] p-6">
-                <div className="flex flex-col md:flex-row gap-6 items-center">
-                  <div className="bg-white p-4 rounded-xl">
-                    <QRCodeSVG value={booking.booking_number} size={140} level="H" />
-                  </div>
-                  <div className="flex-1 space-y-3 text-center md:text-left">
-                    <div>
-                      <p className="text-label-enhanced mb-1">
-                        Booking Number
-                      </p>
-                      <p className="text-3xl font-black text-primary font-mono tracking-wide">
-                        {booking.booking_number}
-                      </p>
+            <div className={variant === "modal" ? "mt-5 space-y-4" : "mt-2 space-y-2"}>
+              {variant === "page" && (
+              <Card className="rounded-xl border-zinc-800 bg-[var(--background)] p-3 shadow-none sm:px-4 sm:py-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between lg:flex-nowrap">
+                  <div className="flex min-w-0 flex-col gap-y-2 text-xs sm:flex-row sm:flex-wrap sm:gap-x-5">
+                    <div className="flex min-w-0 items-center gap-2 text-secondary-content">
+                      <Calendar className="h-3.5 w-3.5 shrink-0 text-primary" />
+                      <span className="min-w-0">Created: <span className="font-semibold text-white">{new Date(booking.created_at).toLocaleString()}</span></span>
                     </div>
-                    <div className="flex flex-wrap gap-3 justify-center md:justify-start text-sm-enhanced">
-                      <div className="flex items-center gap-1">
-                        <Calendar className="h-3.5 w-3.5" />
-                        <span className="text-data-placeholder">Created: {new Date(booking.created_at).toLocaleString()}</span>
-                      </div>
-                      {booking.checked_in_at && (
-                        <div className="flex items-center gap-1 text-green-500">
-                          <LogIn className="h-3.5 w-3.5" />
-                          {editingStartTime ? (
-                            <>
-                              <span>In:</span>
-                              <Input
-                                type="date"
-                                aria-label="Session start date"
-                                min={arenaDateOffset(-1)}
-                                max={arenaDate(new Date())}
-                                value={startDateDraft}
-                                onChange={(event) => setStartDateDraft(event.target.value)}
-                                className="h-8 w-[145px] border-[#3f3f46] bg-[var(--background)] px-2 text-xs text-white [color-scheme:dark]"
-                              />
-                              <TimeOfDayField
-                                name="booking-start-time"
-                                label="Session start time"
-                                defaultValue={startTimeDraft}
-                                onChange={setStartTimeDraft}
-                              />
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Save start time"
-                                title="Save start time"
-                                onClick={() => void saveStartTimeChange()}
-                                disabled={savingStartTime || !startTimeDraft || !startDateDraft}
-                                className="h-8 w-8 shrink-0 text-emerald-400 hover:text-emerald-300"
-                              >
-                                {savingStartTime ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
-                              </Button>
-                              <Button
-                                type="button"
-                                variant="ghost"
-                                size="icon"
-                                aria-label="Cancel start time change"
-                                title="Cancel start time change"
-                                onClick={() => setEditingStartTime(false)}
-                                disabled={savingStartTime}
-                                className="h-8 w-8 shrink-0 text-secondary-content hover:text-white"
-                              >
-                                <X className="h-4 w-4" />
-                              </Button>
-                            </>
-                          ) : (
-                            <>
-                              <span>In: {new Date(booking.checked_in_at).toLocaleString()}</span>
-                              {canChangeActiveWalkInDevice && (
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon"
-                                  aria-label="Edit session start time"
-                                  title="Edit session start time"
-                                  onClick={openStartTimeEditor}
-                                  className="h-7 w-7 text-secondary-content hover:text-primary"
-                                >
-                                  <Pencil className="h-3.5 w-3.5" />
-                                </Button>
-                              )}
-                            </>
-                          )}
-                        </div>
-                      )}
-                      {/* Sessions get the full timeline below instead: for those,
-                          these two stamps are the bill, not just a record. */}
-                      {/* `completed_at` is the checkout stamp - there is no
-                          checked_out_at column, so this row never rendered. */}
-                      {booking.completed_at && (
-                        <div className="flex items-center gap-1 text-blue-500">
-                          <LogOut className="h-3.5 w-3.5" />
-                          <span>Out: {new Date(booking.completed_at).toLocaleString()}</span>
-                          {isAdmin && isSession && booking.status === "completed" && (
+                    {booking.checked_in_at && (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-emerald-300">
+                        <LogIn className="h-3.5 w-3.5 shrink-0" />
+                        {editingStartTime ? (
+                          <>
+                            <span>Checked in:</span>
+                            <Input
+                              type="date"
+                              aria-label="Session start date"
+                              min={arenaDateOffset(-1)}
+                              max={arenaDate(new Date())}
+                              value={startDateDraft}
+                              onChange={(event) => setStartDateDraft(event.target.value)}
+                              className="h-8 w-[145px] border-[#3f3f46] bg-[var(--surface)] px-2 text-xs text-white [color-scheme:dark]"
+                            />
+                            <TimeOfDayField
+                              name="booking-start-time"
+                              label="Session start time"
+                              defaultValue={startTimeDraft}
+                              onChange={setStartTimeDraft}
+                            />
                             <Button
                               type="button"
                               variant="ghost"
                               size="icon"
-                              aria-label="Edit checkout time"
-                              title={Number(booking.amount_paid || 0) > 0 || booking.payment_status === "paid"
-                                ? "Checkout time can only be edited before payment is recorded"
-                                : booking.shared_play_enabled
-                                  ? "Checkout time editing is not available for shared-play sessions"
-                                  : Number(booking.hour_pass_discount || 0) > 0 || Number(booking.manual_discount || 0) > 0
-                                    ? "Checkout time cannot be edited after an hour-pass or manual discount"
-                                    : "Edit checkout time and recalculate the bill"}
-                              disabled={
-                                Number(booking.amount_paid || 0) > 0 ||
-                                booking.payment_status === "paid" ||
-                                booking.payment_status === "refunded" ||
-                                booking.shared_play_enabled ||
-                                Number(booking.hour_pass_discount || 0) > 0 ||
-                                Number(booking.manual_discount || 0) > 0
-                              }
-                              onClick={handleEditSessionCheckout}
-                              className="h-7 w-7 text-secondary-content hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                              aria-label="Save start time"
+                              title="Save start time"
+                              onClick={() => void saveStartTimeChange()}
+                              disabled={savingStartTime || !startTimeDraft || !startDateDraft}
+                              className="h-8 w-8 shrink-0 text-emerald-400 hover:text-emerald-300"
                             >
-                              <Pencil className="h-3.5 w-3.5" />
+                              {savingStartTime ? <Loader2 className="h-4 w-4 animate-spin" /> : <CheckCircle2 className="h-4 w-4" />}
                             </Button>
-                          )}
-                        </div>
-                      )}
-                    </div>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Cancel start time change"
+                              title="Cancel start time change"
+                              onClick={() => setEditingStartTime(false)}
+                              disabled={savingStartTime}
+                              className="h-8 w-8 shrink-0 text-secondary-content hover:text-white"
+                            >
+                              <X className="h-4 w-4" />
+                            </Button>
+                          </>
+                        ) : (
+                          <>
+                            <span className="min-w-0">Checked in: {new Date(booking.checked_in_at).toLocaleString()}</span>
+                            {canChangeActiveWalkInDevice && (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                aria-label="Edit session start time"
+                                title="Edit session start time"
+                                onClick={openStartTimeEditor}
+                                className="h-7 w-7 text-secondary-content hover:text-primary"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {booking.completed_at && (
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sky-300">
+                        <LogOut className="h-3.5 w-3.5 shrink-0" />
+                        <span>Checked out: {new Date(booking.completed_at).toLocaleString()}</span>
+                        {isAdmin && isSession && booking.status === "completed" && (
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            aria-label="Edit checkout time"
+                            title={Number(booking.amount_paid || 0) > 0 || booking.payment_status === "paid"
+                              ? "Checkout time can only be edited before payment is recorded"
+                              : booking.shared_play_enabled
+                                ? "Checkout time editing is not available for shared-play sessions"
+                                : Number(booking.hour_pass_discount || 0) > 0 || Number(booking.manual_discount || 0) > 0
+                                  ? "Checkout time cannot be edited after an hour-pass or manual discount"
+                                  : "Edit checkout time and recalculate the bill"}
+                            disabled={
+                              Number(booking.amount_paid || 0) > 0 ||
+                              booking.payment_status === "paid" ||
+                              booking.payment_status === "refunded" ||
+                              booking.shared_play_enabled ||
+                              Number(booking.hour_pass_discount || 0) > 0 ||
+                              Number(booking.manual_discount || 0) > 0
+                            }
+                            onClick={handleEditSessionCheckout}
+                            className="h-7 w-7 text-secondary-content hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                          >
+                            <Pencil className="h-3.5 w-3.5" />
+                          </Button>
+                        )}
+                      </div>
+                    )}
                   </div>
                   {isAdmin && (
                     <Button
                       type="button"
                       variant="outline"
                       onClick={() => setDeleteBookingOpen(true)}
-                      className="shrink-0 border-red-900/70 text-red-400 hover:bg-red-950/50 hover:text-red-300"
+                      className="h-9 w-full justify-center border-red-900/70 bg-red-950/20 text-red-300 hover:bg-red-950/60 hover:text-red-200 sm:w-auto sm:shrink-0"
                     >
-                      <Trash2 className="mr-2 h-4 w-4" /> Delete booking
+                      <Trash2 className="mr-2 h-4 w-4" /> Delete Booking
                     </Button>
                   )}
                 </div>
               </Card>
+              )}
 
-              {/* Sits directly under the booking header, above everything else:
-                  if a session was never closed or never paid for, that is the
-                  first thing whoever opened this needs to know. */}
-              <AttentionPanel booking={booking} />
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+              <div className={`grid grid-cols-1 items-start ${
+                bookingInfoExpanded
+                  ? variant === "modal"
+                    ? "gap-4 xl:grid-cols-[minmax(280px,0.9fr)_minmax(0,1.8fr)]"
+                    : "gap-3 xl:grid-cols-[minmax(320px,0.9fr)_minmax(0,1.8fr)]"
+                  : "gap-3"
+              }`}>
+                <button
+                  type="button"
+                  aria-expanded={bookingInfoExpanded}
+                  aria-controls="booking-info-panel"
+                  onClick={() => setBookingInfoExpanded((expanded) => !expanded)}
+                  className={`flex w-full items-center gap-3 rounded-xl border border-[#27272a] bg-[var(--surface)] px-4 py-3 text-left hover:border-[#3f3f46] ${
+                    bookingInfoExpanded ? "xl:col-span-2" : ""
+                  }`}
+                >
+                  <Info className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="font-semibold text-white">Booking info</span>
+                  <span className="ml-auto text-xs text-secondary-content">
+                    {bookingInfoExpanded ? "Hide details" : "Show details"}
+                  </span>
+                  <ChevronDown className={`h-4 w-4 shrink-0 text-secondary-content transition-transform ${
+                    bookingInfoExpanded ? "rotate-180" : ""
+                  }`} />
+                </button>
+                <div
+                  id="booking-info-panel"
+                  className={`${!bookingInfoExpanded ? "hidden " : ""}space-y-3`}
+                >
+              <div className="flex flex-col-reverse gap-4">
                 {/* Customer Information */}
-                <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
-                  <h3 className="text-section-header border-b border-[#27272a] pb-3 mb-2">
-                    Customer Information
-                  </h3>
-                  <div className="space-y-3">
-                    <div className="flex items-start gap-3">
-                      <User className="h-4 w-4 text-primary mt-0.5" />
-                      <div className="flex-1">
-                        <p className="text-label-enhanced text-muted-content mb-1">Customer</p>
-                        <p className="text-base font-bold text-white">{booking.customer_name}</p>
-                      </div>
+                <Card className="rounded-2xl border-zinc-800 bg-gradient-to-br from-[var(--background)] to-zinc-950 p-4 shadow-lg shadow-black/10">
+                  <div className="mb-3 flex items-center gap-3">
+                    <span className="flex h-8 w-8 items-center justify-center rounded-lg border border-primary/20 bg-primary/10">
+                      <User className="h-4 w-4 text-primary" />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <h3 className="text-base font-semibold text-white">Customer Details</h3>
                     </div>
-                    <div className="flex items-start gap-3">
-                      <Phone className="h-4 w-4 text-primary mt-0.5" />
-                      <div className="flex-1">
-                        <p className="text-label-enhanced text-muted-content mb-1">Phone</p>
-                        <p className="text-base font-mono text-white font-semibold">{booking.customer_phone}</p>
-                      </div>
-                    </div>
-                    {booking.customer_email && (
-                      <div className="flex items-start gap-3">
-                        <Mail className="h-4 w-4 text-primary mt-0.5" />
-                        <div className="flex-1">
-                          <p className="text-label-enhanced text-muted-content mb-1">Email</p>
-                          <p className="text-base text-white break-all font-semibold">{booking.customer_email}</p>
-                        </div>
-                      </div>
+                    {primaryCustomer?.id && (
+                      <EditCustomerButton
+                        customer={{
+                          id: primaryCustomer.id,
+                          name: primaryCustomer.name,
+                          phone: primaryCustomer.phone,
+                          email: primaryCustomer.email,
+                          date_of_birth: primaryCustomer.date_of_birth,
+                          photo_url: primaryCustomer.photo_url ?? null,
+                        }}
+                        onUpdated={loadBookingDetails}
+                      />
                     )}
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <span className="flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-zinc-800 text-sm font-black text-white">
+                      {primaryCustomer?.photo_url ? (
+                        <img
+                          src={primaryCustomer.photo_url}
+                          alt={primaryCustomer.name || booking.customer_name || "Customer"}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        (primaryCustomer?.name || booking.customer_name || "?").slice(0, 1).toUpperCase()
+                      )}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="text-xs text-secondary-content">Primary Customer</p>
+                      <p className="truncate text-base font-semibold text-white">
+                        {primaryCustomer?.name ?? booking.customer_name}
+                      </p>
+                      <p className="truncate text-sm text-secondary-content">
+                        {primaryCustomer?.phone ?? booking.customer_phone}
+                        {(primaryCustomer ? primaryCustomer.email : booking.customer_email)
+                          ? ` · ${primaryCustomer ? primaryCustomer.email : booking.customer_email}`
+                          : ""}
+                      </p>
+                    </div>
                   </div>
                 </Card>
 
                 {/* Device Slot Information */}
-                <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
-                  <h3 className="text-section-header border-b border-[#27272a] pb-3 mb-2">
-                    Device & Slot Details
-                  </h3>
+                <Card className="rounded-2xl border-zinc-800 bg-gradient-to-br from-[var(--background)] to-zinc-950 p-4 shadow-lg shadow-black/10">
+                  <div className="mb-4 flex items-center gap-2 border-b border-zinc-800 pb-3">
+                    <Clock className="h-4 w-4 text-primary" />
+                    <h3 className="text-base font-semibold text-white">Session &amp; Table</h3>
+                  </div>
                   <div className="space-y-3">
-                    <div className="flex items-start gap-3">
-                      <MapPin className="h-4 w-4 text-primary mt-0.5" />
-                      <div className="flex-1">
-                        <p className="text-label-enhanced text-muted-content mb-1">Device</p>
-                        <div className="flex w-full flex-wrap items-center gap-2">
+                    <div className="flex items-center gap-3">
+                      {/(snooker|pool)/i.test(String(deviceSlot?.device_type || "")) ? (
+                        <img src="/snooker-accessory-icon.png" alt="" className="h-4 w-4 shrink-0 object-contain" />
+                      ) : (
+                        <Table2 className="h-4 w-4 shrink-0 text-primary" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="flex w-full min-w-0 flex-wrap items-center gap-2">
                           {deviceEditOpen ? (
                             <>
                               {!canChangeFixedBookingStation && (
@@ -1865,7 +2714,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             </>
                           ) : (
                             <>
-                              <p className="text-base font-bold text-white">
+                              <p className="min-w-0 flex-1 text-base font-bold text-white">
                                 {deviceSlot?.device_type} #{deviceSlot?.device_station_number}
                               </p>
                               {canChangeActiveSessionDevice && (
@@ -1888,7 +2737,51 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           )}
                         </div>
                       </div>
+                      <div className="flex shrink-0 flex-col items-center gap-1">
+                        <div className="rounded-md bg-white p-1">
+                          <QRCodeSVG value={booking.booking_number} size={64} level="H" />
+                        </div>
+                        <span className="text-center text-[9px] leading-tight text-secondary-content">
+                          Scan to check-in/track
+                        </span>
+                      </div>
                     </div>
+                    {isActiveActualWalkIn && liveSessionDuration && (
+                      <div>
+                        {booking.shared_play_enabled ? (
+                          <>
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-xs font-medium text-secondary-content">Shared Play Status</p>
+                              <span className={`rounded-full border px-2.5 py-1 text-xs font-semibold ${
+                                activePlayers.length > 0
+                                  ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                  : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                              }`}>
+                                {activePlayers.length > 0
+                                  ? `Frame active · ${activePlayers.length} playing`
+                                  : "Waiting for Sit In"}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-secondary-content">
+                              Checked in at {formatClockTime12h(booking.checked_in_at)}. Player timers run only while sat in.
+                            </p>
+                          </>
+                        ) : (
+                          <>
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-xs font-medium text-secondary-content">Live Session Timer</p>
+                              <span className="rounded-full border border-amber-500/30 bg-amber-500/10 px-2.5 py-1 text-xs font-semibold text-amber-300">
+                                Playing for {liveSessionDuration}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-secondary-content">
+                              Elapsed time: {liveSessionDuration} ({formatClockTime12h(booking.checked_in_at)} – ongoing)
+                            </p>
+                          </>
+                        )}
+                      </div>
+                    )}
+                    {!isActiveActualWalkIn && (
                     <div className="flex items-start gap-3">
                       <Calendar className="h-4 w-4 text-primary mt-0.5" />
                       <div className="flex-1">
@@ -1902,10 +2795,27 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         </p>
                       </div>
                     </div>
+                    )}
+                    {!isActiveActualWalkIn && (
                     <div className="flex items-start gap-3">
                       <Clock className="h-4 w-4 text-primary mt-0.5" />
-                      <div className="flex-1">
-                        <p className="text-label-enhanced text-muted-content mb-1">Time Slot</p>
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center justify-between gap-2 mb-1">
+                          <p className="text-label-enhanced text-muted-content">Time Slot</p>
+                          {canRescheduleAdvanceSlot && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              aria-label="Move time slot"
+                              onClick={() => setRescheduleOpen(true)}
+                              className="h-7 gap-1 px-2 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+                            >
+                              <Pencil className="h-3.5 w-3.5" />
+                              Move time
+                            </Button>
+                          )}
+                        </div>
                         <p className="text-base text-white font-semibold">
                           {isActiveActualWalkIn
                             ? `Playing for ${liveSessionDuration}`
@@ -1915,29 +2825,188 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 ? `${formatClockTime12h(booking.checked_in_at)} - ${formatClockTime12h(booking.completed_at)}`
                                 : "N/A"}
                         </p>
-                        {!isActiveActualWalkIn && (
-                          <p className="text-sm-enhanced text-secondary-content mt-1">
-                            Duration: {deviceSlot?.duration_hours != null
-                              ? `${deviceSlot.duration_hours}h`
-                              : booking.checked_in_at && booking.completed_at
-                                ? formatPlayedDuration(Math.ceil((new Date(booking.completed_at).getTime() - new Date(booking.checked_in_at).getTime()) / 60_000))
-                                : "N/A"}
-                          </p>
-                        )}
+                        <p className="text-sm-enhanced text-secondary-content mt-1">
+                          Duration: {deviceSlot?.duration_hours != null
+                            ? `${deviceSlot.duration_hours}h`
+                            : booking.checked_in_at && booking.completed_at
+                              ? formatPlayedDuration(Math.ceil((new Date(booking.completed_at).getTime() - new Date(booking.checked_in_at).getTime()) / 60_000))
+                              : "N/A"}
+                        </p>
                       </div>
                     </div>
+                    )}
+                    {deviceSlot?.hourly_rate != null && (
+                      <div className="flex items-center justify-between gap-3 border-t border-zinc-800 pt-3">
+                        <p className="text-sm text-secondary-content">Rate</p>
+                        <p className="text-base font-bold text-white">
+                          ₹{Number(deviceSlot.hourly_rate).toLocaleString("en-IN")}/hr
+                          <span className="font-normal text-secondary-content">
+                            {" "}· {booking.shared_play_enabled ? "Shared rate" : "Standard rate"}
+                          </span>
+                        </p>
+                      </div>
+                    )}
                   </div>
                 </Card>
               </div>
+                {isSession && (
+                  <SessionTimeline
+                    status={booking.status}
+                    createdAt={booking.created_at}
+                    checkedInAt={booking.checked_in_at}
+                    completedAt={booking.completed_at}
+                    plannedEndAt={booking.walk_in_planned_end}
+                    totalAmount={booking.total_amount}
+                    sharedPlayEnabled={booking.shared_play_enabled}
+                    playMode={booking.play_mode}
+                    sharedPlayParticipants={booking.shared_play_participants || []}
+                    compact={variant === "modal" && booking.status === "checked_in"}
+                    expectedFinish={variant === "modal" ? compactExpectedFinish : undefined}
+                  />
+                )}
+                {variant === "modal" && canEditAdvanceExpectedFinish && booking.status === "checked_in" && (
+                  <Card className="rounded-xl border border-[#27272a] bg-[var(--surface)] p-4">
+                    {compactExpectedFinish}
+                  </Card>
+                )}
+                {variant === "page" && (isSession || canEditAdvanceExpectedFinish) && booking.status === "checked_in" && (
+                  <Card className="space-y-3 rounded-xl border border-[#27272a] bg-[var(--surface)] p-3">
+                    <div className="flex items-center justify-between gap-3">
+                      <p className="text-xs font-black uppercase tracking-wider text-muted-content">
+                        Expected finish
+                      </p>
+                      {!editingPlannedEnd && (booking.walk_in_planned_end || defaultPlannedEndClock) && (
+                        <span className="text-sm font-black text-blue-300">
+                          {booking.walk_in_planned_end
+                            ? formatClockTime12h(booking.walk_in_planned_end)
+                            : formatDbTime(defaultPlannedEndClock)}
+                        </span>
+                      )}
+                    </div>
+                    {!editingPlannedEnd ? (
+                      <div className="flex items-center justify-between gap-3">
+                        <p className="text-xs leading-relaxed text-muted-content">
+                          {booking.walk_in_planned_end
+                            ? "The booking stays checked in until you check them out. Change this time if they extend."
+                            : "Defaults to one hour after check-in. Change this time if they extend."}
+                        </p>
+                        <Button
+                          onClick={() => {
+                            setPlannedEndDraft(
+                              booking.walk_in_planned_end
+                                ? arenaClockTime(new Date(booking.walk_in_planned_end)).slice(0, 5)
+                                : defaultPlannedEndClock || (isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : "")
+                            );
+                            setEditingPlannedEnd(true);
+                          }}
+                          variant="ghost"
+                          className="h-9 shrink-0 rounded-lg border border-zinc-800 px-4 text-xs font-black uppercase text-zinc-300 hover:text-white"
+                        >
+                          {booking.walk_in_planned_end ? "Change" : "Set"}
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        <TimeOfDayField
+                          name="plannedEndDraft"
+                          label="Expected finish"
+                          defaultValue={plannedEndDraft}
+                          onChange={setPlannedEndDraft}
+                        />
+                        {!plannedEndDraft && isSession ? (
+                          <p className="text-[11px] leading-relaxed text-muted-content">
+                            Save with this blank to take the plan off and hold the station until checkout.
+                          </p>
+                        ) : plannedEndDraftCheck?.ok ? (
+                          <p className="text-[11px] font-bold text-emerald-400">
+                            Held until {formatDbTime(plannedEndDraftCheck.session.end.clock)}
+                          </p>
+                        ) : (
+                          <p className="text-[11px] font-bold text-amber-500">
+                            {plannedEndDraftCheck?.error}
+                          </p>
+                        )}
+                        <div className="flex gap-2">
+                          <Button
+                            onClick={() => {
+                              setEditingPlannedEnd(false);
+                              setPlannedEndDraft("");
+                            }}
+                            variant="ghost"
+                            className="h-9 flex-1 rounded-lg border border-zinc-800 text-xs font-black uppercase text-muted-content hover:text-white"
+                          >
+                            Cancel
+                          </Button>
+                          <Button
+                            onClick={handleSavePlannedEnd}
+                            disabled={
+                              savingPlannedEnd ||
+                              (!plannedEndDraft && !isSession) ||
+                              (!!plannedEndDraft && !plannedEndDraftCheck?.ok)
+                            }
+                            className="h-9 flex-1 rounded-lg bg-gradient-primary text-xs font-black uppercase text-[var(--button-text)] hover:bg-gradient-primary-hover disabled:opacity-50"
+                          >
+                            {savingPlannedEnd ? (
+                              <Loader2 className="h-4 w-4 animate-spin" />
+                            ) : plannedEndDraft ? (
+                              "Save"
+                            ) : isSession ? (
+                              "Remove"
+                            ) : (
+                              "Save"
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    )}
+                  </Card>
+                )}
+                </div>
 
-              {/* Game Orders */}
+                <div className="space-y-3">
+
               {booking.booking_device_slots && booking.booking_device_slots.length > 0 && (
-                <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
-                  <h3 className="text-xs font-black text-secondary-content uppercase tracking-wider border-b border-[#27272a] pb-2 flex items-center gap-2">
-                    <Gamepad2 className="h-4 w-4" />
-                    Game Orders
-                  </h3>
-                  <div className="space-y-3">
+                <div className={`overflow-hidden rounded-2xl border bg-[var(--background)] ${
+                  isLoserPaysMode ? "border-primary/30 shadow-[0_0_25px_rgba(245,184,0,0.06)]" : "border-[#27272a]"
+                }`}>
+                  {isLoserPaysMode ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-primary/25 bg-gradient-to-r from-amber-500/15 via-[var(--surface)] to-emerald-500/10 px-4 py-3">
+                      <div className="flex items-center gap-2.5">
+                        <span className="flex h-8 w-8 items-center justify-center rounded-xl border border-primary/40 bg-primary/15 text-primary">
+                          <Trophy className="h-4 w-4" />
+                        </span>
+                        <div>
+                          <h3 className="text-sm font-black uppercase tracking-wider text-primary">
+                            Loser Pays Arena
+                          </h3>
+                          <p className="text-[11px] text-secondary-content">
+                            {deviceSlot?.device_type || "Snooker Table"} · ₹{Number(deviceSlot?.hourly_rate || 0).toLocaleString("en-IN")}/hr
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="rounded-full border border-primary/35 bg-primary/10 px-2.5 py-1 text-[11px] font-bold text-primary">
+                          {(booking.shared_play_participants || []).length === 2
+                            ? "1v1 Match"
+                            : (booking.shared_play_participants || []).length > 2
+                              ? `${(booking.shared_play_participants || []).length} Players Ring`
+                              : "Match Setup"}
+                        </span>
+                        <span className="rounded-full border border-[#3f3f46] bg-[var(--background)] px-2.5 py-1 text-[11px] font-bold tabular-nums text-white">
+                          {sharedPlaySessions.filter((session) => !session.active).length} frame{sharedPlaySessions.filter((session) => !session.active).length === 1 ? "" : "s"} · ₹{Number(sharedPlayCalculation?.sessions.reduce((sum, session) => sum + session.amount, 0) || 0).toFixed(2)}
+                        </span>
+                      </div>
+                    </div>
+                  ) : (
+                    <h3 className="flex items-center gap-2 border-b border-[#27272a] px-4 py-3 text-base font-semibold text-white">
+                      <Gamepad2 className="h-4 w-4 text-primary" />
+                      Game Session
+                    </h3>
+                  )}
+              {/* Game Orders */}
+              {!booking.shared_play_enabled && booking.booking_device_slots.length > 0 && (
+                <Card className="space-y-4 rounded-none border-0 bg-transparent p-4">
+                  <div className="space-y-2">
                     {booking.booking_device_slots.map((slot: any) => {
                       const currentPlayerCount = slot.player_count || slot.included_players || 1;
                       const displayPlayerCount = booking.shared_play_enabled
@@ -1973,9 +3042,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             <div>
                               <p className="text-sm font-black text-white">{slot.device_type}</p>
                               <p className="text-sm font-semibold text-secondary-content">
-                                {isActiveActualWalkIn
+                                {isActiveActualWalkIn && !booking.shared_play_enabled
                                   ? `Playing for ${liveSessionDuration} · ₹${Number(slot.hourly_rate).toLocaleString('en-IN')}/hr`
-                                  : `${slot.duration_hours}h × ₹${Number(slot.hourly_rate).toLocaleString('en-IN')}/hr`}
+                                  : booking.shared_play_enabled
+                                    ? `${isLoserPaysMode ? "Loser Pays" : "Shared play"} · ₹${Number(slot.hourly_rate).toLocaleString('en-IN')}/hr`
+                                    : `${slot.duration_hours}h × ₹${Number(slot.hourly_rate).toLocaleString('en-IN')}/hr`}
                               </p>
                             </div>
                             <div className="text-right">
@@ -2047,133 +3118,846 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 </Card>
               )}
 
-              {booking.billed_on_actual_time === true && (supportsSharedPlay || booking.shared_play_enabled) &&
+              {(supportsSharedPlay || booking.shared_play_enabled) &&
                 !isFiSimulator &&
                 booking.booking_device_slots?.length === 1 &&
                 (booking.status === "checked_in" || (booking.status === "completed" && booking.shared_play_enabled)) && (
-                <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div>
-                      <h3 className="text-sm font-black text-white uppercase tracking-wide">Play mode</h3>
-                      <p className="text-xs text-secondary-content mt-1">Choose Shared play to track each person’s time at the board.</p>
+                <Card className="space-y-2 rounded-none border-0 border-t border-[#27272a] bg-transparent p-3">
+                  {booking.status === "checked_in" && !booking.shared_play_enabled && (
+                    <div className="flex flex-col gap-3 rounded-lg border border-[#27272a] bg-[var(--surface)] p-3 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-xs text-secondary-content">
+                        Switch to Shared Play or Loser Pays. Initial Classic Play time resets cleanly when enabled.
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Button
+                          type="button"
+                          variant="outline"
+                          disabled={savingSharedPlay}
+                          onClick={() => handleEnableSharedPlay("shared")}
+                          className="border-primary/40 font-bold text-primary hover:bg-primary/10"
+                        >
+                          {savingSharedPlay && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          Enable Shared Play
+                        </Button>
+                        <Button
+                          type="button"
+                          disabled={savingSharedPlay}
+                          onClick={() => handleEnableSharedPlay("loser_pays")}
+                          className="bg-primary font-black text-black hover:bg-primary-hover"
+                        >
+                          {savingSharedPlay && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                          Enable Loser Pays
+                        </Button>
+                      </div>
                     </div>
-                    {booking.status === "checked_in" ? (
-                      <select
-                        aria-label="Play mode"
-                        value={booking.shared_play_enabled ? "shared" : "standard"}
-                        onChange={(event) => {
-                          if (event.target.value !== "shared") return;
-                          const initialRoster = sharedRoster.length > 0
-                            ? sharedRoster
-                            : [booking.customer_name || "Player 1"];
-                          const initialActive = activePlayers.length > 0
-                            ? activePlayers
-                            : initialRoster;
-                          setSharedRoster(initialRoster);
-                          setActivePlayers(initialActive);
-                          handleSaveSharedPlay(true, initialRoster, initialActive);
-                        }}
-                        className="h-10 rounded-md border border-[#3f3f46] bg-[var(--surface)] px-3 text-sm font-bold text-white"
-                      >
-                        <option value="standard">Standard play</option>
-                        {(supportsSharedPlay || booking.shared_play_enabled) && <option value="shared">Shared play</option>}
-                      </select>
-                    ) : (
-                      <span className="rounded-md border border-[#3f3f46] bg-[var(--surface)] px-3 py-2 text-sm font-bold text-white">Shared play</span>
-                    )}
-                  </div>
+                  )}
 
                   {booking.shared_play_enabled && (
-                    <div className="space-y-3 border-t border-[#27272a] pt-4">
-                      {booking.status === "completed" && (
+                    <div className="space-y-2 pt-2">
+                      {!isLoserPaysMode && booking.status === "completed" && (
                         <p className="rounded-md border border-primary/20 bg-primary/5 px-3 py-2 text-xs text-secondary-content">
                           Final participant billing. Choose a payment method and mark each person paid after collecting their balance.
                         </p>
                       )}
-                      <div className="flex flex-wrap items-center justify-between gap-3">
-                        <p className="min-w-0 flex-1 text-xs text-secondary-content">
-                          {booking.status === "completed"
-                            ? "Review the final amount and payment status for each participant."
-                            : "Select players, then choose Sit in or Sit out and set when the change happened."}
+                      {!isLoserPaysMode && activePlayers.length === 0 && booking.status === "checked_in" && (
+                        <p className="text-xs font-semibold text-amber-300">
+                          Everyone is sitting out. Select the players for the next frame and tap Sit in.
                         </p>
-                        {booking.status === "checked_in" && (
-                          <div className="flex shrink-0 flex-wrap items-center justify-end gap-2 pr-3">
-                            {selectedParticipants.length > 0 && (
-                              <span className="mr-1 text-xs text-secondary-content">
-                                {selectedParticipants.length} selected
-                              </span>
-                            )}
-                            <Button
-                              type="button"
-                              size="sm"
-                              disabled={savingSharedPlay || rewindingSharedPlay || selectedParticipants.length === 0}
-                              onClick={openSitInDialog}
-                              className="bg-emerald-600 text-white hover:bg-emerald-500"
-                            >
-                              <Play className="mr-1 h-3 w-3" /> Sit in
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={savingSharedPlay || rewindingSharedPlay || selectedParticipants.length === 0}
-                              onClick={openSitOutDialog}
-                              className="border-zinc-700 text-secondary-content"
-                            >
-                              <Pause className="mr-1 h-3 w-3" /> Sit out
-                            </Button>
-                            <Button
-                              type="button"
-                              size="sm"
-                              variant="outline"
-                              disabled={savingSharedPlay || rewindingSharedPlay || activePlayers.length === 0}
-                              onClick={openSitOutAllDialog}
-                              className="border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
-                            >
-                              <Pause className="mr-1 h-3 w-3" /> Sit out all
-                            </Button>
-                            {booking.latest_shared_play_change && (
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                disabled={savingSharedPlay || undoingSharedPlay || rewindingSharedPlay}
-                                onClick={handleUndoSharedPlayChange}
-                                className="border-white/15 text-secondary-content hover:text-white"
-                                title={`Undo last ${booking.latest_shared_play_change.action_label.toLowerCase()} change`}
-                              >
-                                {undoingSharedPlay ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Undo2 className="mr-1 h-3 w-3" />}
-                                Undo last change
-                              </Button>
-                            )}
-                            {isLiveActualSession && booking.shared_play_enabled && activePlayers.length === 0 && sharedPlaySessions.length > 1 &&
-                              !(booking.shared_play_participants || []).some((participant: any) => participant.checked_out_at) && (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  disabled={savingSharedPlay || undoingSharedPlay || rewindingSharedPlay}
-                                  onClick={() => void handleDeleteLatestSharedPlaySession()}
-                                  className="border-red-500/40 text-red-300 hover:bg-red-500/10"
-                                  title="Delete the most recent completed interval and resume the players from the previous one"
-                                >
-                                  {rewindingSharedPlay ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Trash2 className="mr-1 h-3 w-3" />}
-                                  Delete last &amp; resume previous
-                                </Button>
-                              )}
+                      )}
+                      {!isLoserPaysMode && activePlayers.length > 0 && booking.status === "checked_in" && (
+                        <p className="text-xs font-semibold text-secondary-content">
+                          End the frame by sitting out everyone, then select players for the next frame.
+                        </p>
+                      )}
+                      {booking.status === "checked_in" && sharedPlayPrepaidAvailable > 0 && (booking.shared_play_participants || []).length > 0 && (
+                        <div className="flex flex-col gap-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-3 sm:flex-row sm:items-center sm:justify-between">
+                          <div className="min-w-0">
+                            <p className="text-xs font-bold text-sky-200">
+                              Online / pre-paid credit: ₹{sharedPlayPrepaidAvailable.toFixed(2)} available
+                            </p>
+                            <p className="text-[11px] text-secondary-content">
+                              Deducted from the selected player first; any remaining amount is credited to the owner&apos;s wallet on checkout.
+                            </p>
                           </div>
-                        )}
+                          <div className="w-full sm:w-56">
+                            <Select
+                              value={effectiveOnlineCreditParticipantId || ""}
+                              disabled={savingOnlineCreditRecipient}
+                              onValueChange={(value) => void handleChangeOnlineCreditParticipant(value)}
+                            >
+                              <SelectTrigger className="h-9 border-sky-500/30 bg-[var(--surface)] text-xs text-white">
+                                <SelectValue placeholder="Choose player" />
+                              </SelectTrigger>
+                              <SelectContent>
+                                {(booking.shared_play_participants || []).map((participant: SharedPlayParticipant) => (
+                                  <SelectItem key={participant.id} value={participant.id}>
+                                    {participant.name}
+                                    {participant.id === sharedPlayOwnerParticipantId ? " (Owner)" : ""}
+                                  </SelectItem>
+                                ))}
+                              </SelectContent>
+                            </Select>
+                          </div>
+                        </div>
+                      )}
+                      {isLoserPaysMode ? (() => {
+                        const participants = (booking.shared_play_participants || []) as SharedPlayParticipant[];
+                        const completedFrames = sharedPlaySessions
+                          .map((session, index) => ({
+                            session,
+                            index,
+                            amount: Number(sharedPlayCalculation?.sessions[index]?.amount || 0),
+                          }))
+                          .filter((entry) => !entry.session.active);
+                        const nextFrameNumber = completedFrames.length + 1;
+                        const activeFrameNumber = activeSharedPlayFrame
+                          ? sharedPlaySessions.indexOf(activeSharedPlayFrame) + 1
+                          : nextFrameNumber;
+                        const activeElapsedSeconds = activeSharedPlayFrame
+                          ? Math.max(0, Math.floor((sharedPlayNow.getTime() - activeSharedPlayFrame.startedAt) / 1000))
+                          : 0;
+                        const activeClockMmSs = `${String(Math.floor(activeElapsedSeconds / 60)).padStart(2, "0")}:${String(activeElapsedSeconds % 60).padStart(2, "0")}`;
+                        const pendingUnresolvedFrame = unresolvedLoserFrames[0] || null;
+                        const pendingUnresolvedNumber = pendingUnresolvedFrame
+                          ? sharedPlaySessions.indexOf(pendingUnresolvedFrame) + 1
+                          : 0;
+                        const pendingUnresolvedDurationMins = pendingUnresolvedFrame
+                          ? Math.max(1, Math.floor((pendingUnresolvedFrame.endedAt - pendingUnresolvedFrame.startedAt) / 60_000))
+                          : 0;
+                        const pendingUnresolvedAmount = pendingUnresolvedFrame
+                          ? Number(sharedPlayCalculation?.sessions[sharedPlaySessions.indexOf(pendingUnresolvedFrame)]?.amount || 0)
+                          : 0;
+                        const pendingTargetParticipants = pendingUnresolvedFrame
+                          ? pendingUnresolvedFrame.participantIds
+                              .map((id) => participants.find((row) => row.id === id))
+                              .filter((row): row is SharedPlayParticipant => Boolean(row))
+                          : [];
+                        const avatarColors = [
+                          "bg-sky-600",
+                          "bg-indigo-600",
+                          "bg-emerald-600",
+                          "bg-amber-600",
+                          "bg-rose-600",
+                        ];
+                        const is1v1Match = isTwoPlayerLoserPays && participants.length === 2;
+                        const p1 = participants[0];
+                        const p2 = participants[1];
+
+                        return (
+                          <div className="space-y-4">
+                            {booking.status === "completed" && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2.5 text-xs">
+                                <span className="font-bold text-primary">Match Finalized</span>
+                                <span className="text-secondary-content">
+                                  Review each player&apos;s frame balance and collect any remaining payment.
+                                </span>
+                              </div>
+                            )}
+
+                            {/* Setup VS Face-Off when < 2 players */}
+                            {participants.length < 2 && (
+                              <div className="space-y-3 rounded-2xl border border-[#303136] bg-[var(--surface)] p-4 sm:p-5">
+                                <div className="flex items-center justify-between gap-2">
+                                  <div>
+                                    <p className="text-xs font-black uppercase tracking-wider text-primary">
+                                      Match Lineup · Waiting for Opponent
+                                    </p>
+                                    <h4 className="mt-0.5 text-base font-bold text-white">
+                                      Add who&apos;s playing on this table
+                                    </h4>
+                                  </div>
+                                </div>
+                                <div className="grid grid-cols-1 items-center gap-3 sm:grid-cols-[1fr_auto_1fr]">
+                                  <div className="flex items-center gap-3 rounded-xl border border-primary/40 bg-primary/10 p-3.5">
+                                    <span className="grid h-10 w-10 shrink-0 place-items-center overflow-hidden rounded-full bg-sky-600 text-sm font-black text-white">
+                                      {(p1?.customer?.photo_url || primaryCustomer?.photo_url) ? (
+                                        <img
+                                          src={p1?.customer?.photo_url || primaryCustomer?.photo_url}
+                                          alt={p1?.name || booking.customer_name || "Player 1"}
+                                          className="h-full w-full object-cover"
+                                        />
+                                      ) : (
+                                        (p1?.name || booking.customer_name || "P").trim().charAt(0).toUpperCase()
+                                      )}
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="truncate text-sm font-black text-white">
+                                        {p1?.name || booking.customer_name || "Player 1"}
+                                      </p>
+                                      <p className="text-xs font-semibold text-primary">Table Owner · Ready</p>
+                                    </div>
+                                  </div>
+                                  <div className="mx-auto grid h-9 w-9 place-items-center rounded-full border border-primary/40 bg-[var(--background)] text-xs font-black text-primary">
+                                    VS
+                                  </div>
+                                  <button
+                                    type="button"
+                                    disabled={loadingSharedPlayCustomers || savingSharedPlay || booking.status !== "checked_in"}
+                                    onClick={() => setCustomerPickerOpen(true)}
+                                    className="flex items-center gap-3 rounded-xl border-2 border-dashed border-primary/45 bg-primary/5 p-3.5 text-left transition-colors hover:border-primary hover:bg-primary/15 disabled:opacity-50"
+                                  >
+                                    <span className="grid h-10 w-10 shrink-0 place-items-center rounded-full border border-primary/40 bg-primary/15 text-primary">
+                                      <UserPlus className="h-4 w-4" />
+                                    </span>
+                                    <div className="min-w-0">
+                                      <p className="text-sm font-black text-primary">+ Add Opponent</p>
+                                      <p className="text-xs text-secondary-content">
+                                        1 friend for 1v1, or more for ring play
+                                      </p>
+                                    </div>
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+
+                            {/* 1v1 Players Bar */}
+                            {participants.length === 2 && p1 && p2 && (
+                              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[#27272a] bg-[var(--surface)] px-3.5 py-2.5">
+                                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                                  <span className="font-bold uppercase tracking-wider text-secondary-content">Matchup</span>
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 font-semibold text-primary">
+                                    {(p1.customer?.photo_url || primaryCustomer?.photo_url) && (
+                                      <img
+                                        src={p1.customer?.photo_url || primaryCustomer?.photo_url}
+                                        alt={p1.name}
+                                        className="h-4 w-4 rounded-full object-cover"
+                                      />
+                                    )}
+                                    {p1.name} · Owner
+                                  </span>
+                                  <span className="font-black text-secondary-content">VS</span>
+                                  <span className="inline-flex items-center gap-1.5 rounded-full border border-[#3f3f46] bg-[var(--background)] px-2.5 py-1 font-semibold text-white">
+                                    {p2.customer?.photo_url && (
+                                      <img
+                                        src={p2.customer.photo_url}
+                                        alt={p2.name}
+                                        className="h-4 w-4 rounded-full object-cover"
+                                      />
+                                    )}
+                                    {p2.name}
+                                  </span>
+                                </div>
+                                {booking.status === "checked_in" && (
+                                  <button
+                                    type="button"
+                                    disabled={loadingSharedPlayCustomers || savingSharedPlay}
+                                    onClick={() => setCustomerPickerOpen(true)}
+                                    className="rounded-lg border border-[#3f3f46] bg-[var(--background)] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+                                  >
+                                    + Add friend
+                                  </button>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Multiplayer Ring Selector Chips when >= 3 players */}
+                            {participants.length >= 3 && booking.status === "checked_in" && (
+                              <div className="space-y-2.5 rounded-xl border border-[#27272a] bg-[var(--surface)] p-3.5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                  <span className="text-xs font-bold uppercase tracking-wider text-secondary-content">
+                                    {activePlayers.length > 0
+                                      ? `Playing Frame ${activeFrameNumber} (${activePlayers.length} on table)`
+                                      : `Tap players for Frame ${nextFrameNumber}`}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={loadingSharedPlayCustomers || savingSharedPlay}
+                                    onClick={() => setCustomerPickerOpen(true)}
+                                    className="rounded-lg border border-[#3f3f46] bg-[var(--background)] px-2.5 py-1 text-xs font-semibold text-zinc-200 transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+                                  >
+                                    + Add friend
+                                  </button>
+                                </div>
+                                <div className="flex flex-wrap gap-2">
+                                  {participants.filter((row) => !row.checked_out_at).map((participant) => {
+                                    const isSelected = selectedParticipants.some(
+                                      (name) => name.toLowerCase() === participant.name.toLowerCase()
+                                    );
+                                    const isPlaying = activePlayers.some(
+                                      (name) => name.toLowerCase() === participant.name.toLowerCase()
+                                    );
+                                    return (
+                                      <button
+                                        key={participant.id}
+                                        type="button"
+                                        disabled={savingSharedPlay || activePlayers.length > 0}
+                                        onClick={() =>
+                                          setSelectedParticipants((current) =>
+                                            isSelected
+                                              ? current.filter((name) => name.toLowerCase() !== participant.name.toLowerCase())
+                                              : [...current, participant.name]
+                                          )
+                                        }
+                                        className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-bold transition-all ${
+                                          isPlaying
+                                            ? "border-emerald-400/60 bg-emerald-500/15 text-emerald-300"
+                                            : isSelected
+                                              ? "border-primary bg-primary/15 text-primary shadow-[0_0_12px_rgba(245,184,0,0.15)]"
+                                              : "border-[#3f3f46] bg-[var(--background)] text-zinc-300 hover:border-zinc-500"
+                                        } disabled:cursor-default`}
+                                      >
+                                        <span className={`h-2 w-2 rounded-full ${
+                                          isPlaying ? "animate-pulse bg-emerald-400" : isSelected ? "bg-primary" : "bg-zinc-600"
+                                        }`} />
+                                        {participant.customer?.photo_url && (
+                                          <img
+                                            src={participant.customer.photo_url}
+                                            alt={participant.name}
+                                            className="h-4 w-4 rounded-full object-cover"
+                                          />
+                                        )}
+                                        {participant.name}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            )}
+
+                            {/* Hero Match Frame Card (checked_in & >= 2 players) */}
+                            {booking.status === "checked_in" && participants.length >= 2 && (
+                              <div className="space-y-4 rounded-2xl border border-[#303136] bg-[var(--surface)] p-4 sm:p-5">
+                                <div className="flex flex-wrap items-center justify-between gap-3">
+                                  <div>
+                                    <p className="text-xs font-black uppercase tracking-wider text-primary">
+                                      {activePlayers.length > 0
+                                        ? `Frame ${activeFrameNumber} · Playing now`
+                                        : completedFrames.length === 0
+                                          ? `Frame ${nextFrameNumber} · Ready to start`
+                                          : `Frame ${nextFrameNumber} · Ready`}
+                                    </p>
+                                    <h3 className="mt-0.5 text-base font-bold text-white">
+                                      {activePlayers.length > 0
+                                        ? activePlayers.join(" vs ")
+                                        : completedFrames.length === 0
+                                          ? "Tap Start when players break"
+                                          : "Start the next frame or check out below"}
+                                    </h3>
+                                  </div>
+
+                                  {activePlayers.length > 0 && activeSharedPlayFrame && (
+                                    <div className="inline-flex items-center gap-2 rounded-full border border-emerald-500/40 bg-emerald-500/10 px-3.5 py-1.5 text-xs font-bold tabular-nums text-emerald-300">
+                                      <span className="h-2 w-2 animate-pulse rounded-full bg-emerald-400" />
+                                      <span>{activeClockMmSs}</span>
+                                      <span className="text-emerald-500/70">|</span>
+                                      <span className="text-white">₹{activeSharedPlayFrameAmount.toFixed(2)}</span>
+                                    </div>
+                                  )}
+                                </div>
+
+                                {/* Pending Unresolved Frame Alert */}
+                                {activePlayers.length === 0 && pendingUnresolvedFrame ? (
+                                  <div className="space-y-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5">
+                                    <div>
+                                      <p className="text-xs font-black uppercase text-amber-300">Winner needed before checkout</p>
+                                      <p className="mt-0.5 text-xs text-amber-100/90">
+                                        Frame {pendingUnresolvedNumber} ({formatPlayedDuration(pendingUnresolvedDurationMins)} · ₹{pendingUnresolvedAmount.toFixed(2)}) finished without a winner.
+                                      </p>
+                                    </div>
+                                    {pendingTargetParticipants.length === 2 ? (
+                                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                        {pendingTargetParticipants.map((winner) => {
+                                          const loserNames = pendingTargetParticipants
+                                            .filter((other) => other.id !== winner.id)
+                                            .map((other) => other.name)
+                                            .join(", ");
+                                          return (
+                                            <button
+                                              key={winner.id}
+                                              type="button"
+                                              disabled={savingLoserPayOutcome || savingSharedPlay || savingFrameResult}
+                                              onClick={() => void handleQuickLoserPayWinner([winner.id], false)}
+                                              className="rounded-lg border border-emerald-500/40 bg-[var(--surface)] px-3 py-2 text-left text-xs font-bold text-white transition-colors hover:border-emerald-400 hover:bg-emerald-500/15 disabled:opacity-50"
+                                            >
+                                              {winner.name} Won ({loserNames || "Other"} pays)
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    ) : (
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        onClick={() => openFrameResult(pendingUnresolvedFrame)}
+                                        className="bg-amber-400 font-black text-black hover:bg-amber-300"
+                                      >
+                                        <Trophy className="mr-1.5 h-3.5 w-3.5" />
+                                        Pick Winner(s) for Frame {pendingUnresolvedNumber}
+                                      </Button>
+                                    )}
+                                  </div>
+                                ) : activePlayers.length === 0 ? (
+                                  <div className="space-y-3">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <Button
+                                        type="button"
+                                        disabled={savingSharedPlay || savingLoserPayOutcome || (!is1v1Match && selectedParticipants.length < 2)}
+                                        onClick={() =>
+                                          is1v1Match && p1 && p2
+                                            ? void handleSaveSharedPlay(true, [p1.name, p2.name], [p1.name, p2.name], `Frame ${nextFrameNumber} started`)
+                                            : void handleSetSelectedParticipantsPlaying(true, null, null, undefined, null, null, `Frame ${nextFrameNumber} started`)
+                                        }
+                                        className="flex h-auto flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-black uppercase tracking-wide text-black shadow-[0_0_20px_rgba(245,184,0,0.18)] transition-colors hover:bg-primary-hover disabled:opacity-50"
+                                      >
+                                        {savingSharedPlay ? <Loader2 className="h-4 w-4 animate-spin" /> : <Play className="h-4 w-4 fill-current" />}
+                                        {is1v1Match && p1 && p2
+                                          ? `Start Frame ${nextFrameNumber} (${p1.name} vs ${p2.name})`
+                                          : `Start Frame ${nextFrameNumber} (${selectedParticipants.length} selected)`}
+                                      </Button>
+                                      {!is1v1Match && (
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          disabled={savingSharedPlay || selectedParticipants.length < 2}
+                                          onClick={openSitInDialog}
+                                          className="h-11 border-[#3f3f46] px-3 text-xs font-semibold text-secondary-content hover:text-white"
+                                          title="Pick custom start time"
+                                        >
+                                          <Clock className="mr-1.5 h-3.5 w-3.5" />
+                                          Custom time
+                                        </Button>
+                                      )}
+                                    </div>
+                                    <div className="flex flex-wrap items-center justify-between gap-2">
+                                      <p className="flex-1 text-center text-xs text-secondary-content">
+                                        {is1v1Match
+                                          ? "Both players are timed together — no checkboxes needed for 1v1."
+                                          : selectedParticipants.length < 2
+                                            ? "Tap at least 2 player chips above to enable Start Frame."
+                                            : "Starts timers immediately for the selected lineup."}
+                                      </p>
+                                      {booking.latest_shared_play_change && (
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={savingSharedPlay || undoingSharedPlay || savingLoserPayOutcome}
+                                          onClick={handleUndoSharedPlayChange}
+                                          className="h-7 whitespace-nowrap border-white/15 px-2.5 text-[11px] text-secondary-content hover:text-white"
+                                          title={`Undo last ${booking.latest_shared_play_change.action_label.toLowerCase()} change`}
+                                        >
+                                          {undoingSharedPlay ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Undo2 className="mr-1 h-3 w-3" />}
+                                          Undo
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                ) : is1v1Match && p1 && p2 ? (
+                                  <div className="space-y-3.5 rounded-xl border border-[#27272a] bg-[var(--background)] p-3.5">
+                                    <p className="text-xs font-bold uppercase tracking-wide text-zinc-300">
+                                      When frame ends, tap who won:
+                                    </p>
+                                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                                      {[p1, p2].map((winner) => {
+                                        const loser = winner.id === p1.id ? p2 : p1;
+                                        return (
+                                          <button
+                                            key={winner.id}
+                                            type="button"
+                                            disabled={savingLoserPayOutcome || savingSharedPlay}
+                                            onClick={() => void handleQuickLoserPayWinner([winner.id], autoRematchLoserPays)}
+                                            className="group flex items-center justify-between rounded-xl border border-emerald-500/35 bg-emerald-500/10 p-3.5 text-left transition-all hover:border-emerald-400 hover:bg-emerald-500/20 disabled:cursor-not-allowed disabled:opacity-50"
+                                          >
+                                            <div className="min-w-0 pr-2">
+                                              <p className="truncate text-sm font-black text-white">{winner.name} Won</p>
+                                              <p className="mt-0.5 truncate text-xs text-zinc-300">
+                                                {loser.name} pays ₹{activeSharedPlayFrameAmount.toFixed(2)}
+                                              </p>
+                                            </div>
+                                            <span className="shrink-0 rounded-lg bg-emerald-500/20 px-2.5 py-1 text-xs font-black text-emerald-300 transition-colors group-hover:bg-emerald-400 group-hover:text-black">
+                                              {savingLoserPayOutcome ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : "Select"}
+                                            </span>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#27272a] pt-2.5 text-xs">
+                                      <label className="inline-flex cursor-pointer items-center gap-2 text-zinc-300">
+                                        <input
+                                          type="checkbox"
+                                          checked={autoRematchLoserPays}
+                                          disabled={savingLoserPayOutcome || savingSharedPlay}
+                                          onChange={(event) => setAutoRematchLoserPays(event.target.checked)}
+                                          className="h-4 w-4 rounded accent-amber-400"
+                                        />
+                                        Start next frame automatically after picking winner
+                                      </label>
+                                      <div className="flex items-center gap-2">
+                                        <Button
+                                          type="button"
+                                          size="sm"
+                                          variant="outline"
+                                          disabled={savingSharedPlay || savingLoserPayOutcome}
+                                          onClick={openSitOutAllDialog}
+                                          className="h-8 rounded-lg border-amber-500/40 px-3 text-xs font-semibold text-amber-300 hover:bg-amber-500/10"
+                                        >
+                                          <Pause className="mr-1 h-3 w-3" />
+                                          Finish frame first
+                                        </Button>
+                                        {booking.latest_shared_play_change && (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={savingSharedPlay || undoingSharedPlay || savingLoserPayOutcome}
+                                            onClick={handleUndoSharedPlayChange}
+                                            className="h-8 whitespace-nowrap border-white/15 px-2.5 text-xs text-secondary-content hover:text-white"
+                                            title={`Undo last ${booking.latest_shared_play_change.action_label.toLowerCase()} change`}
+                                          >
+                                            {undoingSharedPlay ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Undo2 className="mr-1 h-3 w-3" />}
+                                            Undo
+                                          </Button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  </div>
+                                ) : (
+                                  <div className="space-y-3 rounded-xl border border-[#27272a] bg-[var(--background)] p-3.5">
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <Button
+                                        type="button"
+                                        disabled={savingSharedPlay || savingLoserPayOutcome || activePlayers.length < 2}
+                                        onClick={() => void handleFinishAndOpenWinnerPicker()}
+                                        className="flex h-auto flex-1 items-center justify-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-black uppercase tracking-wide text-black shadow-[0_0_20px_rgba(245,184,0,0.18)] hover:bg-primary-hover"
+                                      >
+                                        <Trophy className="h-4 w-4" />
+                                        Finish Frame &amp; Pick Winner(s)
+                                      </Button>
+                                      <Button
+                                        type="button"
+                                        variant="outline"
+                                        disabled={savingSharedPlay || savingLoserPayOutcome}
+                                        onClick={openSitOutAllDialog}
+                                        className="h-11 border-amber-500/40 px-4 text-xs font-bold text-amber-300 hover:bg-amber-500/10"
+                                      >
+                                        <Pause className="mr-1.5 h-3.5 w-3.5" />
+                                        Stop frame first
+                                      </Button>
+                                      {booking.latest_shared_play_change && (
+                                        <Button
+                                          type="button"
+                                          variant="outline"
+                                          disabled={savingSharedPlay || undoingSharedPlay || savingLoserPayOutcome}
+                                          onClick={handleUndoSharedPlayChange}
+                                          className="h-11 border-white/15 px-3 text-xs text-secondary-content hover:text-white"
+                                        >
+                                          {undoingSharedPlay ? <Loader2 className="mr-1 h-3.5 w-3.5 animate-spin" /> : <Undo2 className="mr-1 h-3.5 w-3.5" />}
+                                          Undo
+                                        </Button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
+                            {/* Player Scoreboard Cards (all >= 2 players, active OR completed) */}
+                            {participants.length >= 2 && (
+                              <div className={`grid grid-cols-1 gap-3 ${participants.length === 2 ? "sm:grid-cols-2" : "sm:grid-cols-2 lg:grid-cols-3"}`}>
+                                {participants.map((participant, playerIdx) => {
+                                  const stats = participantFrameStats.get(participant.id) || { won: 0, lost: 0, played: 0 };
+                                  const isActive = activePlayers.some((active) => active.toLowerCase() === participant.name.toLowerCase());
+                                  const isBookedPlayer = participant.name.trim().toLowerCase() === (booking.customer_name || "Player 1").trim().toLowerCase();
+                                  const playedMinutes = Math.floor(
+                                    (participant.shared_play_periods || []).reduce((total: number, period) => {
+                                      const startedAt = new Date(period.started_at).getTime();
+                                      const endedAt = period.ended_at ? new Date(period.ended_at).getTime() : sharedPlayNow.getTime();
+                                      return total + Math.max(0, endedAt - startedAt);
+                                    }, 0) / 60_000
+                                  );
+                                  const participantPlayAmount = Number(
+                                    booking.status === "completed"
+                                      ? participant.billed_amount
+                                      : sharedParticipantShares.get(participant.id) || 0
+                                  );
+                                  const participantFoodAmount = (booking.booking_food_items || []).reduce(
+                                    (total: number, item: any) => total + (item.participant_id === participant.id ? Number(item.line_total || 0) : 0),
+                                    0
+                                  );
+                                  const participantAccessoriesAmount = (booking.booking_accessory_items || []).reduce(
+                                    (total: number, item: any) => total + (item.participant_id === participant.id ? Number(item.line_total || 0) : 0),
+                                    0
+                                  );
+                                  const hasFinalCharge = booking.status === "completed" || Boolean(participant.checked_out_at);
+                                  const totalDue = hasFinalCharge
+                                    ? getSharedPlayParticipantChargeAmount({
+                                        chargeAmount: participant.charge_amount,
+                                        billedAmount: participant.billed_amount,
+                                        foodAmount: participantFoodAmount,
+                                        accessoriesAmount: participantAccessoriesAmount,
+                                        manualDiscountAmount: participant.manual_discount_amount,
+                                        settledAmount: participant.settled_amount,
+                                      })
+                                    : roundToTwo(participantPlayAmount + participantFoodAmount + participantAccessoriesAmount);
+                                  const paidAmount = Number(participant.settled_amount || 0);
+                                  const balanceDue = roundToTwo(Math.max(0, totalDue - paidAmount));
+
+                                  return (
+                                    <div
+                                      key={participant.id}
+                                      className={`flex flex-col justify-between gap-3 rounded-xl border p-4 ${
+                                        isActive
+                                          ? "border-emerald-500/40 bg-[var(--surface)]"
+                                          : "border-[#27272a] bg-[var(--surface)]"
+                                      }`}
+                                    >
+                                      <div className="flex items-start justify-between gap-3">
+                                        <div className="min-w-0">
+                                          <div className="flex items-center gap-2.5">
+                                            <span
+                                              className={`grid h-9 w-9 shrink-0 place-items-center overflow-hidden rounded-full text-sm font-black text-white ${
+                                                avatarColors[playerIdx % avatarColors.length]
+                                              }`}
+                                            >
+                                              {participant.customer?.photo_url ? (
+                                                <img
+                                                  src={participant.customer.photo_url}
+                                                  alt={participant.name}
+                                                  className="h-full w-full object-cover"
+                                                />
+                                              ) : (
+                                                participant.name.trim().charAt(0).toUpperCase() || "P"
+                                              )}
+                                            </span>
+                                            <div className="min-w-0">
+                                              <p className="truncate text-sm font-bold text-white">
+                                                {participant.name}{" "}
+                                                {isBookedPlayer && <span className="text-xs font-normal text-primary">(Owner)</span>}
+                                              </p>
+                                              <div className="mt-1 flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                                                <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-emerald-300">
+                                                  {stats.won} Won
+                                                </span>
+                                                <span className="rounded-full bg-amber-500/15 px-2 py-0.5 text-amber-300">
+                                                  {stats.lost} Lost
+                                                </span>
+                                              </div>
+                                            </div>
+                                          </div>
+                                          {canLinkSharedPlayParticipantCustomer({
+                                            bookingStatus: booking.status,
+                                            customerId: participant.customer_id,
+                                          }) && (
+                                            <ParticipantCustomerLinkControl
+                                              participantName={participant.name}
+                                              customers={sharedPlayCustomers}
+                                              excludedCustomerIds={participants
+                                                .filter((row) => row.id !== participant.id && Boolean(row.customer_id))
+                                                .map((row) => row.customer_id as string)}
+                                              selectedCustomerId={participantCustomerDrafts[participant.id] || ""}
+                                              onSelectCustomerId={(customerId) =>
+                                                setParticipantCustomerDrafts((current) => ({
+                                                  ...current,
+                                                  [participant.id]: customerId,
+                                                }))
+                                              }
+                                              onLink={() => void handleLinkParticipantCustomer(participant.id, participant.name)}
+                                              loadingCustomers={loadingSharedPlayCustomers}
+                                              isLinking={linkingParticipantCustomer === participant.id}
+                                              className="mt-2 flex w-full flex-wrap items-center gap-2"
+                                            />
+                                          )}
+                                        </div>
+
+                                        <div className="shrink-0 text-right">
+                                          <p className="text-[11px] text-secondary-content">
+                                            {hasFinalCharge ? "Total bill" : "To pay"}
+                                          </p>
+                                          <div className="flex items-center justify-end gap-1">
+                                            <p className="text-lg font-black tabular-nums text-primary">
+                                              ₹{totalDue.toFixed(2)}
+                                            </p>
+                                            <Popover>
+                                              <PopoverTrigger asChild>
+                                                <button
+                                                  type="button"
+                                                  onClick={(event) => event.stopPropagation()}
+                                                  className="rounded-full p-0.5 text-secondary-content hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                                  aria-label={`View amount breakdown for ${participant.name}`}
+                                                  title="View amount breakdown"
+                                                >
+                                                  <Info className="h-3.5 w-3.5" />
+                                                </button>
+                                              </PopoverTrigger>
+                                              <PopoverContent onClick={(event) => event.stopPropagation()} align="end" className="w-64 border-[#3f3f46] bg-[var(--surface)]">
+                                                <p className="mb-3 text-sm font-bold text-white">{participant.name} · Amount breakdown</p>
+                                                <div className="space-y-2 text-sm">
+                                                  <div className="flex justify-between gap-4"><span className="text-secondary-content">Play time</span><span className="font-semibold">₹{participantPlayAmount.toFixed(2)}</span></div>
+                                                  <div className="flex justify-between gap-4"><span className="text-secondary-content">Food &amp; beverages</span><span className="font-semibold">₹{participantFoodAmount.toFixed(2)}</span></div>
+                                                  {participantAccessoriesAmount > 0 && (
+                                                    <div className="flex justify-between gap-4"><span className="text-secondary-content">Accessories</span><span className="font-semibold">₹{participantAccessoriesAmount.toFixed(2)}</span></div>
+                                                  )}
+                                                  <div className="flex justify-between gap-4 border-t border-[#3f3f46] pt-2"><span className="font-semibold text-white">Total</span><span className="font-black text-primary">₹{totalDue.toFixed(2)}</span></div>
+                                                </div>
+                                              </PopoverContent>
+                                            </Popover>
+                                          </div>
+                                        </div>
+                                      </div>
+
+                                      <div className="flex items-center justify-between gap-2 border-t border-[#27272a] pt-2.5 text-xs">
+                                        <span className="text-secondary-content">
+                                          {booking.status === "completed"
+                                            ? `Paid ₹${paidAmount.toFixed(2)}`
+                                            : `Table + Food${playedMinutes > 0 ? ` · ${formatPlayedDuration(playedMinutes)}` : ""}`}
+                                        </span>
+                                        {booking.status === "checked_in" && !participant.checked_out_at ? (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={participantCheckoutLoading || isActive || hasUnresolvedLoserFrames}
+                                            title={
+                                              isActive
+                                                ? "Finish the active frame before checking out"
+                                                : hasUnresolvedLoserFrames
+                                                  ? "Select winner(s) for every finished frame before checkout"
+                                                  : undefined
+                                            }
+                                            onClick={() => void handleOpenParticipantCheckout(participant.id)}
+                                            className="h-8 rounded-lg border-[#3f3f46] bg-[var(--background)] px-3 text-xs font-semibold text-zinc-200 hover:border-primary hover:bg-primary/5 hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                                          >
+                                            {participantCheckoutLoading ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : null}
+                                            Check out {participant.name}
+                                          </Button>
+                                        ) : participant.checked_out_at ? (
+                                          <span className={`rounded-full border px-2.5 py-0.5 text-[10px] font-bold ${
+                                            balanceDue > 0
+                                              ? "border-amber-500/40 text-amber-300"
+                                              : "border-emerald-500/40 text-emerald-300"
+                                          }`}>
+                                            {balanceDue > 0 ? `Due ₹${balanceDue.toFixed(2)}` : "Paid"}
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            )}
+
+                            {/* Completed Frames Card */}
+                            {participants.length >= 2 && (
+                              <div className="space-y-2.5 rounded-xl border border-[#27272a] bg-[var(--surface)] p-4">
+                                <div className="flex items-center justify-between">
+                                  <h4 className="text-xs font-black uppercase tracking-wider text-secondary-content">Completed Frames</h4>
+                                  <span className="text-xs text-secondary-content">
+                                    {completedFrames.length} {completedFrames.length === 1 ? "frame" : "frames"}
+                                  </span>
+                                </div>
+                                {completedFrames.length === 0 ? (
+                                  <p className="rounded-lg border border-dashed border-[#27272a] px-3 py-4 text-center text-xs text-secondary-content">
+                                    No frames finished yet. Click <span className="font-semibold text-white">Start Frame 1</span> above to begin.
+                                  </p>
+                                ) : (
+                                  <div className="space-y-2">
+                                    {completedFrames.map(({ session, amount }, frameIndex) => {
+                                      const durationMinutes = Math.max(1, Math.floor((session.endedAt - session.startedAt) / 60_000));
+                                      const winnerName = (session.winnerIds || [])
+                                        .map((id) => participants.find((row) => row.id === id)?.name)
+                                        .filter(Boolean)
+                                        .join(", ");
+                                      const loserName = (session.loserIds || [])
+                                        .map((id) => participants.find((row) => row.id === id)?.name)
+                                        .filter(Boolean)
+                                        .join(", ");
+                                      const hasResult = Boolean(winnerName && loserName);
+                                      const hasCheckedOutPlayer = session.participantIds.some(
+                                        (id) => participants.find((row) => row.id === id)?.checked_out_at
+                                      );
+                                      return (
+                                        <div
+                                          key={`${session.startedAt}-${session.endedAt}-${frameIndex}`}
+                                          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border px-3 py-2.5 text-xs ${
+                                            !hasResult ? "border-amber-500/40 bg-amber-500/5" : "border-[#27272a] bg-[var(--background)]"
+                                          }`}
+                                        >
+                                          <div className="flex flex-wrap items-center gap-2">
+                                            <span className="font-bold text-white">Frame {frameIndex + 1}</span>
+                                            <span className="text-secondary-content">{formatPlayedDuration(durationMinutes)}</span>
+                                            <span className="font-bold tabular-nums text-primary">₹{amount.toFixed(2)}</span>
+                                            {hasResult ? (
+                                              <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 font-semibold text-emerald-300">
+                                                {winnerName} won · {loserName} pay{session.loserIds?.length === 1 ? "s" : ""}
+                                              </span>
+                                            ) : (
+                                              <span className="rounded-full bg-amber-500/15 px-2.5 py-0.5 font-semibold text-amber-300">
+                                                Winner needed
+                                              </span>
+                                            )}
+                                          </div>
+                                          {session.participantIds.length >= 2 && booking.status === "checked_in" && (
+                                            <button
+                                              type="button"
+                                              disabled={savingFrameResult || savingLoserPayOutcome || hasCheckedOutPlayer}
+                                              onClick={() =>
+                                                void (hasResult && session.participantIds.length === 2
+                                                  ? handleFlip1v1FrameWinner(session)
+                                                  : openFrameResult(session))
+                                              }
+                                              className="rounded-md border border-[#3f3f46] bg-[var(--surface)] px-2.5 py-1 font-semibold text-zinc-200 transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+                                            >
+                                              {hasResult ? (session.participantIds.length === 2 ? "Change winner" : "Edit winners") : "Pick winner"}
+                                            </button>
+                                          )}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })() : (
+                      <>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h4 className="text-sm font-semibold text-secondary-content" title="Select players to manage their current frame">
+                          Player roster
+                          <span className="ml-1 text-xs font-medium text-secondary-content">
+                            ({sharedRoster.length} {sharedRoster.length === 1 ? "player" : "players"})
+                          </span>
+                        </h4>
                       </div>
-                      <p className="text-xs font-bold text-primary">
-                        Currently playing: {activePlayers.length} / {sharedRoster.length} participants · Board rate ₹{(Number(deviceSlot?.hourly_rate || 0) + Math.max(0, activePlayers.length - Number(deviceSlot?.included_players || 1)) * Number(deviceSlot?.extra_player_charge || 0)).toLocaleString("en-IN")}/hour
-                      </p>
-                      {activePlayers.length === 0 && booking.status === "checked_in" && (
-                        <p className="text-xs font-semibold text-amber-300">Everyone is sitting out. Player timers are paused until someone sits in.</p>
-                      )}
-                      {booking.status === "checked_in" && (booking.shared_play_participants || []).filter((participant: any) => !participant.checked_out_at).length > 1 && (
-                        <p className="text-xs font-semibold text-secondary-content">Sit players out before using their individual checkout. Use “Sit out all &amp; Check out” below to review everyone’s play and assigned food together.</p>
-                      )}
-                      <div className="space-y-2">
+                      <div className="overflow-x-auto rounded-md border border-[#27272a]">
+
+                        <table className="w-full min-w-[680px] border-collapse text-left text-xs">
+                          <thead className="bg-[var(--surface)] text-secondary-content">
+                            <tr>
+                              <th className="px-3 py-2 font-semibold">
+                                {booking.status === "checked_in" && (
+                                  <label className="inline-flex cursor-pointer items-center gap-1.5 whitespace-nowrap">
+                                    <input
+                                      type="checkbox"
+                                      aria-label="Select all participants"
+                                      checked={allSelectableParticipantsSelected}
+                                      disabled={savingSharedPlay || selectableSharedRoster.length === 0}
+                                      onChange={(event) => setSelectedParticipants((current) => {
+                                        const selectableNames = new Set(
+                                          selectableSharedRoster.map((name) => name.toLowerCase())
+                                        );
+                                        const remaining = current.filter(
+                                          (name) => !selectableNames.has(name.toLowerCase())
+                                        );
+                                        return event.target.checked
+                                          ? [...remaining, ...selectableSharedRoster]
+                                          : remaining;
+                                      })}
+                                      className="h-4 w-4 rounded accent-emerald-500"
+                                    />
+                                    Select all
+                                  </label>
+                                )}
+                              </th>
+                              <th className="px-3 py-2 font-semibold">Player</th>
+                              <th className="w-24 px-3 py-2 font-semibold">Duration</th>
+                              <th className="w-36 px-3 py-2 font-semibold">Amount</th>
+                              <th className="w-28 px-3 py-2 font-semibold">Status</th>
+                              <th className="w-28 px-3 py-2 font-semibold">Action</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-[#27272a]">
                         {sharedRoster.map((name) => {
                           const participant: SharedPlayParticipant | undefined = booking.shared_play_participants?.find(
                             (row: SharedPlayParticipant) => row.name.toLowerCase() === name.toLowerCase()
@@ -2207,15 +3991,22 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           // before then it can be its database default (0), which must
                           // not hide the live play and food estimate shown above.
                           const hasFinalCharge = booking.status === "completed" || Boolean(participant?.checked_out_at);
-                          const participantChargeAmount = hasFinalCharge && participant?.charge_amount != null
-                            ? Number(participant.charge_amount)
+                          const participantChargeAmount = hasFinalCharge
+                            ? getSharedPlayParticipantChargeAmount({
+                                chargeAmount: participant?.charge_amount,
+                                billedAmount: participant?.billed_amount,
+                                foodAmount: participantFoodAmount,
+                                accessoriesAmount: participantAccessoriesAmount,
+                                manualDiscountAmount: participant?.manual_discount_amount,
+                                settledAmount: participant?.settled_amount,
+                              })
                             : participantPlayAmount + participantFoodAmount + participantAccessoriesAmount;
                           const participantPaidAmount = Number(participant?.settled_amount || 0);
                           const participantBalanceDue = roundToTwo(Math.max(0, participantChargeAmount - participantPaidAmount));
                           return (
-                            <div key={name} className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2">
-                              <div className="flex min-w-0 items-center gap-3">
-                                {booking.status === "checked_in" && !participant?.checked_out_at && (
+                            <tr key={name} className="bg-[var(--background)] transition-colors hover:bg-[var(--surface)]">
+                              <td className="px-3 py-2 align-middle">
+                                {booking.status === "checked_in" && !participant?.checked_out_at ? (
                                   <input
                                     type="checkbox"
                                     aria-label={`Select ${name}`}
@@ -2226,163 +4017,419 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                         ? [...current, name]
                                         : current.filter((selected) => selected.toLowerCase() !== name.toLowerCase())
                                     )}
-                                    className="h-4 w-4 shrink-0 accent-emerald-500"
+                                    className="h-4 w-4 accent-emerald-500"
+                                  />
+                                ) : null}
+                              </td>
+                              <td className="min-w-40 px-3 py-2 align-middle">
+                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                  {participant?.customer?.photo_url && (
+                                    <span className="h-6 w-6 shrink-0 overflow-hidden rounded-full border border-zinc-700 bg-zinc-900">
+                                      <img
+                                        src={participant.customer.photo_url}
+                                        alt={name}
+                                        className="h-full w-full object-cover"
+                                      />
+                                    </span>
+                                  )}
+                                  <span className="font-semibold text-white">{name}</span>
+                                  {isBookedPlayer && <span className="rounded-full bg-primary/10 px-1.5 py-0.5 text-[10px] font-bold text-primary">(Primary)</span>}
+                                  {isLoserPaysMode && participant?.id && (() => {
+                                    const stats = participantFrameStats.get(participant.id);
+                                    if (!stats || (stats.won === 0 && stats.lost === 0)) return null;
+                                    return (
+                                      <span className="rounded-full border border-zinc-700 bg-zinc-900/70 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-secondary-content">
+                                        {stats.won}W · {stats.lost}L
+                                      </span>
+                                    );
+                                  })()}
+                                </div>
+                                {canLinkSharedPlayParticipantCustomer({
+                                  bookingStatus: booking.status,
+                                  customerId: participant?.customer_id,
+                                }) && participant?.id && (
+                                  <ParticipantCustomerLinkControl
+                                    participantName={name}
+                                    customers={sharedPlayCustomers}
+                                    excludedCustomerIds={(booking.shared_play_participants || [])
+                                      .filter((row: SharedPlayParticipant) => row.id !== participant.id && Boolean(row.customer_id))
+                                      .map((row: SharedPlayParticipant) => row.customer_id as string)}
+                                    selectedCustomerId={participantCustomerDrafts[participant.id] || ""}
+                                    onSelectCustomerId={(customerId) =>
+                                      setParticipantCustomerDrafts((current) => ({
+                                        ...current,
+                                        [participant.id]: customerId,
+                                      }))
+                                    }
+                                    onLink={() => void handleLinkParticipantCustomer(participant.id, name)}
+                                    loadingCustomers={loadingSharedPlayCustomers}
+                                    isLinking={linkingParticipantCustomer === participant.id}
+                                    className="mt-1 flex w-full flex-wrap items-center gap-2"
                                   />
                                 )}
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2">
-                                    <span className="truncate text-sm font-semibold text-white">{name}</span>
-                                    {isBookedPlayer && <span className="shrink-0 text-[10px] font-bold uppercase text-primary">Booked</span>}
-                                  </div>
-                                  <span className="text-[11px] text-secondary-content">
-                                    {playedMinutes} min played
-                                    {activePeriod && ` · Since ${formatDateForDisplay(arenaDate(new Date(activePeriod.started_at)))} ${formatClockTime12h(activePeriod.started_at)}`}
+                              </td>
+                              <td
+                                className="whitespace-nowrap px-3 py-2 align-middle text-secondary-content"
+                                title={`${playedMinutes} min played${activePeriod ? ` · Since ${formatDateForDisplay(arenaDate(new Date(activePeriod.started_at)))} ${formatClockTime12h(activePeriod.started_at)}` : ""}${participant?.customer ? ` · Customer: ${participant.customer.name}${participant.customer.phone ? ` · ${participant.customer.phone}` : ""}` : ""}`}
+                              >
+                                {playedMinutes > 0 ? formatPlayedDuration(playedMinutes) : "—"}
+                              </td>
+                              <td className="px-3 py-2 align-middle">
+                                <div className="flex items-center gap-1">
+                                  <span className="whitespace-nowrap font-bold text-primary">
+                                    ₹{Number(
+                                      booking.status === "completed"
+                                        ? participantChargeAmount
+                                        : participant
+                                          ? sharedParticipantShares.get(participant.id) || 0
+                                          : 0
+                                    ).toFixed(2)}
                                   </span>
-                                  {booking.status === "completed" && participant?.checked_out_at && (
-                                    <span className="block text-[11px] text-secondary-content">
-                                      Paid ₹{participantPaidAmount.toFixed(2)} · Due ₹{participantBalanceDue.toFixed(2)}
-                                    </span>
-                                  )}
-                                  {participant?.customer_id && (
-                                    <span className="block text-[11px] font-semibold text-emerald-300">
-                                      Customer: {participant.customer?.name || "Linked profile"}
-                                      {participant.customer?.phone ? ` · ${participant.customer.phone}` : ""}
-                                    </span>
-                                  )}
+                                  <Popover>
+                                    <PopoverTrigger asChild>
+                                      <button
+                                        type="button"
+                                        onClick={(event) => event.stopPropagation()}
+                                        className="rounded-full p-1 text-secondary-content hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                                        aria-label={`View amount breakdown for ${name}`}
+                                        title="View amount breakdown"
+                                      >
+                                        <Info className="h-4 w-4" />
+                                      </button>
+                                    </PopoverTrigger>
+                                    <PopoverContent onClick={(event) => event.stopPropagation()} align="end" className="w-64 border-[#3f3f46] bg-[var(--surface)]">
+                                      <p className="mb-3 text-sm font-bold text-white">{name} · Amount breakdown</p>
+                                      <div className="space-y-2 text-sm">
+                                        <div className="flex justify-between gap-4"><span className="text-secondary-content">Play time</span><span className="font-semibold">&#8377;{participantPlayAmount.toFixed(2)}</span></div>
+                                        <div className="flex justify-between gap-4"><span className="text-secondary-content">Food &amp; beverages</span><span className="font-semibold">&#8377;{participantFoodAmount.toFixed(2)}</span></div>
+                                        {participantAccessoriesAmount > 0 && (
+                                          <div className="flex justify-between gap-4"><span className="text-secondary-content">Accessories</span><span className="font-semibold">&#8377;{participantAccessoriesAmount.toFixed(2)}</span></div>
+                                        )}
+                                        <div className="flex justify-between gap-4 border-t border-[#3f3f46] pt-2"><span className="font-semibold text-white">Total</span><span className="font-black text-primary">&#8377;{participantChargeAmount.toFixed(2)}</span></div>
+                                      </div>
+                                    </PopoverContent>
+                                  </Popover>
                                 </div>
+                                {booking.status === "completed" && participant?.checked_out_at && (
+                                  <p className="mt-0.5 whitespace-nowrap text-[10px] text-secondary-content">
+                                    Paid ₹{participantPaidAmount.toFixed(2)} · Due ₹{participantBalanceDue.toFixed(2)}
+                                  </p>
+                                )}
+                              </td>
+                              <td className="px-3 py-2 align-middle">
+                                {booking.status === "checked_in" ? (
+                                  <span className={`inline-flex whitespace-nowrap items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold ${
+                                    participant?.checked_out_at
+                                      ? "border-amber-500/40 text-amber-300"
+                                      : isActive
+                                        ? "border-emerald-500/40 text-emerald-300"
+                                        : "border-zinc-700 text-secondary-content"
+                                  }`}>
+                                    {isActive && !participant?.checked_out_at && <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />}
+                                    {participant?.checked_out_at ? "Checked out" : isActive ? "Playing" : "Sit out"}
+                                  </span>
+                                ) : booking.status === "completed" && participant?.checked_out_at ? (
+                                  <span className={`inline-flex whitespace-nowrap rounded-full border px-2 py-1 text-[10px] font-bold ${
+                                    participantBalanceDue > 0
+                                      ? "border-amber-500/40 text-amber-300"
+                                      : "border-emerald-500/40 text-emerald-300"
+                                  }`}>
+                                    {participantBalanceDue > 0 ? "Due" : "Paid"}
+                                  </span>
+                                ) : null}
+                              </td>
+                              <td className="px-3 py-2 align-middle">
+                                {booking.status === "checked_in" &&
+                                  participant?.id &&
+                                  !participant?.checked_out_at ? (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={participantCheckoutLoading || isActive || hasUnresolvedLoserFrames}
+                                    title={
+                                      isActive
+                                        ? "Sit this participant out before checkout"
+                                        : hasUnresolvedLoserFrames
+                                          ? "Select winner(s) for every finished frame before checkout"
+                                          : undefined
+                                    }
+                                    onClick={() => void handleOpenParticipantCheckout(participant.id)}
+                                    className="h-8 whitespace-nowrap border-amber-500/50 px-2 text-[10px] text-amber-300 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-40"
+                                  >
+                                    {participantCheckoutLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <LogOut className="mr-1 h-3 w-3" />}
+                                    Check out
+                                  </Button>
+                                ) : null}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                          </tbody>
+                        </table>
+                      </div>
+                      <div className="space-y-3 border-t border-[#27272a] pt-3">
+                        <div className="space-y-3">
+                          {booking.status === "checked_in" && (
+                            <div className="space-y-3">
+                              <div className="flex items-center justify-between gap-3">
+                                <p className="text-xs leading-relaxed text-secondary-content">
+                                  {isLoserPaysMode
+                                    ? "Select at least 2 players for this frame and start play."
+                                    : "Select players and choose when their play status changed."}
+                                </p>
+                                {selectedParticipants.length > 0 && (
+                                  <span className="shrink-0 rounded-full border border-white/10 px-2 py-1 text-[11px] font-medium text-secondary-content">
+                                    {selectedParticipants.length} selected
+                                  </span>
+                                )}
                               </div>
-                              <div className="flex shrink-0 items-center gap-3">
-                                <span className="text-xs font-bold text-primary">
-                                  ₹{Number(
-                                    booking.status === "completed"
-                                      ? participantChargeAmount
-                                      : participant
-                                        ? sharedParticipantShares.get(participant.id) || 0
-                                        : 0
-                                  ).toFixed(2)}
-                                </span>
-                                <Popover>
-                                  <PopoverTrigger asChild>
-                                    <button
-                                      type="button"
-                                      onClick={(event) => event.stopPropagation()}
-                                      className="rounded-full p-1 text-secondary-content hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
-                                      aria-label={`View amount breakdown for ${name}`}
-                                      title="View amount breakdown"
-                                    >
-                                      <Info className="h-4 w-4" />
-                                    </button>
-                                  </PopoverTrigger>
-                                  <PopoverContent onClick={(event) => event.stopPropagation()} align="end" className="w-64 bg-[var(--surface)] border-[#3f3f46]">
-                                    <p className="text-sm font-bold text-white mb-3">{name} · Amount breakdown</p>
-                                    <div className="space-y-2 text-sm">
-                                      <div className="flex justify-between gap-4"><span className="text-secondary-content">Play time</span><span className="font-semibold">&#8377;{participantPlayAmount.toFixed(2)}</span></div>
-                                      <div className="flex justify-between gap-4"><span className="text-secondary-content">Food &amp; beverages</span><span className="font-semibold">&#8377;{participantFoodAmount.toFixed(2)}</span></div>
-                                      {participantAccessoriesAmount > 0 && (
-                                        <div className="flex justify-between gap-4"><span className="text-secondary-content">Accessories</span><span className="font-semibold">&#8377;{participantAccessoriesAmount.toFixed(2)}</span></div>
-                                      )}
-                                      <div className="flex justify-between gap-4 border-t border-[#3f3f46] pt-2"><span className="text-white font-semibold">Total</span><span className="text-primary font-black">&#8377;{participantChargeAmount.toFixed(2)}</span></div>
-                                    </div>
-                                  </PopoverContent>
-                                </Popover>
-                              {booking.status === "checked_in" && (
-                                <span className={participant?.checked_out_at
-                                  ? "min-w-16 rounded border border-amber-500/40 px-2 py-1 text-center text-xs font-bold text-amber-300"
-                                  : isActive
-                                    ? "min-w-16 rounded border border-emerald-500/40 px-2 py-1 text-center text-xs font-bold text-emerald-300"
-                                    : "min-w-16 rounded border border-zinc-700 px-2 py-1 text-center text-xs font-bold text-secondary-content"}>
-                                  {participant?.checked_out_at ? "Checked out" : isActive ? "Playing" : "Sit out"}
-                                </span>
-                              )}
-                              {booking.status === "checked_in" && participant?.id && !participant?.checked_out_at && (
+                              <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
                                 <Button
                                   type="button"
                                   size="sm"
-                                  variant="outline"
-                                  disabled={participantCheckoutLoading || isActive}
-                                  title={isActive ? "Sit this participant out before checkout" : undefined}
-                                  onClick={() => void handleOpenParticipantCheckout(participant.id)}
-                                  className="h-8 shrink-0 border-amber-500/50 px-2 text-xs text-amber-300 hover:bg-amber-500/10 disabled:cursor-not-allowed disabled:opacity-40"
-                                >
-                                  {participantCheckoutLoading ? <Loader2 className="h-3 w-3 animate-spin" /> : <LogOut className="mr-1 h-3 w-3" />}
-                                  Check out
-                                </Button>
-                              )}
-                              </div>
-                              {canLinkSharedPlayParticipantCustomer({
-                                bookingStatus: booking.status,
-                                customerId: participant?.customer_id,
-                              }) && participant?.id && (
-                                <ParticipantCustomerLinkControl
-                                  participantName={name}
-                                  customers={sharedPlayCustomers}
-                                  excludedCustomerIds={(booking.shared_play_participants || [])
-                                    .filter((row: SharedPlayParticipant) => row.id !== participant.id && Boolean(row.customer_id))
-                                    .map((row: SharedPlayParticipant) => row.customer_id as string)}
-                                  selectedCustomerId={participantCustomerDrafts[participant.id] || ""}
-                                  onSelectCustomerId={(customerId) =>
-                                    setParticipantCustomerDrafts((current) => ({
-                                      ...current,
-                                      [participant.id]: customerId,
-                                    }))
+                                  disabled={
+                                    savingSharedPlay ||
+                                    selectedParticipants.length === 0 ||
+                                    activePlayers.length > 0 ||
+                                    (isLoserPaysMode && selectedParticipants.length < 2)
                                   }
-                                  onLink={() => void handleLinkParticipantCustomer(participant.id, name)}
-                                  loadingCustomers={loadingSharedPlayCustomers}
-                                  isLinking={linkingParticipantCustomer === participant.id}
-                                  className={`flex w-full flex-wrap items-center gap-2 pt-1 ${booking.status === "checked_in" && !participant?.checked_out_at ? "pl-7" : ""}`}
-                                />
+                                  title={
+                                    activePlayers.length > 0
+                                      ? "Sit out all active players before starting the next frame"
+                                      : isLoserPaysMode && selectedParticipants.length < 2
+                                        ? "Select at least 2 players to start a Loser Pays frame"
+                                        : undefined
+                                  }
+                                  onClick={openSitInDialog}
+                                  className="w-full justify-center bg-emerald-600 text-white hover:bg-emerald-500"
+                                >
+                                  <Play className="mr-1 h-3 w-3" /> {isLoserPaysMode ? "Start Frame" : "Sit in"}
+                                </Button>
+                                {activePlayers.length > 0 && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={savingSharedPlay || savingLoserPayOutcome}
+                                    onClick={openSitOutAllDialog}
+                                    className="w-full justify-center border-amber-500/40 text-amber-300 hover:bg-amber-500/10"
+                                  >
+                                    <Pause className="mr-1 h-3 w-3" />
+                                    Sit out all
+                                  </Button>
+                                )}
+                                {isLoserPaysMode && activePlayers.length >= 2 && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    disabled={savingSharedPlay || savingLoserPayOutcome}
+                                    onClick={() => void handleFinishAndOpenWinnerPicker()}
+                                    className="w-full justify-center bg-primary font-bold text-black hover:bg-primary-hover"
+                                  >
+                                    <Trophy className="mr-1 h-3 w-3" />
+                                    Finish &amp; Pick Winner
+                                  </Button>
+                                )}
+                                {booking.latest_shared_play_change && (
+                                  <Button
+                                    type="button"
+                                    size="sm"
+                                    variant="outline"
+                                    disabled={savingSharedPlay || undoingSharedPlay}
+                                    onClick={handleUndoSharedPlayChange}
+                                    className={`w-full justify-center whitespace-nowrap border-white/15 text-secondary-content hover:text-white ${activePlayers.length > 0 ? "col-span-2 sm:col-span-1" : "col-span-1"}`}
+                                    title={`Undo last ${booking.latest_shared_play_change.action_label.toLowerCase()} change`}
+                                  >
+                                    {undoingSharedPlay ? <Loader2 className="mr-1 h-3 w-3 animate-spin" /> : <Undo2 className="mr-1 h-3 w-3" />}
+                                    Undo last change
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between gap-3 text-xs font-semibold text-secondary-content">
+                              <span>Play frames</span>
+                              <span className="font-medium text-secondary-content">
+                                {sharedPlaySessions.length} frame{sharedPlaySessions.length === 1 ? "" : "s"}
+                              </span>
+                            </div>
+                            {!isLoserPaysMode && (
+                              <p className="text-[11px] leading-relaxed text-secondary-content">
+                                To use Loser Pays, finish the frame with Sit out all, then record the result before checking out any player.
+                              </p>
+                            )}
+                            <div className="space-y-2 border-t border-[#27272a] pt-2">
+                              {sharedPlaySessions.length === 0 ? (
+                                <p className="py-2 text-xs text-secondary-content">No play sessions recorded yet.</p>
+                              ) : (
+                                sharedPlaySessions.map((session, index) => {
+                                  const names = session.participantIds.map((participantId) =>
+                                    booking.shared_play_participants?.find((participant: any) => participant.id === participantId)?.name || "Unknown player"
+                                  );
+                                  const durationMinutes = Math.floor((session.endedAt - session.startedAt) / 60_000);
+                                  const sessionAmount = sharedPlayCalculation?.sessions[index]?.amount;
+                                  const hasCheckedOutPlayer = session.participantIds.some((participantId) =>
+                                    booking.shared_play_participants?.find((participant: any) => participant.id === participantId)?.checked_out_at
+                                  );
+                                  const needsLoserPayResult = Boolean(
+                                    isLoserPaysMode &&
+                                    !session.active &&
+                                    session.participantIds.length >= 2 &&
+                                    (!session.loserIds || session.loserIds.length === 0)
+                                  );
+                                  return (
+                                    <div
+                                      key={`${session.startedAt}-${session.endedAt}-${index}`}
+                                      className={`grid grid-cols-1 gap-2 rounded-lg border bg-[var(--surface)] p-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center sm:gap-4 sm:p-3 ${
+                                        needsLoserPayResult ? "border-amber-500/45" : "border-[#303136]"
+                                      }`}
+                                    >
+                                      <div className="space-y-2 sm:hidden">
+                                        <div className="flex items-center justify-between gap-3">
+                                          <p className="min-w-0 text-xs font-medium tabular-nums text-secondary-content">
+                                            {formatClockTime12h(session.startedAt)} – {formatClockTime12h(session.endedAt)}
+                                          </p>
+                                          <div className="shrink-0 text-right">
+                                            <span className="text-sm font-bold tabular-nums text-primary">
+                                              {typeof sessionAmount === "number" ? `₹${sessionAmount.toFixed(2)}` : "—"}
+                                            </span>
+                                            <span className="ml-2 text-[11px] tabular-nums text-secondary-content">
+                                              {formatPlayedDuration(durationMinutes)}
+                                            </span>
+                                          </div>
+                                        </div>
+                                        <div className="flex flex-wrap gap-1.5">
+                                          {names.map((name, playerIndex) => (
+                                            <span key={`mobile-${session.participantIds[playerIndex]}-${playerIndex}`} className="rounded-md border border-[#303136] px-2 py-1 text-xs font-semibold text-white">
+                                              {name}
+                                            </span>
+                                          ))}
+                                        </div>
+                                        {session.loserIds && session.loserIds.length > 0 && (
+                                          <div className="space-y-1 border-t border-[#303136] pt-2 text-[11px] leading-relaxed">
+                                            <p>
+                                              <span className="font-semibold text-emerald-300">Winner{(session.winnerIds || []).length === 1 ? "" : "s"}: </span>
+                                              <span className="text-secondary-content">{(session.winnerIds || []).map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}</span>
+                                            </p>
+                                            <p>
+                                              <span className="font-semibold text-amber-200">Loser{session.loserIds.length === 1 ? "" : "s"}: </span>
+                                              <span className="text-secondary-content">{session.loserIds.map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}</span>
+                                            </p>
+                                          </div>
+                                        )}
+                                        {session.participantIds.length >= 2 && (
+                                          <div className="flex items-center justify-between gap-2 border-t border-[#303136] pt-2">
+                                            {needsLoserPayResult ? (
+                                              <span className="text-[11px] font-bold text-amber-300">Needs winner</span>
+                                            ) : <span />}
+                                            <Button
+                                              type="button"
+                                              size="sm"
+                                              variant="outline"
+                                              disabled={session.active || savingFrameResult || booking.status === "completed" || hasCheckedOutPlayer}
+                                              onClick={() => openFrameResult(session)}
+                                              className={`h-8 px-3 text-xs font-semibold ${
+                                                needsLoserPayResult
+                                                  ? "border-amber-400/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                                                  : "border-[#3f3f46] text-secondary-content hover:border-amber-500/50 hover:bg-amber-500/5 hover:text-amber-200"
+                                              }`}
+                                            >
+                                              {session.loserIds?.length ? "Edit result" : isLoserPaysMode ? "Pick winner" : "Set result"}
+                                            </Button>
+                                          </div>
+                                        )}
+                                      </div>
+                                      <div className="hidden min-w-0 flex-1 sm:block">
+                                        <div className="flex flex-wrap gap-1 sm:gap-1.5">
+                                          {names.map((name, playerIndex) => (
+                                            <span
+                                              key={`${session.participantIds[playerIndex]}-${playerIndex}`}
+                                              className="inline-flex max-w-full items-center rounded-md border border-[#303136] bg-[var(--surface)] px-1.5 py-0.5 text-[11px] font-semibold leading-tight text-white sm:px-2 sm:py-1 sm:text-xs"
+                                            >
+                                              <span className="truncate">{name}</span>
+                                            </span>
+                                          ))}
+                                          {needsLoserPayResult && (
+                                            <span className="inline-flex items-center rounded-full border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[10px] font-bold text-amber-300">
+                                              Needs winner
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="mt-1.5 text-xs tabular-nums text-secondary-content sm:mt-2">
+                                          {formatClockTime12h(session.startedAt)} – {formatClockTime12h(session.endedAt)}
+                                        </p>
+                                        {session.loserIds && session.loserIds.length > 0 && (
+                                          <p className="mt-1.5 text-[11px] leading-relaxed sm:mt-2">
+                                            <span className="font-semibold text-emerald-300">Winner: </span>
+                                            <span className="text-secondary-content">
+                                              {(session.winnerIds || []).map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}
+                                            </span>
+                                            <span className="mx-1 text-secondary-content">·</span>
+                                            <span className="font-semibold text-amber-200">Loser: </span>
+                                            <span className="text-secondary-content">
+                                              {session.loserIds.map((id) => booking.shared_play_participants?.find((participant: any) => participant.id === id)?.name || "Unknown").join(", ")}
+                                            </span>
+                                          </p>
+                                        )}
+                                      </div>
+                                      <div className="hidden flex-wrap items-center justify-between gap-2 sm:flex sm:justify-end sm:gap-3">
+                                        <span className="text-sm font-bold tabular-nums text-primary">
+                                          {typeof sessionAmount === "number" ? `₹${sessionAmount.toFixed(2)}` : "—"}
+                                        </span>
+                                        <span className="text-xs tabular-nums text-secondary-content">{formatPlayedDuration(durationMinutes)}</span>
+                                        {session.participantIds.length >= 2 && (
+                                          <Button
+                                            type="button"
+                                            size="sm"
+                                            variant="outline"
+                                            disabled={session.active || savingFrameResult || booking.status === "completed" || hasCheckedOutPlayer}
+                                            onClick={() => openFrameResult(session)}
+                                            className={`h-8 whitespace-nowrap px-2 text-[11px] font-semibold sm:px-2.5 sm:text-xs ${
+                                              needsLoserPayResult
+                                                ? "border-amber-400/60 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+                                                : "border-[#3f3f46] text-secondary-content hover:border-amber-500/50 hover:bg-amber-500/5 hover:text-amber-200"
+                                            }`}
+                                            title={session.active
+                                              ? "Sit out all players to finish this frame first"
+                                              : hasCheckedOutPlayer
+                                                ? "Frame results must be recorded before a player checks out"
+                                              : booking.status === "completed"
+                                                ? "Frame results must be recorded before player checkout"
+                                                : undefined}
+                                          >
+                                            {session.loserIds?.length ? "Edit winner" : isLoserPaysMode ? "Pick winner" : "Set frame result"}
+                                          </Button>
+                                        )}
+                                      </div>
+                                    </div>
+                                  );
+                                })
                               )}
                             </div>
-                          );
-                        })}
-                      </div>
-                      <details className="group rounded-md border border-[#27272a] bg-[var(--surface)]">
-                        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-sm font-semibold text-white [&::-webkit-details-marker]:hidden">
-                          <span>Play sessions</span>
-                          <span className="flex items-center gap-2 text-xs font-medium text-secondary-content">
-                            {sharedPlaySessions.length} interval{sharedPlaySessions.length === 1 ? "" : "s"}
-                            <ChevronDown className="h-4 w-4 transition-transform group-open:rotate-180" />
-                          </span>
-                        </summary>
-                        <div className="space-y-2 border-t border-[#27272a] p-3">
-                          {sharedPlaySessions.length === 0 ? (
-                            <p className="text-xs text-secondary-content">No play sessions recorded yet.</p>
-                          ) : (
-                            sharedPlaySessions.map((session, index) => {
-                              const names = session.participantIds.map((participantId) =>
-                                booking.shared_play_participants?.find((participant: any) => participant.id === participantId)?.name || "Unknown player"
-                              );
-                              const durationMinutes = Math.floor((session.endedAt - session.startedAt) / 60_000);
-                              const sessionAmount = sharedPlayCalculation?.sessions[index]?.amount;
-                              return (
-                                <div
-                                  key={`${session.startedAt}-${session.endedAt}-${index}`}
-                                  className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 rounded border border-[#27272a] px-3 py-2"
-                                >
-                                  <div>
-                                    <p className="text-sm font-semibold text-white">{names.join(" + ")}</p>
-                                    <p className="text-xs text-secondary-content">
-                                      {formatClockTime12h(session.startedAt)} – {formatClockTime12h(session.endedAt)}
-                                    </p>
-                                  </div>
-                                  <div className="flex shrink-0 flex-col items-end gap-0.5">
-                                    {typeof sessionAmount === "number" && (
-                                      <span className="text-xs font-bold text-primary">
-                                        ₹{sessionAmount.toFixed(2)}
-                                      </span>
-                                    )}
-                                    <span className="text-xs font-medium text-secondary-content">
-                                      {formatPlayedDuration(durationMinutes)}
-                                    </span>
-                                  </div>
-                                </div>
-                              );
-                            })
-                          )}
+                          </div>
                         </div>
-                      </details>
-                      {booking.status === "checked_in" && (
-                        <div className="flex flex-col gap-2 sm:flex-row">
+                      </div>
+                      </>
+                      )}
+                      {booking.status === "checked_in" && (() => {
+                        const trimmedSearch = customerSearchQuery.trim();
+                        const normalizedSearch = trimmedSearch.toLowerCase();
+                        const matchingCustomers = sharedPlayCustomers.filter((customer) => {
+                          const alreadyAdded = booking.shared_play_participants?.some(
+                            (participant: SharedPlayParticipant) => participant.customer_id === customer.id
+                          );
+                          if (alreadyAdded) return false;
+                          return (
+                            !normalizedSearch ||
+                            customer.name.toLowerCase().includes(normalizedSearch) ||
+                            customer.phone.toLowerCase().includes(normalizedSearch) ||
+                            customer.email?.toLowerCase().includes(normalizedSearch)
+                          );
+                        });
+                        return (
+                        <div className="flex flex-row items-center gap-2">
                           <Popover
                             open={customerPickerOpen}
                             onOpenChange={(open) => {
@@ -2396,20 +4443,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 variant="outline"
                                 disabled={loadingSharedPlayCustomers}
                                 aria-label="Search customers to add as a player"
-                                className="min-w-0 flex-1 justify-between border-[#3f3f46] bg-[var(--surface)] text-left text-white"
+                                className="min-w-0 flex-1 justify-between border-[#3f3f46] bg-[var(--surface)] px-3 text-left text-white"
                               >
-                                <span className="truncate">
+                                <span className="truncate text-secondary-content">
                                   {loadingSharedPlayCustomers
                                     ? "Loading customer profiles..."
-                                    : sharedPlayCustomers.find((customer) => customer.id === newParticipantCustomerId)?.name ||
-                                      "Search customer by name"}
+                                    : "Search customer by name or phone to add..."}
                                 </span>
                                 <Search className="ml-2 h-4 w-4 shrink-0 text-secondary-content" />
                               </Button>
                             </PopoverTrigger>
                             <PopoverContent
                               align="start"
-                              className="w-[min(22rem,calc(100vw-2rem))] border-[#3f3f46] bg-[var(--surface)] p-2 text-white"
+                              className="w-[min(24rem,calc(100vw-2rem))] border-[#3f3f46] bg-[var(--surface)] p-2 text-white"
                             >
                               <div className="relative">
                                 <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-secondary-content" />
@@ -2423,88 +4469,104 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 />
                               </div>
                               <div
-                                className="mt-2 max-h-[40vh] min-h-0 overflow-y-scroll overscroll-contain touch-pan-y"
+                                className="mt-2 max-h-[38vh] min-h-0 space-y-1 overflow-y-scroll overscroll-contain touch-pan-y"
                                 onWheel={(event) => event.stopPropagation()}
                                 onTouchMove={(event) => event.stopPropagation()}
                               >
-                                {sharedPlayCustomers
-                                  .filter((customer) => !booking.shared_play_participants?.some(
-                                    (participant: SharedPlayParticipant) => participant.customer_id === customer.id
-                                  ))
-                                  .filter((customer) => {
-                                    const query = customerSearchQuery.trim().toLowerCase();
-                                    return !query ||
-                                      customer.name.toLowerCase().includes(query) ||
-                                      customer.phone.toLowerCase().includes(query) ||
-                                      customer.email?.toLowerCase().includes(query);
-                                  })
-                                  .map((customer) => (
-                                    <button
+                                {matchingCustomers.map((customer) => {
+                                  const isAddingThis = addingParticipantCustomerId === customer.id;
+                                  return (
+                                    <div
                                       key={customer.id}
-                                      type="button"
-                                      onClick={() => {
-                                        setNewParticipantCustomerId(customer.id);
-                                        setCustomerPickerOpen(false);
-                                        setCustomerSearchQuery("");
-                                      }}
-                                      className="flex w-full flex-col rounded px-3 py-2 text-left hover:bg-zinc-800"
+                                      className="flex items-center gap-2.5 rounded-md px-2.5 py-2 hover:bg-zinc-800/80"
                                     >
-                                      <span className="text-sm font-semibold text-white">{customer.name}</span>
-                                      <span className="text-xs text-secondary-content">
-                                        {customer.phone}{customer.email ? ` · ${customer.email}` : ""}
+                                      <span className="grid h-8 w-8 shrink-0 place-items-center overflow-hidden rounded-full border border-zinc-700 bg-zinc-900 text-xs font-bold text-primary">
+                                        {customer.photo_url ? (
+                                          <img
+                                            src={customer.photo_url}
+                                            alt={customer.name}
+                                            className="h-full w-full object-cover"
+                                          />
+                                        ) : (
+                                          customer.name.trim().charAt(0).toUpperCase() || "?"
+                                        )}
                                       </span>
-                                    </button>
-                                  ))}
-                                {!loadingSharedPlayCustomers && sharedPlayCustomers.filter((customer) => {
-                                  const query = customerSearchQuery.trim().toLowerCase();
-                                  return !booking.shared_play_participants?.some(
-                                    (participant: SharedPlayParticipant) => participant.customer_id === customer.id
-                                  ) &&
-                                    (!query || customer.name.toLowerCase().includes(query) ||
-                                      customer.phone.toLowerCase().includes(query) ||
-                                      customer.email?.toLowerCase().includes(query));
-                                }).length === 0 && (
-                                  <p className="px-3 py-4 text-center text-xs text-secondary-content">
-                                    No matching unlinked customers. Use + to create a profile.
+                                      <div className="min-w-0 flex-1">
+                                        <p className="truncate text-sm font-semibold text-white">{customer.name}</p>
+                                        <p className="truncate text-xs text-secondary-content">
+                                          {customer.phone}{customer.email ? ` · ${customer.email}` : ""}
+                                        </p>
+                                      </div>
+                                      <Button
+                                        type="button"
+                                        size="sm"
+                                        disabled={savingSharedPlay || loadingSharedPlayCustomers}
+                                        onClick={() => void handleAddSharedParticipant(customer)}
+                                        aria-label={`Add ${customer.name} as player`}
+                                        className="h-7 shrink-0 bg-primary px-2.5 text-xs font-black text-black hover:bg-primary-hover"
+                                      >
+                                        {isAddingThis ? (
+                                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                        ) : (
+                                          <>
+                                            <Plus className="mr-1 h-3.5 w-3.5" />
+                                            Add
+                                          </>
+                                        )}
+                                      </Button>
+                                    </div>
+                                  );
+                                })}
+                                {!loadingSharedPlayCustomers && matchingCustomers.length === 0 && (
+                                  <p className="px-3 py-3 text-center text-xs text-secondary-content">
+                                    No matching customer found.
                                   </p>
                                 )}
                               </div>
+                              <div className="mt-2 border-t border-[#27272a] pt-2">
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={savingSharedPlay}
+                                  onClick={() => openCreatePlayerCustomerDialog(trimmedSearch)}
+                                  className="h-8 w-full justify-start gap-2 px-2.5 text-xs font-semibold text-primary hover:bg-primary/10 hover:text-primary"
+                                >
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  {trimmedSearch
+                                    ? `Create & add "${trimmedSearch}"`
+                                    : "Create new customer & add"}
+                                </Button>
+                              </div>
                             </PopoverContent>
                           </Popover>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="icon"
-                            aria-label="Add selected customer as player"
-                            title="Add selected customer as player"
-                            disabled={!newParticipantCustomerId || savingSharedPlay || loadingSharedPlayCustomers}
-                            onClick={() => void handleAddSharedParticipant()}
-                            className="border-[#3f3f46] text-white"
-                          >
-                            {savingSharedPlay ? <Loader2 className="h-4 w-4 animate-spin" /> : <UserPlus className="h-4 w-4" />}
-                          </Button>
                           <Dialog open={addPlayerCustomerOpen} onOpenChange={(open) => !creatingPlayerCustomer && setAddPlayerCustomerOpen(open)}>
                             <Button
                               type="button"
                               variant="outline"
-                              size="icon"
-                              aria-label="Create customer and add as player"
-                              title="Create customer and add as player"
-                              onClick={() => setAddPlayerCustomerOpen(true)}
-                              className="border-primary/40 text-primary"
+                              size="sm"
+                              aria-label="Create new customer and add as player"
+                              onClick={() => openCreatePlayerCustomerDialog(trimmedSearch)}
+                              className="shrink-0 border-[#3f3f46] px-2.5 text-white hover:bg-white/5 sm:px-3"
                             >
-                              <Plus className="h-4 w-4" />
+                              <UserPlus className="mr-1.5 h-4 w-4" />
+                              New customer
                             </Button>
                             <DialogContent className="max-w-md border-[#27272a] bg-[var(--background)] text-white">
                               <DialogHeader>
                                 <DialogTitle className="text-lg font-black uppercase">Add Player Customer</DialogTitle>
                               </DialogHeader>
-                              <form onSubmit={handleCreatePlayerCustomer} className="space-y-4">
+                              <form
+                                key={`${addPlayerCustomerOpen}-${newCustomerPrefill.name}-${newCustomerPrefill.phone}`}
+                                onSubmit={handleCreatePlayerCustomer}
+                                className="space-y-4"
+                              >
                                 <div className="space-y-2">
                                   <Label htmlFor="shared-player-customer-name">Name</Label>
                                   <Input
                                     id="shared-player-customer-name"
                                     name="name"
+                                    defaultValue={newCustomerPrefill.name}
                                     maxLength={100}
                                     required
                                     className="border-[#3f3f46] bg-[var(--surface)] text-white"
@@ -2517,6 +4579,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     name="phone"
                                     type="tel"
                                     inputMode="numeric"
+                                    defaultValue={newCustomerPrefill.phone}
                                     maxLength={15}
                                     required
                                     className="border-[#3f3f46] bg-[var(--surface)] text-white"
@@ -2544,9 +4607,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             </DialogContent>
                           </Dialog>
                         </div>
-                      )}
-                      {booking.status === "checked_in" && (
-                        <p className="text-right text-[11px] text-muted-content">Live split estimate, updates every 10 seconds</p>
+                        );
+                      })()}
+                      {booking.status === "checked_in" && variant === "page" && (
+                        <p className="text-right text-[10px] text-muted-content">Live estimates update every 10 seconds</p>
                       )}
                       {booking.status === "completed" && (
                         <div className="rounded-md bg-[var(--surface)] px-3 py-2 text-xs text-secondary-content">
@@ -2557,19 +4621,40 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   )}
                 </Card>
               )}
+                </div>
+              )}
+                </div>
 
-              {/* Food Items */}
-              <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
-                <div className="flex justify-between items-center border-b border-[#27272a] pb-3 mb-2">
-                  <h3 className="text-section-header flex items-center gap-2">
-                    <UtensilsCrossed className="h-5 w-5 text-primary" />
-                    Food & Beverage Orders
-                  </h3>
-                  {canEditBilling && (
+              <div className="space-y-2 xl:col-span-full">
+                <details className="group overflow-hidden rounded-xl border border-[#27272a] bg-[var(--background)]">
+                  <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-3 text-base font-semibold text-white">
+                  <ShoppingBag className="h-4 w-4 text-primary" />
+                  Add-Ons &amp; Orders
+                    <span className="ml-auto text-xs font-normal text-secondary-content">Food &amp; accessories</span>
+                    <ChevronDown className="h-4 w-4 shrink-0 text-secondary-content transition-transform group-open:rotate-180" />
+                  </summary>
+                  <div className="space-y-3 p-3 pt-0">
+              {foodEnabled && (
+              <Card className="relative space-y-2 overflow-hidden border-[#27272a] bg-[var(--background)] p-3">
+                <UtensilsCrossed className="pointer-events-none absolute -bottom-2 right-3 h-12 w-12 text-zinc-500/10" />
+                <div className="mb-1 flex items-center justify-between gap-2 border-b border-[#27272a] pb-2">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <UtensilsCrossed className="h-4 w-4 shrink-0 text-primary" />
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-white">Food &amp; Beverages</h3>
+                      {booking.booking_food_items && booking.booking_food_items.length > 0 && (
+                        <p className="text-[10px] text-secondary-content">
+                          {booking.booking_food_items.reduce((total: number, item: any) => total + Number(item.quantity || 0), 0)} items
+                          {" · "}₹{booking.booking_food_items.reduce((total: number, item: any) => total + Number(item.line_total || 0), 0).toFixed(2)}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                  {canAddItems && foodEnabled && (
                     <Button
                       onClick={openFoodPicker}
                       size="sm"
-                      className="bg-primary hover:bg-primary-hover text-black font-black uppercase text-xs h-9 px-4"
+                      className="h-8 bg-primary px-3 text-xs font-semibold text-black hover:bg-primary-hover"
                     >
                       <Plus className="h-4 w-4 mr-1" />
                       Add Food
@@ -2577,7 +4662,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   )}
                 </div>
                 {booking.booking_food_items && booking.booking_food_items.length > 0 ? (
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     {Object.entries<{ name: string; items: any[] }>(booking.booking_food_items.reduce((groups: Record<string, { name: string; items: any[] }>, item: any) => {
                       const participantName = item.participant_id && booking.shared_play_enabled ? booking.shared_play_participants?.find((participant: any) => participant.id === item.participant_id)?.name : null;
                       const name = participantName || booking.customer_name || "Customer";
@@ -2586,11 +4671,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     }, {} as Record<string, { name: string; items: any[] }>)).map(([customerKey, customerGroup]) => (
                       <section key={customerKey} className="space-y-2">
                         <div className="flex items-center justify-between rounded-md bg-[var(--background)] px-3 py-2 border border-[#27272a]"><p className="text-sm font-bold text-primary">{customerGroup.name}</p><p className="text-xs text-secondary-content">{customerGroup.items.reduce((sum, item) => sum + Number(item.quantity || 0), 0)} food item(s) &#8377;{customerGroup.items.reduce((sum, item) => sum + Number(item.line_total || 0), 0).toLocaleString("en-IN")}</p></div>
-                        <div className="space-y-3">{customerGroup.items.map((item: any) => (
-                      <div key={item.id} className="flex justify-between items-center p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg hover:border-primary/30 transition-colors">
-                        <div className="flex-1">
-                          <p className="text-lg font-bold text-white mb-1">{item.item_name}</p>
-                          <div className="flex items-center gap-2 text-sm-enhanced text-secondary-content">
+                        <div className="space-y-2">{customerGroup.items.map((item: any) => (
+                      <div key={item.id} className="flex items-center justify-between gap-2 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2 transition-colors hover:border-primary/30">
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate text-sm font-bold text-white" title={item.item_name}>{item.item_name}</p>
+                          <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-secondary-content">
                             {item.incrementable && canEditBilling ? (
                               <>
                                 {item.removable && (
@@ -2599,13 +4684,13 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                     variant="ghost"
                                     onClick={() => handleDecreaseFoodItem(item)}
                                     disabled={Boolean(updatingFoodItemId) || Number(item.quantity) <= 1}
-                                    className="h-7 w-7 p-0 text-secondary-content hover:text-white hover:bg-white/10 disabled:opacity-40"
+                                    className="h-6 w-6 p-0 text-secondary-content hover:text-white hover:bg-white/10 disabled:opacity-40"
                                     title={Number(item.quantity) <= 1 ? "Minimum quantity is 1" : `Decrease ${item.item_name} quantity`}
                                     aria-label={`Decrease ${item.item_name} quantity`}
                                   >
                                     {updatingFoodItemId === item.id
-                                      ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                      : <Minus className="h-3.5 w-3.5" />}
+                                      ? <Loader2 className="h-3 w-3 animate-spin" />
+                                      : <Minus className="h-3 w-3" />}
                                   </Button>
                                 )}
                                 <span className="min-w-4 text-center font-bold text-white">{item.quantity}</span>
@@ -2613,14 +4698,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                   size="sm"
                                   variant="ghost"
                                   onClick={() => handleIncreaseFoodItem(item)}
-                                  disabled={Boolean(updatingFoodItemId) || !item.menu_item_id}
-                                  className="h-7 w-7 p-0 text-primary hover:text-primary hover:bg-primary/10"
+                                  disabled={Boolean(updatingFoodItemId) || !item.menu_item_id || !foodEnabled}
+                                  className="h-6 w-6 p-0 text-primary hover:text-primary hover:bg-primary/10"
                                   title={`Increase ${item.item_name} quantity`}
                                   aria-label={`Increase ${item.item_name} quantity`}
                                 >
                                   {updatingFoodItemId === item.id
-                                    ? <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    : <Plus className="h-3.5 w-3.5" />}
+                                    ? <Loader2 className="h-3 w-3 animate-spin" />
+                                    : <Plus className="h-3 w-3" />}
                                 </Button>
                               </>
                             ) : (
@@ -2629,15 +4714,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             <span>× ₹{Number(item.unit_price).toLocaleString('en-IN')}</span>
                           </div>
                           {item.participant_id && booking.shared_play_enabled && (
-                            <p className="mt-1 text-xs font-semibold text-primary">
+                            <p className="mt-1 truncate text-[10px] font-semibold text-primary">
                               For {booking.shared_play_participants?.find((participant: any) => participant.id === item.participant_id)?.name || "participant"}
                             </p>
                           )}
                         </div>
-                        <div className="flex items-center gap-3">
+                        <div className="flex shrink-0 items-center gap-2">
                           <div className="text-right">
-                            <p className="text-xl font-black text-primary">₹{Number(item.line_total).toLocaleString('en-IN')}</p>
-                            <p className="text-min text-muted-content uppercase mt-1">{item.status}</p>
+                            <p className="text-sm font-bold text-primary">₹{Number(item.line_total).toLocaleString('en-IN')}</p>
+                            <p className={`mt-1 inline-flex rounded border px-1.5 py-0.5 text-[9px] font-semibold uppercase ${
+                              String(item.status).toLowerCase() === "paid"
+                                ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-300"
+                                : "border-amber-500/30 bg-amber-500/10 text-amber-300"
+                            }`}>{item.status}</p>
                           </div>
                           {/* Only unpaid food an admin added can be taken back off */}
                           {item.removable && canEditBilling && (
@@ -2647,10 +4736,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 variant="ghost"
                                 onClick={() => setFoodItemToRemove(item)}
                                 disabled={Boolean(updatingFoodItemId)}
-                                className="h-9 w-9 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                                className="h-8 w-8 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10"
                                 title={`Remove ${item.item_name}`}
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             </div>
                           )}
@@ -2662,22 +4751,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     ))}
                   </div>
                 ) : (
-                  <p className="text-sm-enhanced text-center py-6">No food items ordered yet</p>
+                  <div className="flex min-h-24 flex-col items-center justify-center gap-2 py-4 text-center text-xs text-secondary-content">
+                    <UtensilsCrossed className="h-5 w-5 text-zinc-500" />
+                    <p>No food items ordered yet</p>
+                  </div>
                 )}
               </Card>
+              )}
 
               {/* Snooker Accessories */}
-              <Card className="bg-[var(--background)] border-[#27272a] p-5 space-y-4">
-                <div className="flex justify-between items-center border-b border-[#27272a] pb-3 mb-2">
-                  <h3 className="text-section-header flex items-center gap-2">
-                    <ShoppingBag className="h-5 w-5 text-violet-400" />
+              {accessoriesEnabled && (
+              <Card className="relative space-y-2 overflow-hidden border-[#27272a] bg-[var(--background)] p-3">
+                <ShoppingBag className="pointer-events-none absolute -bottom-2 right-3 h-12 w-12 text-zinc-500/10" />
+                <div className="mb-1 flex items-center justify-between border-b border-[#27272a] pb-2">
+                  <h3 className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <ShoppingBag className="h-4 w-4 text-violet-400" />
                     Snooker Accessories
                   </h3>
-                  {canEditBilling && (
+                  {canAddItems && accessoriesEnabled && (
                     <Button
                       onClick={openAccessoryPicker}
                       size="sm"
-                      className="bg-violet-500 hover:bg-violet-400 text-white font-black uppercase text-xs h-9 px-4"
+                      className="h-8 bg-violet-500 px-3 text-xs font-semibold text-white hover:bg-violet-400"
                     >
                       <Plus className="h-4 w-4 mr-1" />
                       Add Accessories
@@ -2685,7 +4780,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   )}
                 </div>
                 {booking.booking_accessory_items && booking.booking_accessory_items.length > 0 ? (
-                  <div className="space-y-3">
+                  <div className="space-y-2">
                     {booking.booking_accessory_items.map((item: any) => {
                       const assigneeName =
                         (item.participant_id &&
@@ -2693,10 +4788,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                         item.player_name ||
                         null;
                       return (
-                        <div key={item.id} className="flex justify-between items-center p-4 bg-[var(--surface)] border border-[#27272a] rounded-lg hover:border-violet-500/30 transition-colors">
-                          <div className="flex-1 min-w-0">
-                            <p className="text-base font-bold text-white mb-0.5">{item.item_name}</p>
-                            <div className="flex flex-wrap items-center gap-2 text-sm-enhanced text-secondary-content">
+                        <div key={item.id} className="flex items-center justify-between gap-2 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2 transition-colors hover:border-violet-500/30">
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-bold text-white" title={item.item_name}>{item.item_name}</p>
+                            <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-secondary-content">
                               <span>Qty: <span className="font-bold text-white">{item.quantity}</span></span>
                               <span>× ₹{Number(item.unit_price).toLocaleString("en-IN")}</span>
                               {assigneeName && (
@@ -2706,8 +4801,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                               )}
                             </div>
                           </div>
-                          <div className="flex items-center gap-3">
-                            <p className="text-lg font-black text-violet-300">
+                          <div className="flex shrink-0 items-center gap-2">
+                            <p className="text-sm font-bold text-violet-300">
                               ₹{Number(item.line_total).toLocaleString("en-IN")}
                             </p>
                             {item.removable && canEditBilling && (
@@ -2716,10 +4811,10 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 variant="ghost"
                                 onClick={() => setAccessoryItemToRemove(item)}
                                 disabled={removingAccessoryItem}
-                                className="h-9 w-9 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10"
+                                className="h-8 w-8 p-0 text-red-400 hover:text-red-300 hover:bg-red-500/10"
                                 title={`Remove ${item.item_name}`}
                               >
-                                <Trash2 className="h-4 w-4" />
+                                <Trash2 className="h-3.5 w-3.5" />
                               </Button>
                             )}
                           </div>
@@ -2728,17 +4823,26 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     })}
                   </div>
                 ) : (
-                  <p className="text-sm-enhanced text-center py-4">No accessories added yet</p>
+                  <div className="flex min-h-28 flex-col items-center justify-center gap-2 py-4 text-center text-xs text-secondary-content">
+                    <ShoppingBag className="h-5 w-5 text-zinc-500" />
+                    <p>No accessories added yet</p>
+                  </div>
                 )}
               </Card>
+              )}
+                  </div>
+                </details>
+              </div>
+
+              </div>
 
               {/* Payment Summary - Detailed Breakdown */}
-              <Card className="bg-gradient-to-br from-[#0a0a0a] via-zinc-950 to-[#0a0a0a] border-2 border-primary/30 p-6 shadow-[0_0_30px_rgba(184,134,11,0.2)]">
-                <h3 className="text-section-header text-primary mb-5 flex items-center gap-2">
-                  <IndianRupee className="h-5 w-5" />
-                  Payment Summary
+              <Card className="rounded-2xl border border-[#3f3f46] bg-[var(--background)] p-4 shadow-none">
+                <h3 className="mb-3 flex items-center gap-2 text-base font-semibold text-white">
+                  <CreditCard className="h-4 w-4 text-primary" />
+                  Payment &amp; Billing Summary
                 </h3>
-                <div className="space-y-4 text-base">
+                <div className="space-y-0 text-sm">
                   {(() => {
                     const slots = booking.booking_device_slots || [];
                     const deviceSlot = slots[0];
@@ -2758,7 +4862,6 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                      */
                     const isLiveSharedSession =
                       booking.shared_play_enabled === true &&
-                      booking.billed_on_actual_time === true &&
                       booking.status === "checked_in";
                     const isLiveStandardSession =
                       standardLivePricing !== null &&
@@ -2772,23 +4875,28 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     const liveSharedExtraPlayersTotal = isLiveSharedSession
                       ? sharedPlayCalculation?.extraPlayersTotal || 0
                       : 0;
+                    const slotDeviceCharges = slots.reduce(
+                      (sum: number, slot: any) => sum + (Number(slot.slot_total) || 0),
+                      0
+                    );
+                    const slotExtraPlayersTotal = slots.reduce(
+                      (sum: number, slot: any) => sum + (Number(slot.extra_players_total) || 0),
+                      0
+                    );
+                    const fallbackDeviceTotal = slots.length === 0 ? Number(booking.device_subtotal || 0) : 0;
                     const deviceCharges = isLiveSharedSession
                       ? sharedPlayCalculation?.deviceCharges || 0
                       : isLiveStandardSession
                         ? standardLivePricing.deviceCharges
-                      : slots.reduce(
-                      (sum: number, slot: any) => sum + (Number(slot.slot_total) || 0),
-                      0
-                    );
+                        : slots.length > 0
+                          ? slotDeviceCharges
+                          : fallbackDeviceTotal;
 
                     const extraPlayersTotal = isLiveSharedSession
                       ? liveSharedExtraPlayersTotal
                       : isLiveStandardSession
                         ? standardLivePricing.extraPlayersTotal
-                      : slots.reduce(
-                      (sum: number, slot: any) => sum + (Number(slot.extra_players_total) || 0),
-                      0
-                    );
+                        : slotExtraPlayersTotal;
 
                     const liveDeviceSubtotal = isLiveSharedSession
                       ? liveSharedTotal
@@ -2810,34 +4918,36 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
                     return (
                       <>
-                        <div className="flex items-center justify-between py-3 border-b border-zinc-800">
-                          <span className="text-secondary-content font-semibold text-base">
+                        <div className="flex items-center justify-between border-b border-zinc-800 py-2">
+                          <span className="text-sm text-secondary-content">
                             {/* The rate breakdown only describes a single slot; with
                                 several stations on one booking it would be quoting
                                 one of them against the sum of all. */}
-                            {slots.length === 1
-                              ? `Device Booking (${durationHours}h × ₹${hourlyRate}):`
-                              : `Device Booking (${slots.length} stations):`}
+                            {isLiveActualSession || (slots.length === 0 && fallbackDeviceTotal > 0)
+                              ? "Device Booking:"
+                              : slots.length === 1
+                                ? `Device Booking (${durationHours} hrs × ₹${hourlyRate}):`
+                                : `Device Booking (${slots.length} stations):`}
                           </span>
-                          <span className="text-white font-bold text-lg">₹{deviceCharges.toFixed(2)}</span>
+                          <span className="text-sm font-bold text-white">₹{deviceCharges.toFixed(2)}</span>
                         </div>
 
                         {extraPlayersTotal > 0 && (
-                          <div className="flex items-center justify-between py-3 border-b border-zinc-800">
-                            <span className="text-secondary-content font-semibold text-base">Extra Players:</span>
-                            <span className="text-white font-bold text-lg">₹{extraPlayersTotal.toFixed(2)}</span>
+                          <div className="flex items-center justify-between border-b border-zinc-800 py-1">
+                            <span className="text-sm font-semibold text-secondary-content">Extra Players:</span>
+                            <span className="text-sm font-bold text-white">₹{extraPlayersTotal.toFixed(2)}</span>
                           </div>
                         )}
 
-                        {booking.food_subtotal > 0 && (
-                          <div className="flex items-center justify-between py-3 border-b border-zinc-800">
-                            <span className="text-secondary-content font-semibold text-base">Food & Beverages:</span>
-                            <span className="text-white font-bold text-lg">₹{Number(booking.food_subtotal).toFixed(2)}</span>
+                        {foodEnabled && booking.food_subtotal > 0 && (
+                          <div className="flex items-center justify-between border-b border-zinc-800 py-1">
+                            <span className="text-sm font-semibold text-secondary-content">Food & Beverages:</span>
+                            <span className="text-sm font-bold text-white">₹{Number(booking.food_subtotal).toFixed(2)}</span>
                           </div>
                         )}
 
-                        {booking.booking_food_items && booking.booking_food_items.length > 0 && (
-                          <div className="ml-4 space-y-2 py-3 border-b border-zinc-800">
+                        {foodEnabled && booking.booking_food_items && booking.booking_food_items.length > 0 && (
+                          <div className="ml-4 space-y-1 border-b border-zinc-800 py-1">
                             {booking.booking_food_items.map((item: any) => (
                               <div key={item.id} className="flex items-center justify-between text-sm">
                                 <span className="text-secondary-content font-medium">
@@ -2849,15 +4959,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </div>
                         )}
 
-                        {Number(booking.accessories_subtotal || 0) > 0 && (
-                          <div className="flex items-center justify-between py-3 border-b border-zinc-800">
-                            <span className="text-secondary-content font-semibold text-base">Accessories:</span>
-                            <span className="text-white font-bold text-lg">₹{Number(booking.accessories_subtotal).toFixed(2)}</span>
+                        {accessoriesEnabled && Number(booking.accessories_subtotal || 0) > 0 && (
+                          <div className="flex items-center justify-between border-b border-zinc-800 py-1">
+                            <span className="text-sm font-semibold text-secondary-content">Accessories:</span>
+                            <span className="text-sm font-bold text-white">₹{Number(booking.accessories_subtotal).toFixed(2)}</span>
                           </div>
                         )}
 
-                        {booking.booking_accessory_items && booking.booking_accessory_items.length > 0 && (
-                          <div className="ml-4 space-y-2 py-3 border-b border-zinc-800">
+                        {accessoriesEnabled && booking.booking_accessory_items && booking.booking_accessory_items.length > 0 && (
+                          <div className="ml-4 space-y-1 border-b border-zinc-800 py-1">
                             {booking.booking_accessory_items.map((item: any) => (
                               <div key={item.id} className="flex items-center justify-between text-sm">
                                 <span className="text-secondary-content font-medium">
@@ -2869,9 +4979,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between py-3 border-b-2 border-zinc-700">
-                          <span className="text-white font-bold text-lg">Subtotal:</span>
-                          <span className="text-white font-black text-xl">₹{calculatedSubtotal.toFixed(2)}</span>
+                        <div className="flex items-center justify-between border-b border-zinc-700 py-2">
+                          <span className="text-sm text-secondary-content">Subtotal</span>
+                          <span className="text-sm font-semibold text-white">₹{calculatedSubtotal.toFixed(2)}</span>
                         </div>
 
                         {booking.subscription_discount > 0 && (
@@ -2908,24 +5018,24 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </div>
                         )}
 
-                        <div className="flex items-center justify-between pt-5 border-t-2 border-primary/20">
-                          <span className="text-white font-black text-xl uppercase">
-                            {isLiveActualSession ? "Live Total (estimate):" : "Total Amount:"}
+                        <div className="flex items-center justify-between border-t border-zinc-700 pt-3">
+                          <span className="font-bold text-amber-400">
+                            {isLiveActualSession ? "Live Total (Estimate)" : "Total Amount"}
                           </span>
-                          <span className="text-3xl font-black bg-gradient-to-r from-primary via-amber-300 to-primary bg-clip-text text-transparent">
+                          <span className="text-base font-bold text-amber-400">
                             ₹{calculatedTotal.toFixed(2)}
                           </span>
                         </div>
 
-                        <div className="flex items-center justify-between text-sm pt-3">
-                          <span className="text-secondary-content uppercase font-bold">Payment Status</span>
-                          <span className={`font-black uppercase px-3 py-1 rounded-full ${
+                        <div className="flex items-center justify-between border-b border-zinc-800 py-2 text-sm">
+                          <span className="text-secondary-content">Payment Status</span>
+                          <span className={`rounded-full border px-2 py-0.5 font-black uppercase ${
                             booking.payment_status === 'paid'
                               ? 'bg-green-500/20 text-green-400 border border-green-500/40'
                               : booking.payment_status === 'partial'
                               ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                               : booking.payment_status === 'pending'
-                              ? 'bg-red-500/20 text-red-400 border border-red-500/40'
+                              ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40'
                               : 'bg-zinc-800 text-secondary-content border border-zinc-700'
                           }`}>
                             {booking.payment_status}
@@ -2981,21 +5091,29 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
                         {/* Balance Due Warning */}
                         {liveSessionBalanceDue > 0 && (isLiveActualSession || booking.payment_status !== 'paid') && (
-                          <div className="mt-3 p-3 bg-amber-500/10 border border-amber-500/30 rounded-lg space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-amber-400 font-bold text-sm uppercase">
-                                {isLiveActualSession ? "Total Balance Due (Estimate):" : "Balance Due:"}
+                          <div className={variant === "modal"
+                            ? "border-t border-zinc-700 pt-3"
+                            : "mt-1 space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 p-2"}>
+                            <div className="flex items-center justify-between gap-3">
+                              <span className={variant === "modal"
+                                ? "font-bold text-white"
+                                : "text-xs font-bold uppercase text-amber-400"}>
+                                {variant === "modal"
+                                  ? "Total Balance Due"
+                                  : isLiveActualSession ? "Total Balance Due (Estimate):" : "Balance Due:"}
                               </span>
-                              <span className="text-amber-300 font-black text-lg">
+                              <span className={variant === "modal"
+                                ? "text-base font-bold text-white"
+                                : "text-sm font-black text-amber-300"}>
                                 ₹{liveSessionBalanceDue.toLocaleString('en-IN')}
                               </span>
                             </div>
-                            {isLiveActualSession && (
-                              <p className="border-t border-amber-500/20 pt-2 text-xs text-amber-200/80">
-                                Includes current play charges and food, less payments already recorded. The estimate updates while the session is active.
+                            {isLiveActualSession && variant !== "modal" && (
+                              <p className="border-t border-amber-500/20 pt-1 text-[11px] text-amber-200/80">
+                                Current play and food charges, less payments received.
                               </p>
                             )}
-                            {booking.payment_status === 'partial' && booking.unpaid_items && booking.unpaid_items.length > 0 && (
+                            {variant === "page" && booking.payment_status === 'partial' && booking.unpaid_items && booking.unpaid_items.length > 0 && (
                               <div className="border-t border-amber-500/20 pt-2 space-y-1">
                                 <p className="text-xs text-amber-300/80 font-bold uppercase">
                                   Unpaid Items:
@@ -3010,9 +5128,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 </div>
                               </div>
                             )}
-                            <p className="text-xs text-amber-300/60 border-t border-amber-500/20 pt-2">
-                              Payment must be collected before checkout
-                            </p>
+                            {variant === "page" && !booking.shared_play_enabled && (
+                              <p className="border-t border-amber-500/20 pt-1 text-[11px] text-amber-300/60">
+                                Payment must be collected before checkout
+                              </p>
+                            )}
                           </div>
                         )}
                       </>
@@ -3021,182 +5141,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 </div>
               </Card>
 
-              {/* Created / checked in / played / checked out, one under the other,
-                  so the booking time can never be mistaken for the start of play. */}
-              {isSession && (
-                <SessionTimeline
-                  status={booking.status}
-                  createdAt={booking.created_at}
-                  checkedInAt={booking.checked_in_at}
-                  completedAt={booking.completed_at}
-                  plannedEndAt={booking.walk_in_planned_end}
-                  totalAmount={booking.total_amount}
-                  sharedPlayEnabled={booking.shared_play_enabled}
-                  sharedPlayParticipants={booking.shared_play_participants || []}
-                />
-              )}
-
-              {/* Changing when they are expected to finish.
-
-                  Customers stay longer, and the planned end is not a note - the
-                  station goes back on sale the moment it passes, so one that is
-                  wrong shows a machine as free while somebody is sitting at it.
-                  Only offered while the session is running; after checkout there
-                  are two real times and nothing left to plan. */}
-              {(isSession || isFixedOnline) && booking.status === "checked_in" && (
-                <Card className="bg-[var(--surface)] border border-[#27272a] p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="text-xs font-black uppercase tracking-wider text-muted-content">
-                      Expected finish
-                    </p>
-                    {booking.walk_in_planned_end && !editingPlannedEnd && (
-                      <span className="text-sm font-black text-blue-300">
-                        {formatClockTime12h(booking.walk_in_planned_end)}
-                      </span>
-                    )}
-                  </div>
-
-                  {!editingPlannedEnd ? (
-                    <div className="flex items-center justify-between gap-3">
-                      <p className="text-xs leading-relaxed text-muted-content">
-                        {booking.walk_in_planned_end
-                          ? "The booking stays checked in until you check them out. Change this time if they extend."
-                          : isSession
-                            ? "Nobody has said. The station is held until checkout."
-                            : "Set when they expect to finish. The booking stays checked in, and you can extend this again."}
-                      </p>
-                      <Button
-                        onClick={() => {
-                          setPlannedEndDraft(
-                            booking.walk_in_planned_end
-                              ? arenaClockTime(new Date(booking.walk_in_planned_end)).slice(0, 5)
-                              : isFixedOnline ? (deviceSlot?.slot_end_time?.slice(0, 5) || "") : ""
-                          );
-                          setEditingPlannedEnd(true);
-                        }}
-                        variant="ghost"
-                        className="border border-zinc-800 text-xs font-black uppercase text-zinc-300 hover:text-white h-9 px-4 rounded-lg"
-                      >
-                        {booking.walk_in_planned_end ? "Change" : "Set"}
-                      </Button>
-                    </div>
-                  ) : (
-                    <div className="space-y-3">
-                      <TimeOfDayField
-                        name="plannedEndDraft"
-                        label="Expected finish"
-                        defaultValue={plannedEndDraft}
-                        onChange={setPlannedEndDraft}
-                      />
-
-                      {!plannedEndDraft && isSession ? (
-                        <p className="text-[11px] leading-relaxed text-muted-content">
-                          Save with this blank to take the plan off and hold the station
-                          until checkout.
-                        </p>
-                      ) : plannedEndDraftCheck?.ok ? (
-                        <p className="text-[11px] font-bold text-emerald-400">
-                          Held until {formatDbTime(plannedEndDraftCheck.session.end.clock)}
-                        </p>
-                      ) : (
-                        <p className="text-[11px] font-bold text-amber-500">
-                          {plannedEndDraftCheck?.error}
-                        </p>
-                      )}
-
-                      <div className="flex gap-2">
-                        <Button
-                          onClick={() => {
-                            setEditingPlannedEnd(false);
-                            setPlannedEndDraft("");
-                          }}
-                          variant="ghost"
-                          className="flex-1 border border-zinc-800 text-xs font-black uppercase text-muted-content hover:text-white h-9 rounded-lg"
-                        >
-                          Cancel
-                        </Button>
-                        <Button
-                          onClick={handleSavePlannedEnd}
-                          disabled={
-                            savingPlannedEnd ||
-                            (!plannedEndDraft && !isSession) ||
-                            (!!plannedEndDraft && !plannedEndDraftCheck?.ok)
-                          }
-                          className="flex-1 bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] text-xs font-black uppercase h-9 rounded-lg disabled:opacity-50"
-                        >
-                          {savingPlannedEnd ? (
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                          ) : plannedEndDraft ? (
-                            "Save"
-                          ) : isSession ? (
-                            "Remove"
-                          ) : (
-                            "Save"
-                          )}
-                        </Button>
-                      </div>
-                    </div>
-                  )}
-                </Card>
-              )}
-
-              {/* Action Buttons */}
-              <div className="flex flex-wrap gap-3 pt-6 border-t-2 border-[#27272a]">
-                {isSession && booking.status === "confirmed" && (
-                  <Button
-                    onClick={handleSessionCheckIn}
-                    disabled={actionLoading}
-                    className="bg-green-600 hover:bg-green-700 text-white font-black uppercase text-sm h-12 px-8 flex items-center gap-2"
-                  >
-                    {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogIn className="h-5 w-5" />}
-                    Check In &amp; Start Session
-                  </Button>
-                )}
-
-                {isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
-                  <Button
-                    onClick={handleSessionCheckOut}
-                    disabled={actionLoading || (booking.shared_play_enabled && participantCheckoutLoading)}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-black uppercase text-sm h-12 px-8 flex items-center gap-2"
-                  >
-                    {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
-                    {booking.shared_play_enabled
-                      ? "Check Out All — Pay Later"
-                      : "Check Out & Calculate Bill"}
-                  </Button>
-                )}
-
-                {!isSession && booking.status === "confirmed" && (
-                  <Button
-                    onClick={handleCheckIn}
-                    disabled={actionLoading}
-                    className="bg-green-600 hover:bg-green-700 text-white font-black uppercase text-sm h-12 px-8 flex items-center gap-2"
-                  >
-                    {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogIn className="h-5 w-5" />}
-                    Check In Customer
-                  </Button>
-                )}
-
-                {!isSession && booking.status === "checked_in" && (!booking.shared_play_enabled || (booking.shared_play_participants || []).some((participant: any) => !participant.checked_out_at)) && (
-                  <Button
-                    onClick={handleCheckOut}
-                    disabled={actionLoading || (booking.shared_play_enabled && participantCheckoutLoading) || (!isFixedOnline && !booking.shared_play_enabled && Number(booking.balance_due || 0) > 0 && booking.payment_status !== 'paid')}
-                    className="bg-blue-600 hover:bg-blue-700 text-white font-black uppercase text-sm h-12 px-8 flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {actionLoading ? <Loader2 className="h-5 w-5 animate-spin" /> : <LogOut className="h-5 w-5" />}
-                    {booking.shared_play_enabled
-                      ? "Sit out all & Check out"
-                      : "Check Out Customer"}
-                  </Button>
-                )}
-
-                <Button
-                  onClick={onClose}
-                  className="ml-auto bg-primary hover:bg-primary-hover text-black font-black uppercase text-sm h-12 px-8"
-                >
-                  Close
-                </Button>
-              </div>
+              {variant === "page" && actionFooter}
             </div>
           ) : (
             <div className="h-96 flex items-center justify-center">
@@ -3207,36 +5152,64 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
   );
 
   const titleRow = (
-    <>
-      BOOKING DETAILS
+    <span className="flex flex-wrap items-center gap-x-3 gap-y-2">
+      <span>Booking Details</span>
       {booking && (
-        <span className="flex-shrink-0">
+        <>
           <BookingStatusBadge status={booking.status} size="lg" />
-        </span>
+          {isLoserPaysMode && (
+            <span className="rounded-full border border-primary/40 bg-primary/15 px-2.5 py-0.5 text-xs font-black uppercase tracking-wide text-primary">
+              {isTwoPlayerLoserPays ? "Loser Pays · 1v1" : "Loser Pays"}
+            </span>
+          )}
+          <AttentionPanel booking={booking} compact />
+          <span className="font-mono text-sm font-bold tracking-normal text-secondary-content">
+            {booking.booking_number}
+          </span>
+        </>
       )}
-    </>
+    </span>
   );
 
   return (
     <>
       {variant === "page" ? (
         // Standalone route: same panel, no Dialog, so nothing is ever stacked.
-        <div className="max-w-4xl mx-auto w-full">
+        <div className="mx-auto w-full max-w-7xl">
           {headerSlot}
-          <h1 className="text-xl font-black uppercase tracking-tight text-white flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-2">
+          <h1 className="text-xl font-black tracking-tight text-white flex flex-wrap items-center justify-between gap-x-3 gap-y-2 mb-2">
             {titleRow}
           </h1>
           {detailBody}
         </div>
       ) : (
-        <Dialog open={open && !openFoodModalDirectly} onOpenChange={onClose}>
-          <DialogContent className="bg-[var(--surface)] border-[#27272a] text-white max-w-4xl max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle className="text-xl font-black uppercase tracking-tight flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-                {titleRow}
-              </DialogTitle>
+        <Dialog open={open && !openFoodModalDirectly && !openAccessoryModalDirectly} onOpenChange={onClose}>
+          <DialogContent className="flex h-[100dvh] max-h-[100dvh] w-screen max-w-none flex-col overflow-hidden rounded-none border-[#27272a] bg-[var(--surface)] p-0 text-white sm:h-[92dvh] sm:max-h-[92dvh] sm:w-[calc(100%-2rem)] sm:max-w-[1248px] sm:rounded-lg">
+            <DialogHeader className="shrink-0 border-b border-[#27272a] px-3 pb-3 pt-3 sm:px-6">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between sm:gap-3">
+                <DialogTitle className="min-w-0 pr-10 text-base font-black tracking-tight sm:pr-12 sm:text-xl">
+                  {titleRow}
+                </DialogTitle>
+                {booking && isAdmin && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    aria-label="Delete booking"
+                    title="Delete Booking"
+                    onClick={() => setDeleteBookingOpen(true)}
+                    className="h-8 w-8 shrink-0 self-start justify-center border-[#3f3f46] bg-transparent px-0 text-white hover:bg-white/5 hover:text-white sm:mr-8 sm:h-9 sm:w-auto sm:self-auto sm:px-3"
+                  >
+                    <Trash2 className="h-4 w-4 sm:mr-2" />
+                    <span className="hidden sm:inline">Delete Booking</span>
+                  </Button>
+                )}
+              </div>
+              {dialogMetadata}
             </DialogHeader>
-            {detailBody}
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 pb-3 sm:px-6 sm:pb-6">
+              {detailBody}
+            </div>
+            {variant === "modal" && actionFooter}
           </DialogContent>
         </Dialog>
       )}
@@ -3245,7 +5218,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       <Dialog open={addFoodModalOpen} onOpenChange={(val) => {
         setAddFoodModalOpen(val);
         if (!val) {
-          setSelectedFoodItems({});
+          setFoodDraftsByParticipant({});
           setFoodSearchQuery("");
           setSelectedCategory("All");
           if (openFoodModalDirectly) {
@@ -3338,6 +5311,133 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
           <div className="flex-1 overflow-y-auto px-6">
           <div className="space-y-4 py-4">
+            {(() => {
+              const existingFood = (booking?.booking_food_items || [])
+                .filter((item: any) =>
+                  String(item.status || "").toLowerCase() !== "cancelled" &&
+                  (!booking?.shared_play_enabled || item.participant_id === foodParticipantId)
+                )
+                .slice()
+                .sort(
+                  (a: any, b: any) =>
+                    new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+                );
+              if (existingFood.length === 0) return null;
+              const existingFoodTotal = existingFood.reduce(
+                (total: number, item: any) => total + Number(item.line_total || 0),
+                0
+              );
+              const orderedQtyByMenuItem: Record<string, number> = {};
+              for (const row of existingFood) {
+                if (row.menu_item_id) {
+                  orderedQtyByMenuItem[row.menu_item_id] =
+                    (orderedQtyByMenuItem[row.menu_item_id] || 0) + Number(row.quantity || 0);
+                }
+              }
+              return (
+                <div className="rounded-lg border border-primary/25 bg-[var(--background)] p-3.5 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black uppercase tracking-wider text-primary">
+                      {booking?.shared_play_enabled
+                        ? `Recently Ordered for ${booking.shared_play_participants?.find((participant: SharedPlayParticipant) => participant.id === foodParticipantId)?.name || "participant"}`
+                        : "Recently Ordered on Booking"}
+                    </span>
+                    <span className="text-xs font-bold text-secondary-content">
+                      {existingFood.length} item{existingFood.length === 1 ? "" : "s"} • ₹{existingFoodTotal.toFixed(2)}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {existingFood.map((item: any, idx: number) => {
+                      const liveMenuItem = item.menu_item_id
+                        ? menuItems.find((m) => m.id === item.menu_item_id)
+                        : null;
+                      const pendingQty = item.menu_item_id ? selectedFoodItems[item.menu_item_id] || 0 : 0;
+                      const existingQty = item.menu_item_id
+                        ? orderedQtyByMenuItem[item.menu_item_id] ?? Number(item.quantity || 0)
+                        : Number(item.quantity || 0);
+                      const displayQty = existingQty + pendingQty;
+                      const availableStock = Number(liveMenuItem?.quantity || 0);
+                      const canIncrement = Boolean(liveMenuItem && availableStock > pendingQty);
+
+                      return (
+                        <div
+                          key={item.id || idx}
+                          className="flex items-center justify-between gap-2 rounded-md border border-[#27272a] bg-[var(--surface)] px-3 py-2 text-xs"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <span className="font-bold text-white truncate">{item.item_name}</span>
+                              {idx === 0 && (
+                                <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-primary/15 text-primary flex-shrink-0">
+                                  Latest
+                                </span>
+                              )}
+                            </div>
+                            <span className="text-[11px] text-secondary-content">
+                              Ordered: x{item.quantity} • ₹{Number(item.line_total || 0).toFixed(2)}
+                              {item.created_at
+                                ? ` • ${new Date(item.created_at).toLocaleTimeString("en-IN", {
+                                    hour: "2-digit",
+                                    minute: "2-digit",
+                                    timeZone: "Asia/Kolkata",
+                                  })}`
+                                : ""}
+                            </span>
+                          </div>
+                          {liveMenuItem && (
+                            <div className="flex items-center gap-1 flex-shrink-0">
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={pendingQty === 0}
+                                onClick={() => {
+                                  if (pendingQty > 0) {
+                                    setSelectedFoodItems({
+                                      ...selectedFoodItems,
+                                      [liveMenuItem.id]: pendingQty - 1,
+                                    });
+                                  }
+                                }}
+                                aria-label={`Decrease new ${item.item_name}`}
+                                className="h-7 w-7 p-0 bg-primary hover:bg-primary-hover text-black disabled:opacity-40"
+                              >
+                                <Minus className="h-3 w-3" />
+                              </Button>
+                              <span className="w-6 text-center text-xs font-black text-white tabular-nums">
+                                {displayQty}
+                              </span>
+                              <Button
+                                type="button"
+                                size="sm"
+                                disabled={!canIncrement}
+                                onClick={() => {
+                                  if (pendingQty >= availableStock) {
+                                    toast.error(
+                                      availableStock === 0
+                                        ? `${item.item_name} is out of stock`
+                                        : `Only ${availableStock} ${item.item_name} available in stock`
+                                    );
+                                    return;
+                                  }
+                                  setSelectedFoodItems({
+                                    ...selectedFoodItems,
+                                    [liveMenuItem.id]: pendingQty + 1,
+                                  });
+                                }}
+                                aria-label={`Increase new ${item.item_name}`}
+                                className="h-7 w-7 p-0 bg-primary hover:bg-primary-hover text-black disabled:opacity-40"
+                              >
+                                <Plus className="h-3 w-3" />
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })()}
             {foodCategoryList.map((category) => {
               // Filter by selected category and search query
               const categoryItems = menuItems.filter((item) => {
@@ -3355,7 +5455,18 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     {category}
                   </h4>
                   <div className="space-y-3">
-                    {categoryItems.map((item: any) => (
+                    {categoryItems.map((item: any) => {
+                      const existingQty = (booking?.booking_food_items || [])
+                        .filter(
+                          (ordered: any) =>
+                            ordered.menu_item_id === item.id &&
+                            String(ordered.status || "").toLowerCase() !== "cancelled" &&
+                            (!booking?.shared_play_enabled || ordered.participant_id === foodParticipantId)
+                        )
+                        .reduce((sum: number, ordered: any) => sum + Number(ordered.quantity || 0), 0);
+                      const pendingQty = selectedFoodItems[item.id] || 0;
+                      const displayQty = existingQty + pendingQty;
+                      return (
                       <div key={item.id} className="flex justify-between items-center p-4 bg-[var(--background)] border border-[#27272a] rounded-lg hover:border-primary/30 transition-colors">
                         <div className="flex-1">
                           <p className="text-lg font-bold text-white">{item.name}</p>
@@ -3364,31 +5475,34 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                             <span className="text-xs text-muted-content">
                               • Stock: {item.quantity}
                             </span>
+                            {existingQty > 0 && (
+                              <span className="text-xs text-primary font-bold">
+                                • Ordered: x{existingQty}
+                              </span>
+                            )}
                           </div>
                         </div>
                         <div className="flex items-center gap-2">
                           <Button
                             size="sm"
                             onClick={() => {
-                              const qty = (selectedFoodItems[item.id] || 0);
-                              if (qty > 0) {
-                                setSelectedFoodItems({ ...selectedFoodItems, [item.id]: qty - 1 });
+                              if (pendingQty > 0) {
+                                setSelectedFoodItems({ ...selectedFoodItems, [item.id]: pendingQty - 1 });
                               }
                             }}
-                            disabled={(selectedFoodItems[item.id] || 0) === 0}
+                            disabled={pendingQty === 0}
                             className="h-10 w-10 p-0 bg-primary hover:bg-primary-hover text-black"
                           >
                             <Minus className="h-4 w-4 " />
                           </Button>
                           <span className="text-lg font-black text-white w-10 text-center">
-                            {selectedFoodItems[item.id] || 0}
+                            {displayQty}
                           </span>
                           <Button
                             size="sm"
                             onClick={() => {
-                              const qty = (selectedFoodItems[item.id] || 0);
                               // Check stock availability
-                              if (qty >= item.quantity) {
+                              if (pendingQty >= item.quantity) {
                                 if (item.quantity === 0) {
                                   toast.error(`${item.name} is out of stock`);
                                 } else {
@@ -3396,7 +5510,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                                 }
                                 return;
                               }
-                              setSelectedFoodItems({ ...selectedFoodItems, [item.id]: qty + 1 });
+                              setSelectedFoodItems({ ...selectedFoodItems, [item.id]: pendingQty + 1 });
                             }}
                             className="h-10 w-10 p-0 bg-primary hover:bg-primary-hover text-black"
                           >
@@ -3404,7 +5518,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           </Button>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -3439,7 +5554,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               variant="ghost"
               onClick={() => {
                 setAddFoodModalOpen(false);
-                setSelectedFoodItems({});
+               setFoodDraftsByParticipant({});
                 setFoodParticipantId("");
                 setFoodSearchQuery("");
                 setSelectedCategory("All");
@@ -3876,9 +5991,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
       <Dialog open={sitOutDialogOpen} onOpenChange={setSitOutDialogOpen}>
         <DialogContent className="max-w-sm border-[#27272a] bg-[var(--surface)] text-white">
           <DialogHeader>
-            <DialogTitle className="text-lg font-black uppercase">Sit-out time</DialogTitle>
+            <DialogTitle className="text-lg font-black uppercase">End frame · Sit out all</DialogTitle>
             <DialogDescription className="text-secondary-content">
-              Set when the selected participant{selectedParticipants.length === 1 ? " stopped playing" : "s stopped playing"}. The current time is filled in; adjust it if they sat out earlier.
+              Set when all currently playing participants finished this frame. The timers end immediately using the selected time.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-3">
@@ -3888,13 +6003,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 id="shared-play-sit-out-date"
                 name="shared-play-sit-out-date"
                 type="date"
-                min={arenaDateOffset(-1, sharedPlayNow)}
-                max={arenaDate(sharedPlayNow)}
                 value={sitOutDateDraft}
                 onChange={(event) => setSitOutDateDraft(event.target.value)}
                 className="border-[#3f3f46] bg-[var(--background)] text-white [color-scheme:dark]"
               />
-              <p className="text-xs text-secondary-content">Defaults to the selected player’s active sit-in date.</p>
+              <p className="text-xs text-secondary-content">This records the selected time as the end of the current frame.</p>
             </div>
             <div className="space-y-2">
               <Label className="text-xs font-bold uppercase text-secondary-content">Time</Label>
@@ -3910,9 +6023,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             <Button type="button" variant="ghost" onClick={() => setSitOutDialogOpen(false)} disabled={savingSharedPlay}>
               Cancel
             </Button>
-            <Button type="button" onClick={confirmSitOut} disabled={savingSharedPlay || !sitOutDateDraft || !sitOutClockDraft} className="border-zinc-700 text-white" variant="outline">
+            <Button type="button" onClick={confirmSitOutAll} disabled={savingSharedPlay || !sitOutDateDraft || !sitOutClockDraft} className="border-zinc-700 text-white" variant="outline">
               {savingSharedPlay ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : <Pause className="mr-2 h-4 w-4" />}
-              Save sit-out time
+              End frame for everyone
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -3929,6 +6042,15 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             </DialogDescription>
           </DialogHeader>
           <div className="min-h-0 flex-1 space-y-4 overflow-y-auto pr-1">
+          {isFinalizedSharedPlayBilling && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3">
+              <p className="text-xs text-secondary-content">Recalculate unpaid balances from the saved play frame results.</p>
+              <Button type="button" variant="outline" size="sm" onClick={() => void handleRefreshFinalSharedCharges()} disabled={refreshingFinalSharedCharges || participantCheckoutLoading} className="shrink-0 border-amber-500/50 text-amber-300 hover:bg-amber-500/10 hover:text-amber-200">
+                {refreshingFinalSharedCharges && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                Refresh unpaid charges
+              </Button>
+            </div>
+          )}
           {!isFinalizedSharedPlayBilling && <div className="rounded-lg border border-primary/30 bg-[var(--background)] p-4">
             <Label htmlFor="shared-checkout-discount" className="mb-2 block text-xs font-bold uppercase text-secondary-content">Group discount</Label>
             <div className="flex gap-2">
@@ -3938,6 +6060,44 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
             <p className="mt-2 text-xs text-secondary-content">{checkoutAllDiscountAmount > 0 && checkoutAllDiscountValid ? `Discount applied across participants: ₹${checkoutAllDiscountAmount.toFixed(2)}` : checkoutAllDiscountKind === "percentage" ? "Enter a percentage from 0 to 100." : "Discount is shared proportionally across play and assigned food."}</p>
             {!checkoutAllDiscountValid && <p className="mt-1 text-xs text-red-400">Discount cannot exceed the group bill of ₹{checkoutAllGrossTotal.toFixed(2)}.</p>}
           </div>}
+          {!isFinalizedSharedPlayBilling && checkoutAllPrepaidAvailable > 0 && checkoutAllDiscountedQuotes.length > 0 && (
+            <div className="space-y-2 rounded-lg border border-sky-500/30 bg-sky-500/5 p-4">
+              <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <p className="text-xs font-bold uppercase text-sky-200">
+                    Online payment credit · ₹{checkoutAllPrepaidAvailable.toFixed(2)}
+                  </p>
+                  <p className="text-xs text-secondary-content">
+                    Defaults to booking owner. Any unused remainder credits to the owner&apos;s wallet.
+                  </p>
+                </div>
+                <div className="w-full sm:w-56">
+                  <Select
+                    value={checkoutAllOnlineCreditParticipantId || ""}
+                    disabled={participantCheckoutLoading}
+                    onValueChange={(value) => setCheckoutAllOnlineCreditParticipantId(value || null)}
+                  >
+                    <SelectTrigger className="h-9 border-sky-500/30 bg-[var(--surface)] text-xs text-white">
+                      <SelectValue placeholder="Choose participant" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {checkoutAllDiscountedQuotes.map((quote: any) => (
+                        <SelectItem key={quote.participantId} value={quote.participantId}>
+                          {quote.participantName}
+                          {quote.participantId === checkoutAllQuotes[0]?.ownerParticipantId ? " (Owner)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
+              {checkoutAllPrepaidAllocation.surplusToOwnerWallet > 0 && (
+                <p className="text-xs text-emerald-300">
+                  Surplus ₹{checkoutAllPrepaidAllocation.surplusToOwnerWallet.toFixed(2)} will be credited to owner&apos;s wallet · &ldquo;{checkoutAllSurplusNote}&rdquo;
+                </p>
+              )}
+            </div>
+          )}
           <div className="space-y-3">
             {isFinalizedSharedPlayBilling && checkoutAllQuotes.length === 0 && (
               <p className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 p-4 text-sm font-semibold text-emerald-300">
@@ -3945,9 +6105,17 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
               </p>
             )}
             {checkoutAllDiscountedQuotes.map((quote: any) => {
+              const prepaid = computeSharedPlayPrepaidAllocation({
+                prepaidAvailable: checkoutAllPrepaidAvailable,
+                participantDue: Number(quote.totalAmount || 0),
+                applyToParticipant:
+                  !isFinalizedSharedPlayBilling &&
+                  checkoutAllPrepaidAvailable > 0 &&
+                  quote.participantId === checkoutAllOnlineCreditParticipantId,
+              });
               const useWallet = checkoutAllWalletIds.includes(quote.participantId);
-              const walletUsed = useWallet ? Math.min(Number(quote.totalAmount), Number(quote.walletBalance)) : 0;
-              const remaining = Math.max(0, Number(quote.totalAmount) - walletUsed);
+              const walletUsed = useWallet ? Math.min(prepaid.remainingParticipantDue, Number(quote.walletBalance)) : 0;
+              const remaining = Math.max(0, roundToTwo(prepaid.remainingParticipantDue - walletUsed));
               return (
                 <div key={quote.participantId} className="rounded-lg border border-[#27272a] bg-[var(--background)] p-4">
                   <div className="mb-3 flex items-start justify-between gap-3">
@@ -3965,6 +6133,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                     <span className="shrink-0 text-sm font-black text-primary">₹{Number(quote.totalAmount).toFixed(2)}</span>
                   </div>
                   {quote.manualDiscount > 0 && <div className="mb-2 flex justify-between text-xs text-green-300"><span>Discount</span><span>−₹{Number(quote.manualDiscount).toFixed(2)}</span></div>}
+                  {prepaid.applied > 0 && <div className="mb-2 flex justify-between text-xs text-sky-300"><span>Online payment credit</span><span>−₹{prepaid.applied.toFixed(2)}</span></div>}
                   <div className="flex justify-between text-xs text-secondary-content">
                     <span>Assigned food</span><span>₹{Number(quote.foodAmount).toFixed(2)}</span>
                   </div>
@@ -4045,7 +6214,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                       Mark paid
                     </Button>
                   </div>
-                  {!isFinalizedSharedPlayBilling && <label className="mt-3 flex w-full min-w-0 cursor-pointer flex-wrap items-start gap-x-2 gap-y-1 border-t border-[#27272a] pt-3">
+                  {walletEnabled && !isFinalizedSharedPlayBilling && <label className="mt-3 flex w-full min-w-0 cursor-pointer flex-wrap items-start gap-x-2 gap-y-1 border-t border-[#27272a] pt-3">
                     <input
                       type="checkbox"
                       checked={useWallet}
@@ -4055,19 +6224,12 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                           ? [...checkoutAllWalletIds, quote.participantId]
                           : checkoutAllWalletIds.filter((id) => id !== quote.participantId);
                         setCheckoutAllWalletIds(nextWalletIds);
-                        const nextDue = checkoutAllDiscountedQuotes.reduce((sum, row) => {
-                          const wallet = nextWalletIds.includes(row.participantId)
-                            ? Math.min(Number(row.totalAmount || 0), Number(row.walletBalance || 0))
-                            : 0;
-                          return sum + Math.max(0, Number(row.totalAmount || 0) - wallet);
-                        }, 0);
-                        setCheckoutAllUpiAmount(Math.max(0, nextDue - Number(checkoutAllCashAmount || 0) - Number(checkoutAllCardAmount || 0)).toFixed(2));
                       }}
                       className="mt-0.5 h-4 w-4 shrink-0 accent-emerald-500"
                     />
                     <span className="min-w-0 flex-1 break-words text-xs text-secondary-content">
                       Use {quote.participantName}’s wallet · available ₹{Number(quote.walletBalance).toFixed(2)}
-                      <span className="ml-2 font-semibold text-white">Due after wallet ₹{remaining.toFixed(2)}</span>
+                      <span className="ml-2 font-semibold text-white">Due after credit/wallet ₹{remaining.toFixed(2)}</span>
                     </span>
                   </label>}
                 </div>
@@ -4077,10 +6239,19 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
 
           {!isFinalizedSharedPlayBilling && (() => {
             const total = checkoutAllDiscountedQuotes.reduce((sum, quote) => sum + Number(quote.totalAmount || 0), 0);
-            const walletTotal = checkoutAllDiscountedQuotes.reduce((sum, quote) => checkoutAllWalletIds.includes(quote.participantId)
-              ? sum + Math.min(Number(quote.totalAmount || 0), Number(quote.walletBalance || 0))
-              : sum, 0);
-            const remaining = Math.max(0, total - walletTotal);
+            const prepaidTotal = checkoutAllPrepaidAllocation.applied;
+            const surplusToWallet = checkoutAllPrepaidAllocation.surplusToOwnerWallet;
+            const walletTotal = checkoutAllDiscountedQuotes.reduce((sum, quote) => {
+              const prepaid = computeSharedPlayPrepaidAllocation({
+                prepaidAvailable: checkoutAllPrepaidAvailable,
+                participantDue: Number(quote.totalAmount || 0),
+                applyToParticipant: checkoutAllPrepaidAvailable > 0 && quote.participantId === checkoutAllOnlineCreditParticipantId,
+              });
+              return checkoutAllWalletIds.includes(quote.participantId)
+                ? sum + Math.min(prepaid.remainingParticipantDue, Number(quote.walletBalance || 0))
+                : sum;
+            }, 0);
+            const remaining = checkoutAllRemaining;
             return (
               <div className="space-y-3 rounded-lg border border-primary/30 bg-[var(--background)] p-4">
                 <div className="flex justify-between text-xs text-secondary-content">
@@ -4090,6 +6261,8 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 <div className="flex justify-between border-t border-[#27272a] pt-3 text-base font-black">
                   <span>Total after discount</span><span className="text-primary">₹{total.toFixed(2)}</span>
                 </div>
+                {prepaidTotal > 0 && <div className="flex justify-between text-xs text-sky-300"><span>Online payment credit</span><span>−₹{prepaidTotal.toFixed(2)}</span></div>}
+                {surplusToWallet > 0 && <div className="flex justify-between text-xs text-emerald-300"><span>Remaining to owner wallet</span><span>₹{surplusToWallet.toFixed(2)}</span></div>}
                 {walletTotal > 0 && <div className="flex justify-between text-xs text-emerald-300"><span>Wallet credits</span><span>−₹{walletTotal.toFixed(2)}</span></div>}
                 <div className="flex justify-between border-t border-[#27272a] pt-3 text-sm font-bold">
                   <span>Collect now</span><span>₹{remaining.toFixed(2)}</span>
@@ -4149,9 +6322,48 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   <span>Total due</span><span className="text-primary">₹{participantDiscountedTotal.toFixed(2)}</span>
                 </div>
                 {participantDiscountAmount > 0 && participantDiscountValid && <div className="mt-2 flex justify-between text-xs text-green-300"><span>Manual discount</span><span>−₹{participantDiscountAmount.toFixed(2)}</span></div>}
+                {participantPrepaidApplied > 0 && <div className="mt-2 flex justify-between text-xs text-sky-300"><span>Online payment credit</span><span>−₹{participantPrepaidApplied.toFixed(2)}</span></div>}
+                {participantPrepaidAllocation.surplusToOwnerWallet > 0 && <div className="mt-1 flex justify-between text-xs text-emerald-300"><span>Surplus to owner wallet</span><span>₹{participantPrepaidAllocation.surplusToOwnerWallet.toFixed(2)}</span></div>}
                 <div className="mt-2 flex justify-between text-xs text-secondary-content"><span>Payment now</span><span>₹{participantPaymentAmount.toFixed(2)}</span></div>
                 <div className="mt-1 flex justify-between text-xs font-bold text-amber-300"><span>Remaining after payment</span><span>₹{participantBalanceAfterPayment.toFixed(2)}</span></div>
               </div>
+
+              {participantPrepaidAvailable > 0 && (
+                <label className="flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-sky-500/30 bg-sky-500/5 p-3">
+                  <input
+                    type="checkbox"
+                    checked={isCurrentParticipantOnlineCreditTarget}
+                    onChange={(event) => {
+                      if (event.target.checked) {
+                        setParticipantOnlineCreditTargetId(participantCheckoutQuote.participantId);
+                      } else {
+                        const fallback =
+                          participantCheckoutQuote.ownerParticipantId &&
+                          participantCheckoutQuote.ownerParticipantId !== participantCheckoutQuote.participantId
+                            ? participantCheckoutQuote.ownerParticipantId
+                            : null;
+                        setParticipantOnlineCreditTargetId(fallback);
+                      }
+                    }}
+                    className="mt-1 h-4 w-4 shrink-0 accent-sky-400"
+                  />
+                  <span className="min-w-0 flex-1 break-words">
+                    <span className="block text-sm font-bold text-sky-200">
+                      Apply online payment credit (₹{participantPrepaidAvailable.toFixed(2)} available)
+                    </span>
+                    <span className="block text-xs text-secondary-content">
+                      {isCurrentParticipantOnlineCreditTarget
+                        ? participantPrepaidAllocation.surplusToOwnerWallet > 0
+                          ? `Covers ₹${participantPrepaidApplied.toFixed(2)}. Remaining ₹${participantPrepaidAllocation.surplusToOwnerWallet.toFixed(2)} goes to booking owner's wallet (“${participantSurplusNote}”).`
+                          : `Covers ₹${participantPrepaidApplied.toFixed(2)} from the pre-paid booking amount.`
+                        : participantCheckoutQuote.ownerParticipantId &&
+                            participantCheckoutQuote.ownerParticipantId !== participantCheckoutQuote.participantId
+                          ? "Reserved for booking owner by default. Check to apply to this player instead."
+                          : "Unchecked: leaves pre-paid credit for checkout all or another player."}
+                    </span>
+                  </span>
+                </label>
+              )}
 
               <div className="rounded-lg border border-[#27272a] p-3">
                 <Label htmlFor="participant-checkout-discount" className="mb-2 block text-xs font-bold uppercase text-secondary-content">Discount</Label>
@@ -4162,18 +6374,14 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                 {!participantDiscountValid && <p className="mt-2 text-xs text-red-400">Discount cannot exceed this participant&apos;s bill of ₹{participantRawTotal.toFixed(2)}.</p>}
               </div>
 
+              {walletEnabled && (
               <label className="flex w-full min-w-0 cursor-pointer items-start gap-3 rounded-lg border border-[#27272a] p-3">
                 <input
                   type="checkbox"
                   checked={participantCheckoutUseWallet}
                   disabled={!participantCheckoutQuote.customerId || participantCheckoutQuote.walletBalance <= 0}
                   onChange={(event) => {
-                    const useWallet = event.target.checked;
-                    setParticipantCheckoutUseWallet(useWallet);
-                    const due = participantDiscountedTotal - (useWallet
-                      ? Math.min(participantDiscountedTotal, Number(participantCheckoutQuote.walletBalance))
-                      : 0);
-                    setParticipantCheckoutUpiAmount(Math.max(0, due - Number(participantCheckoutCashAmount || 0) - Number(participantCheckoutCardAmount || 0)).toFixed(2));
+                    setParticipantCheckoutUseWallet(event.target.checked);
                   }}
                   className="mt-1 h-4 w-4 shrink-0 accent-emerald-500"
                 />
@@ -4186,6 +6394,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
                   </span>
                 </span>
               </label>
+              )}
 
               {participantExternalDue > 0 && (
                 <div className="space-y-3 rounded-lg border border-[#27272a] p-3">
@@ -4211,11 +6420,143 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, openFoo
         </DialogContent>
       </Dialog>
 
+      <Dialog open={!!frameResultSession} onOpenChange={(open) => { if (!open && !savingFrameResult) setFrameResultSession(null); }}>
+        <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto border-[#3f3f46] bg-[var(--background)] p-5 text-white sm:p-6">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-black">Select frame winners</DialogTitle>
+            <DialogDescription className="text-secondary-content">
+              Select the winner(s). The remaining players share this frame&apos;s charge.
+            </DialogDescription>
+          </DialogHeader>
+          {frameResultSession && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3 rounded-xl border border-[#303136] bg-[var(--surface)] p-3.5">
+                <div className="min-w-0">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-content">Frame time</p>
+                  <p className="mt-1 text-sm font-semibold text-white">
+                    {formatClockTime12h(frameResultSession.startedAt)} – {formatClockTime12h(frameResultSession.endedAt)}
+                  </p>
+                </div>
+                <div className="shrink-0 text-right">
+                  <p className="text-[10px] font-bold uppercase tracking-wider text-secondary-content">Full charge</p>
+                  <p className="mt-1 text-lg font-black text-primary">
+                    {typeof frameResultAmount === "number" ? `INR ${frameResultAmount.toFixed(2)}` : "Calculating…"}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-3">
+                <p className="text-xs font-bold uppercase tracking-wide text-secondary-content">Select the winner(s)</p>
+                <span className="rounded-full bg-[var(--surface)] px-2.5 py-1 text-[11px] font-semibold text-secondary-content">
+                  {frameWinnerIds.length} winner{frameWinnerIds.length === 1 ? "" : "s"} selected
+                </span>
+              </div>
+              <div className="space-y-2">
+                {frameResultSession.participantIds.map((participantId) => {
+                  const participant = booking?.shared_play_participants?.find((row: any) => row.id === participantId);
+                  const selected = frameWinnerIds.includes(participantId);
+                  return (
+                    <button
+                      key={participantId}
+                      type="button"
+                      aria-pressed={selected}
+                      disabled={savingFrameResult}
+                      onClick={() => setFrameWinnerIds((current) => selected
+                        ? current.filter((id) => id !== participantId)
+                        : [...current, participantId])}
+                      className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-3 text-left transition-colors ${selected
+                        ? "border-emerald-400 bg-emerald-400/10"
+                        : "border-[#303136] bg-[var(--surface)] hover:border-zinc-500"}`}
+                    >
+                      {selected
+                        ? <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-300" />
+                        : <span className="h-5 w-5 shrink-0 rounded-full border-2 border-zinc-600" />}
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate font-bold text-white">{participant?.name || "Unknown player"}</span>
+                        <span className={`mt-0.5 block text-xs ${selected ? "text-emerald-200" : "text-secondary-content"}`}>
+                          {selected
+                            ? "No charge for this frame"
+                            : "Pays a share of the frame charge"}
+                        </span>
+                      </span>
+                      <span className={`shrink-0 rounded-full px-2.5 py-1 text-xs font-bold ${selected
+                        ? "bg-emerald-300/15 text-emerald-200"
+                        : "bg-amber-300/10 text-amber-200"}`}>
+                        {selected ? "Winner" : "Loser"}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              {frameWinnerIds.length > 0 && frameWinnerIds.length < frameResultSession.participantIds.length && (
+                <div className="rounded-xl border border-emerald-400/20 bg-emerald-400/[0.07] p-3.5">
+                  <p className="text-sm font-bold text-white">
+                    {frameResultSession.participantIds.length - frameWinnerIds.length === 1
+                      ? "The remaining player pays the full frame charge."
+                      : "The remaining players split the frame charge evenly."}
+                  </p>
+                  <p className="mt-1 text-xs text-secondary-content">
+                    {typeof frameResultAmount === "number"
+                      ? `Estimated share: INR ${(frameResultAmount / (frameResultSession.participantIds.length - frameWinnerIds.length)).toFixed(2)} per loser.`
+                      : "The share will be calculated from the frame charge."}
+                  </p>
+                </div>
+              )}
+              {frameWinnerIds.length === 0 && (
+                <p className="text-xs text-secondary-content">Select at least one winner. The remaining player(s) will share the frame charge.</p>
+              )}
+              {frameWinnerIds.length === frameResultSession.participantIds.length && (
+                <p className="text-xs font-medium text-amber-300">Leave at least one player unselected to pay the frame charge.</p>
+              )}
+            </div>
+          )}
+          <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-between">
+            {frameResultSession?.loserIds?.length ? (
+              <Button type="button" variant="ghost" disabled={savingFrameResult} onClick={() => void saveFrameResult([], true)} className="whitespace-nowrap px-2 text-xs text-secondary-content">
+                Clear result
+              </Button>
+            ) : <span />}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button type="button" variant="ghost" disabled={savingFrameResult} onClick={() => setFrameResultSession(null)} className="whitespace-nowrap">Cancel</Button>
+              {booking?.status === "checked_in" && activePlayers.length === 0 && (frameResultSession?.participantIds?.length || 0) >= 2 && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={savingFrameResult || savingSharedPlay || frameWinnerIds.length === 0 || frameWinnerIds.length >= (frameResultSession?.participantIds.length || 0)}
+                  onClick={() => void saveFrameResult(frameWinnerIds, false, true)}
+                  className="whitespace-nowrap border-emerald-500/40 text-emerald-300 hover:bg-emerald-500/10"
+                >
+                  Save &amp; Start Next Frame
+                </Button>
+              )}
+              <Button
+                type="button"
+                disabled={savingFrameResult || frameWinnerIds.length === 0 || frameWinnerIds.length >= (frameResultSession?.participantIds.length || 0)}
+                onClick={() => void saveFrameResult(frameWinnerIds)}
+                className="whitespace-nowrap bg-primary font-black text-black hover:bg-primary-hover"
+              >
+                {savingFrameResult ? <Loader2 className="mr-2 h-4 w-4 animate-spin" /> : null}
+                Save result
+              </Button>
+            </div>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       <CheckInSessionDialog
         target={booking}
         open={checkInOpen}
         onOpenChange={setCheckInOpen}
         onCheckedIn={async () => {
+          await loadBookingDetails();
+          onUpdate?.();
+        }}
+      />
+
+      <RescheduleBookingDialog
+        booking={booking}
+        open={rescheduleOpen}
+        onOpenChange={setRescheduleOpen}
+        onRescheduled={async () => {
           await loadBookingDetails();
           onUpdate?.();
         }}

@@ -3,6 +3,7 @@
 import { supabaseAdmin } from "@/lib/supabase/server";
 import { getVerifiedCustomerPhone } from "@/lib/auth/customer-session";
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
 
 const fetchCachedBookingMenuItems = createCachedQuery(
   async () => {
@@ -30,6 +31,63 @@ export async function getMenuItems() {
   }
 }
 
+export async function getBookingOrderedFood(bookingId: string) {
+  try {
+    if (!bookingId) {
+      return { success: false, items: [] as any[] };
+    }
+
+    const verifiedPhone = await getVerifiedCustomerPhone();
+    if (!verifiedPhone) {
+      return { success: false, verificationRequired: true, items: [] as any[] };
+    }
+
+    const { data: booking, error } = await supabaseAdmin
+      .from("bookings")
+      .select(`
+        id,
+        booking_number,
+        food_subtotal,
+        booking_food_items(
+          id,
+          menu_item_id,
+          item_name,
+          item_category,
+          quantity,
+          unit_price,
+          line_total,
+          status,
+          created_at
+        )
+      `)
+      .eq("id", bookingId)
+      .eq("customer_phone", verifiedPhone)
+      .maybeSingle();
+
+    if (error) throw error;
+    if (!booking) {
+      return { success: false, items: [] as any[] };
+    }
+
+    const items = (booking.booking_food_items || [])
+      .filter((item: any) => String(item.status || "").toLowerCase() !== "cancelled")
+      .sort(
+        (a: any, b: any) =>
+          new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+      );
+
+    return {
+      success: true,
+      bookingNumber: booking.booking_number,
+      foodSubtotal: Number(booking.food_subtotal || 0),
+      items,
+    };
+  } catch (err: any) {
+    console.error("Error fetching booking ordered food:", err);
+    return { success: false, error: err.message, items: [] as any[] };
+  }
+}
+
 export async function addFoodToBooking(
   bookingId: string,
   foodItems: Array<{
@@ -42,6 +100,11 @@ export async function addFoodToBooking(
   }>
 ) {
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled." };
+    }
+
     // Get booking details first
     const { data: booking, error: bookingError } = await supabaseAdmin
       .from("bookings")

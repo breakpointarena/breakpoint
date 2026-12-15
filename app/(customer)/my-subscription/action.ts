@@ -1,5 +1,6 @@
 'use server'
 
+import { createHash } from 'node:crypto'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { arenaDate, arenaToday } from "@/lib/utils/dates";
 import { getVerifiedCustomerPhone } from '@/lib/auth/customer-session'
@@ -219,8 +220,87 @@ export interface CustomerHeaderState {
   phone: string | null
   /** The verified customer's display name, when present in the customer record. */
   name: string | null
+  /** The verified customer's profile photo URL, when present. */
+  photoUrl: string | null
   /** Their membership, or null for none - and always null without a session. */
   plan: ActivePlanSummary | null
+}
+
+const CUSTOMER_PHOTO_EXT: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/avif': 'avif',
+}
+
+export async function uploadMyCustomerPhotoAction(formData: FormData): Promise<
+  { success: true; photoUrl: string } | { success: false; error: string }
+> {
+  try {
+    const phone = await getVerifiedCustomerPhone()
+    if (!phone) return { success: false, error: 'Please verify your mobile number first.' }
+
+    const file = formData.get('photo')
+    if (!(file instanceof File) || file.size === 0) {
+      return { success: false, error: 'Choose an image file to upload.' }
+    }
+    const ext = CUSTOMER_PHOTO_EXT[file.type]
+    if (!ext) {
+      return { success: false, error: 'Use a JPG, PNG, WebP, or AVIF image.' }
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      return { success: false, error: 'Photo must be 8 MB or smaller.' }
+    }
+
+    const buffer = Buffer.from(await file.arrayBuffer())
+    const hash = createHash('sha256').update(buffer).digest('hex')
+    const path = `${hash}.${ext}`
+
+    const { error: uploadError } = await supabaseAdmin.storage
+      .from('customer-photos')
+      .upload(path, buffer, { contentType: file.type, upsert: false })
+
+    if (uploadError && !/already exists|duplicate/i.test(uploadError.message || '')) {
+      return { success: false, error: uploadError.message || 'Could not upload photo.' }
+    }
+
+    const { data: urlData } = supabaseAdmin.storage.from('customer-photos').getPublicUrl(path)
+    const photoUrl = urlData.publicUrl
+
+    const { error: updateError } = await supabaseAdmin
+      .from('customers')
+      .update({ photo_url: photoUrl, updated_at: new Date().toISOString() })
+      .eq('phone', phone)
+
+    if (updateError) {
+      return { success: false, error: updateError.message || 'Could not save photo.' }
+    }
+
+    return { success: true, photoUrl }
+  } catch (err: any) {
+    console.error('uploadMyCustomerPhotoAction error:', err)
+    return { success: false, error: err?.message || 'Could not upload photo.' }
+  }
+}
+
+export async function removeMyCustomerPhotoAction(): Promise<
+  { success: true } | { success: false; error: string }
+> {
+  try {
+    const phone = await getVerifiedCustomerPhone()
+    if (!phone) return { success: false, error: 'Please verify your mobile number first.' }
+
+    const { error } = await supabaseAdmin
+      .from('customers')
+      .update({ photo_url: null, updated_at: new Date().toISOString() })
+      .eq('phone', phone)
+
+    if (error) return { success: false, error: error.message || 'Could not remove photo.' }
+    return { success: true }
+  } catch (err: any) {
+    console.error('removeMyCustomerPhotoAction error:', err)
+    return { success: false, error: err?.message || 'Could not remove photo.' }
+  }
 }
 
 /**
@@ -239,19 +319,24 @@ export interface CustomerHeaderState {
 export async function getCustomerHeaderState(): Promise<CustomerHeaderState> {
   try {
     const phone = await getVerifiedCustomerPhone()
-    if (!phone) return { phone: null, name: null, plan: null }
+    if (!phone) return { phone: null, name: null, photoUrl: null, plan: null }
 
     const { data: customer } = await supabaseAdmin
       .from('customers')
-      .select('name')
+      .select('name, photo_url')
       .eq('phone', phone)
       .maybeSingle()
 
-    return { phone, name: customer?.name?.trim() || null, plan: await activePlanForPhone(phone) }
+    return {
+      phone,
+      name: customer?.name?.trim() || null,
+      photoUrl: customer?.photo_url || null,
+      plan: await activePlanForPhone(phone),
+    }
   } catch (err) {
     // The header is decoration; it must never take the page down with it.
     console.error('getCustomerHeaderState error:', err)
-    return { phone: null, name: null, plan: null }
+    return { phone: null, name: null, photoUrl: null, plan: null }
   }
 }
 

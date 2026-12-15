@@ -13,6 +13,7 @@ import { getMyBookings } from "./actions";
 import { CustomerAuthGate } from "@/components/auth/CustomerAuthGate";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { QRCodeSVG } from "qrcode.react";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
 /**
  * Rendered only behind CustomerAuthGate, so the customer is already known.
@@ -26,6 +27,13 @@ function RetrieveBookingContent({ phone }: { phone: string }) {
   const [isLoading, setIsLoading] = useState(true);
   const [selectedBooking, setSelectedBooking] = useState<any>(null);
   const [sessionLapsed, setSessionLapsed] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+
+  useEffect(() => {
+    getPublicArenaSettings()
+      .then((res) => setFoodEnabled(res.foodEnabled))
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -677,11 +685,32 @@ function RetrieveBookingContent({ phone }: { phone: string }) {
                   Food & Add-ons
                 </h3>
                 <div className="space-y-2">
-                  {selectedBooking.booking_food_items.map((item: any, idx: number) => (
-                    <div key={idx} className="flex items-center justify-between py-3 px-4 bg-zinc-950/50 rounded-lg border border-zinc-900 hover:border-primary/30 transition-all">
-                      <div className="flex items-center gap-3">
+                  {selectedBooking.booking_food_items
+                    .filter((item: any) => String(item.status || "").toLowerCase() !== "cancelled")
+                    .slice()
+                    .sort(
+                      (a: any, b: any) =>
+                        new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+                    )
+                    .map((item: any, idx: number) => (
+                    <div key={item.id || idx} className="flex items-center justify-between py-3 px-4 bg-zinc-950/50 rounded-lg border border-zinc-900 hover:border-primary/30 transition-all">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-zinc-300 font-bold">{item.item_name}</span>
                         <span className="text-xs text-zinc-400 font-black bg-zinc-900 px-2 py-1 rounded">x{item.quantity}</span>
+                        {idx === 0 && (
+                          <span className="text-[10px] font-black uppercase px-1.5 py-0.5 rounded bg-primary/15 text-primary border border-primary/25">
+                            Recent
+                          </span>
+                        )}
+                        {item.created_at && (
+                          <span className="text-[11px] text-zinc-500">
+                            {new Date(item.created_at).toLocaleTimeString("en-IN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              timeZone: "Asia/Kolkata",
+                            })}
+                          </span>
+                        )}
                       </div>
                       <span className="text-primary font-black">₹{item.line_total}</span>
                     </div>
@@ -692,14 +721,14 @@ function RetrieveBookingContent({ phone }: { phone: string }) {
 
             {/* Action Buttons */}
             <div className="space-y-3 animate-in fade-in slide-in-from-bottom-4 duration-500 delay-500">
-              {(selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
+              {foodEnabled && (selectedBooking.status === 'confirmed' || selectedBooking.status === 'checked_in') && (
                 <Button
                   onClick={() => router.push(`/food?bookingId=${selectedBooking.id}&bookingNumber=${selectedBooking.booking_number}&phone=${selectedBooking.customer_phone}&name=${selectedBooking.customer_name}&date_of_birth=${selectedBooking.customer_dob || ''}`)}
                   variant="gradient"
                   className="w-full h-14 rounded-xl text-sm shadow-[0_0_30px_rgba(255,193,7,0.4)] hover:shadow-[0_0_45px_rgba(255,193,7,0.6)]"
                 >
                   <UtensilsCrossed className="h-5 w-5 mr-2" />
-                  ORDER FOOD & DRINKS
+                  {selectedBooking.booking_food_items?.length > 0 ? "ADD MORE FOOD & DRINKS" : "ORDER FOOD & DRINKS"}
                 </Button>
               )}
               <Button

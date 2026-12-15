@@ -11,11 +11,15 @@ import { EditFoodModal } from "@/components/admin/food/EditFoodModal";
 import { FoodGrid } from "@/components/admin/food/FoodGrid";
 import { MenuItem } from "@/lib/types/food";
 import { toast } from "sonner";
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 
 export default function FoodPage() {
   const [isPending, startTransition] = useTransition();
   const [itemsArray, setItemsArray] = useState<MenuItem[]>([]);
   const [isLoadingData, setIsLoadingData] = useState(true);
+  const [foodEnabled, setFoodEnabled] = useState(true);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [categoryTab, setCategoryTab] = useState("All Menu");
@@ -27,6 +31,12 @@ export default function FoodPage() {
   const fetchFreshItems = async () => {
     setIsLoadingData(true);
     try {
+      const settingsRes = await getArenaSettingsAction();
+      if (settingsRes.success && !settingsRes.settings.foodEnabled) {
+        setFoodEnabled(false);
+        return;
+      }
+      setFoodEnabled(true);
       const result = await getMenuItems();
       if (result.success) {
         setItemsArray(result.menuItems as MenuItem[] || []);
@@ -70,6 +80,22 @@ export default function FoodPage() {
       }
     });
   };
+
+  if (!isLoadingData && !foodEnabled) {
+    return (
+      <div className="flex flex-col gap-6 p-8 bg-[var(--background)] min-h-screen text-white">
+        <Card className="bg-[var(--surface)] border-[#27272a] max-w-lg p-8 space-y-4">
+          <h1 className="text-xl font-bold tracking-tight text-white">Food &amp; Beverage Module Disabled</h1>
+          <p className="text-sm text-[#a1a1aa]">
+            Food &amp; beverage ordering is currently turned off in Arena Settings. Re-enable it to manage menu items or add food to bookings.
+          </p>
+          <Button asChild className="bg-primary hover:bg-primary-hover text-black font-bold w-fit">
+            <Link href="/admin/settings">Open Arena Settings</Link>
+          </Button>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col gap-6 p-8 bg-[var(--background)] min-h-screen text-white animate-in fade-in duration-500">

@@ -143,6 +143,10 @@ const foodCartSlice = createSlice({
       state.customerDob = null;
     },
 
+    clearItems: (state) => {
+      state.items = [];
+    },
+
     clearCart: (state) => {
       state.items = [];
       state.bookingId = null;
@@ -162,6 +166,7 @@ export const {
   decrementQuantity,
   setBookingContext,
   clearBookingContext,
+  clearItems,
   clearCart,
 } = foodCartSlice.actions;
 

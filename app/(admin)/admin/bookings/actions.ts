@@ -14,7 +14,19 @@ import { decideCheckout, type CheckoutDecision } from "@/lib/bookings/checkoutGu
 import { deviceCharge, extraPlayersCharge, hourlyRateForPlayerCount, perExtraPlayerCharge } from "@/lib/payments/money";
 import { isBillableBooking, settlementStatus } from "@/lib/payments/paymentStatus";
 import { roundToTwo } from "@/lib/currency";
-import { calculateSharedPlayShares, getSharedPlaySessions } from "@/lib/bookings/sharedPlay";
+import {
+  calculateSharedPlayShares,
+  computeSharedPlayPrepaidAllocation,
+  computeSharedPlayPrepaidAvailable,
+  formatSharedPlayWalletSurplusNote,
+  getSharedPlayFrames,
+  getSharedPlayParticipantChargeAmount,
+  getSharedPlaySessions,
+  getUnresolvedLoserPayFrames,
+  resolveSharedPlayOwnerParticipantId,
+  supportsSplitOrLoserPayMode,
+} from "@/lib/bookings/sharedPlay";
+import type { BookingPlayMode } from "@/lib/types/shared-play";
 import {
   getActiveBusinessDate,
   getBookingQueryBounds,
@@ -46,7 +58,7 @@ import {
   toClockTime,
   toSlotDate
 } from "@/lib/bookings/walkInSession";
-import { arenaClockTime, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
+import { arenaClockTime, arenaDate, arenaToday, BOOKING_WINDOW_ERROR, isBookingDateStringWithinWindow } from "@/lib/utils/dates";
 import { fetchDeviceTypeOccupancy } from "@/lib/bookings/deviceTypeOccupancy";
 import { MINUTES_PER_DAY, occupiedRangeFor, type DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import {
@@ -75,6 +87,7 @@ import {
 } from "@/lib/payments/availability";
 import { getOccupancyByDevice } from "@/lib/devices/occupancy";
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
+import { getArenaSettings } from "@/lib/settings/server";
 
 /** Rupee tolerance for float comparisons on money. */
 const MONEY_EPSILON = 0.01
@@ -158,6 +171,7 @@ export interface TimelineBooking {
 const BOOKING_LIST_SELECT = `
         id,
         customer_id,
+        customer:customers(photo_url),
         booking_number,
         booking_source,
         customer_name,
@@ -188,6 +202,9 @@ const BOOKING_LIST_SELECT = `
         lock_expires_at,
         billed_on_actual_time,
         shared_play_enabled,
+        play_mode,
+        shared_play_online_credit_participant_id,
+        shared_play_prepaid_surplus_credited,
         walk_in_device_type_id,
         walk_in_preferred_device_id,
         walk_in_pending_start_time,
@@ -203,6 +220,7 @@ const BOOKING_LIST_SELECT = `
           device_id,
           device_type,
           device_station_number,
+          devices(device_type:device_types(id, name)),
           duration_hours,
           hourly_rate,
           slot_total,
@@ -281,7 +299,7 @@ async function attachSharedPlayPeriods(bookings: any[]) {
 
   const { data: participants, error } = await supabaseAdmin
     .from("shared_play_participants")
-    .select("id, booking_id, name, customer_id, customer:customers(id, name, phone, email), shared_play_periods(id, started_at, ended_at, hourly_rate, extra_player_rate, included_players)")
+    .select("id, booking_id, name, customer_id, prepaid_credit_applied, customer:customers(id, name, phone, email, photo_url), shared_play_periods(id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
     .in("booking_id", sharedBookingIds);
   if (error) throw error;
 
@@ -489,6 +507,7 @@ export async function getBookingDetails(bookingId: string) {
       .from("bookings")
       .select(`
         *,
+        customer:customers(id, name, phone, email, date_of_birth, photo_url),
         booking_device_slots(
           id,
           device_id,
@@ -548,15 +567,36 @@ export async function getBookingDetails(bookingId: string) {
     if (error) throw error;
 
     let latestSharedPlayChange: { id: string; action_label: string; created_at: string } | null = null;
+    let sharedPlayPrepaidAvailable = 0;
     if (data.shared_play_enabled || data.status === "checked_in") {
       const { data: participants, error: participantError } = await supabaseAdmin
         .from("shared_play_participants")
-        .select("id, name, customer_id, customer:customers(id, name, phone, email), billed_amount, charge_amount, checked_out_at, settled_amount, wallet_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players)")
+        .select("id, name, customer_id, customer:customers(id, name, phone, email, date_of_birth, photo_url), billed_amount, charge_amount, prepaid_credit_applied, checked_out_at, settled_amount, wallet_amount, manual_discount_amount, shared_play_periods(id, started_at, ended_at, amount, hourly_rate, extra_player_rate, included_players, frame_result)")
         .eq("booking_id", bookingId)
         .order("created_at", { ascending: true });
       if (participantError) throw participantError;
       data.shared_play_participants = participants || [];
-      if (data.status === "checked_in" && data.billed_on_actual_time === true) {
+      if (data.shared_play_enabled) {
+        const { data: paymentEvents, error: paymentEventsError } = await supabaseAdmin
+          .from("shared_play_payment_events")
+          .select("paid_amount")
+          .eq("booking_id", bookingId);
+        if (paymentEventsError) throw paymentEventsError;
+        const settledEventsTotal = (paymentEvents || []).reduce(
+          (sum: number, row: any) => sum + Number(row.paid_amount || 0),
+          0
+        );
+        const prepaidAllocatedTotal = (participants || []).reduce(
+          (sum: number, row: any) => sum + Number(row.prepaid_credit_applied || 0),
+          0
+        );
+        sharedPlayPrepaidAvailable = computeSharedPlayPrepaidAvailable({
+          bookingAmountPaid: data.amount_paid,
+          settledPaymentEventsTotal: settledEventsTotal,
+          prepaidAllocatedTotal,
+        });
+      }
+      if (data.status === "checked_in" && (data.billed_on_actual_time === true || data.shared_play_enabled === true)) {
         const { data: latestChange, error: historyError } = await supabaseAdmin
           .from("shared_play_change_history")
           .select("id, action_label, created_at")
@@ -639,6 +679,7 @@ export async function getBookingDetails(bookingId: string) {
       booking: {
         ...data,
         latest_shared_play_change: latestSharedPlayChange,
+        shared_play_prepaid_available: sharedPlayPrepaidAvailable,
         total_amount: correctTotal, // Override with calculated value
         // Flags the food/accessories an admin added and nobody has paid for yet, which is
         // the only items the UI may offer to remove.
@@ -1213,15 +1254,57 @@ async function resolveCheckoutStatus(bookingId: string): Promise<CheckoutDecisio
   });
 }
 
+async function ensureNoActiveSharedPlayPlayers(
+  bookingId: string,
+  options?: { allowOpenPlayers?: boolean }
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { data: booking, error: bookingError } = await supabaseAdmin
+    .from("bookings")
+    .select("shared_play_enabled, play_mode")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (bookingError) throw bookingError;
+  if (!booking?.shared_play_enabled) return { ok: true };
+
+  const { data: participants, error: participantsError } = await supabaseAdmin
+    .from("shared_play_participants")
+    .select("id, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
+    .eq("booking_id", bookingId);
+  if (participantsError) throw participantsError;
+
+  const periods = (participants || []).flatMap((participant: any) =>
+    (participant.shared_play_periods || []).map((period: any) => ({
+      ...period,
+      participant_id: participant.id,
+    }))
+  );
+
+  if (!options?.allowOpenPlayers && periods.some((period: any) => !period.ended_at)) {
+    return { ok: false, error: "Sit out all active players before checking out." };
+  }
+
+  if (booking.play_mode === "loser_pays") {
+    const frames = getSharedPlayFrames(periods, new Date());
+    if (getUnresolvedLoserPayFrames(frames).length > 0) {
+      return { ok: false, error: "Select winner(s) for every finished frame before checking out." };
+    }
+  }
+  return { ok: true };
+}
+
 export async function checkOutBooking(bookingId: string) {
   await requireStaff();
 
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false, error: activeCheck.error };
+
     const allowed = await resolveCheckoutStatus(bookingId);
     if (!allowed.ok) return { success: false, error: allowed.error };
 
     const now = new Date().toISOString();
     await saveSharedPlayShares(bookingId, new Date(now));
+    await creditRemainingSharedPlayPrepaidSurplus(bookingId, new Date(now));
 
     // Re-asserting the status in the WHERE clause closes the gap between the read
     // above and this write, so two staff checking the same booking out at once
@@ -1247,6 +1330,74 @@ export async function checkOutBooking(bookingId: string) {
   } catch (err: any) {
     console.error("Check-out booking error:", err);
     return { success: false, error: err.message };
+  }
+}
+
+/**
+ * Close a checked-in Shared Play advance booking without immediate payment,
+ * finalizing participant bills for later settlement.
+ */
+export async function checkOutAdvanceSharedPlayPayLater(
+  bookingId: string,
+  statedEnd?: { date: string; clock: string }
+) {
+  await requireStaff();
+
+  try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false as const, error: activeCheck.error };
+
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, status, billed_on_actual_time, shared_play_enabled, checked_in_at")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking || booking.status !== "checked_in" || booking.shared_play_enabled !== true || booking.billed_on_actual_time === true) {
+      return { success: false as const, error: "This booking is not an active Shared Play advance session." };
+    }
+
+    let checkoutDate = new Date();
+    if (statedEnd) {
+      const resolved = resolveCheckoutTime({ ...statedEnd, checkedInAt: booking.checked_in_at, allowFuture: true });
+      if (!resolved.ok) return { success: false as const, error: resolved.error };
+      checkoutDate = new Date(`${resolved.date}T${resolved.clock}+05:30`);
+    }
+
+    const checkoutIso = checkoutDate.toISOString();
+    await closeOpenSharedPlayParticipants(bookingId, checkoutDate);
+    await saveSharedPlayShares(bookingId, checkoutDate);
+    await creditRemainingSharedPlayPrepaidSurplus(bookingId, checkoutDate);
+
+    const { data: updated, error: updateError } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        status: "completed",
+        completed_at: checkoutIso,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bookingId)
+      .eq("status", "checked_in")
+      .select("total_amount")
+      .maybeSingle();
+    if (updateError) throw updateError;
+    if (!updated) {
+      return { success: false as const, error: "This booking changed while you were working on it. Refresh and try again." };
+    }
+
+    const durationLabel = booking.checked_in_at
+      ? formatPlayedDuration(Math.max(0, Math.ceil((checkoutDate.getTime() - new Date(booking.checked_in_at).getTime()) / 60_000)))
+      : "";
+
+    revalidatePath("/admin/bookings");
+    return {
+      success: true as const,
+      totalAmount: Number(updated.total_amount || 0),
+      durationLabel,
+    };
+  } catch (err: any) {
+    console.error("Check out advance shared-play pay-later error:", err);
+    return { success: false as const, error: err?.message || "Could not check out this Shared Play booking." };
   }
 }
 
@@ -1306,23 +1457,27 @@ export async function setSharedPlayParticipants(
   /** Optional arena date for a participant who sat in on a previous day. */
   sitInDate: string | null = null,
   /** Optional arena date for a participant who sat out on a previous day. */
-  sitOutDate: string | null = null
+  sitOutDate: string | null = null,
+  /** Remove the check-in seed when Shared Play is chosen before the first frame. */
+  discardInitialPeriod = false,
+  /** Explicit play mode ('shared' | 'loser_pays') when enabling or switching mode. */
+  playMode?: BookingPlayMode | null
 ) {
   const actor = await requireStaff();
   try {
     let wasSharedPlayEnabled = false;
     let bookingCustomerName = "";
-    if (enabled) {
-      const { data: booking, error: bookingError } = await supabaseAdmin
-        .from("bookings")
-        .select("shared_play_enabled, customer_name, walk_in_device_type_id, booking_device_slots(devices(device_type:device_types(name)))")
-        .eq("id", bookingId)
-        .maybeSingle();
-      if (bookingError) throw bookingError;
-      if (!booking) return { success: false, error: "Booking not found." };
-      wasSharedPlayEnabled = booking.shared_play_enabled;
-      bookingCustomerName = String(booking.customer_name || "").trim();
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("status, shared_play_enabled, customer_id, customer_name, customer_phone, walk_in_device_type_id, booking_device_slots(devices(device_type:device_types(name)))")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking) return { success: false, error: "Booking not found." };
+    wasSharedPlayEnabled = booking.shared_play_enabled;
+    bookingCustomerName = String(booking.customer_name || "").trim();
 
+    if (enabled) {
       const { data: walkInType, error: typeError } = booking.walk_in_device_type_id
         ? await supabaseAdmin.from("device_types").select("name").eq("id", booking.walk_in_device_type_id).maybeSingle()
         : { data: null, error: null };
@@ -1342,7 +1497,13 @@ export async function setSharedPlayParticipants(
     }
     if (sitOutClock) {
       const ended = sitOutDate
-        ? resolveBackdatedStartOnDate(sitOutDate, sitOutClock)
+        ? (() => {
+            const instant = new Date(`${sitOutDate}T${sitOutClock}:00+05:30`);
+            return /^\d{4}-\d{2}-\d{2}$/.test(sitOutDate) && /^([01]\d|2[0-3]):[0-5]\d$/.test(sitOutClock) &&
+              Number.isFinite(instant.getTime()) && arenaDate(instant) === sitOutDate && arenaClockTime(instant).slice(0, 5) === sitOutClock
+              ? { ok: true as const }
+              : { ok: false as const, error: "Choose a valid sit-out date and time." };
+          })()
         : resolveBackdatedStart(sitOutClock, new Date(), null);
       if (!ended.ok) return { success: false, error: ended.error };
     }
@@ -1352,6 +1513,12 @@ export async function setSharedPlayParticipants(
     ).values()].filter(Boolean);
     const roster = normalize(rosterNames);
     const active = normalize(activeNames);
+    if (
+      discardInitialPeriod &&
+      (!enabled || wasSharedPlayEnabled || active.length > 0 || sitInClock !== null)
+    ) {
+      return { success: false, error: "The initial play period can only be cleared while setting up Shared Play." };
+    }
     const customerLinks = [...new Map(
       rosterCustomers.map((customer) => [
         customer.name.trim().toLocaleLowerCase(),
@@ -1382,11 +1549,22 @@ export async function setSharedPlayParticipants(
       }
     }
 
+    // Standard walk-ins can already have a seeded participant period for hour-pass support.
     const { data: existingParticipants, error: existingParticipantsError } = await supabaseAdmin
       .from("shared_play_participants")
-      .select("name, checked_out_at")
+      .select("id, name, checked_out_at, settled_amount")
       .eq("booking_id", bookingId);
     if (existingParticipantsError) throw existingParticipantsError;
+
+    if (!enabled && wasSharedPlayEnabled && (existingParticipants || []).some((participant: any) =>
+      participant.checked_out_at || Number(participant.settled_amount || 0) > 0
+    )) {
+      return {
+        success: false,
+        error: "Shared play cannot be changed after a participant has checked out or paid."
+      };
+    }
+
     const checkedOutNames = new Set((existingParticipants || [])
       .filter((row: any) => row.checked_out_at)
       .map((row: any) => String(row.name).trim().toLocaleLowerCase()));
@@ -1394,16 +1572,10 @@ export async function setSharedPlayParticipants(
       return { success: false, error: "A checked-out participant cannot rejoin this session." };
     }
 
-    const shouldTrackUndo = Boolean(sitInClock || sitOutClock);
+    const shouldTrackUndo = Boolean(sitInClock || sitOutClock || discardInitialPeriod);
     let historyId: string | null = null;
     if (shouldTrackUndo) {
-      const { data: booking, error: bookingError } = await supabaseAdmin
-        .from("bookings")
-        .select("status, billed_on_actual_time, shared_play_enabled")
-        .eq("id", bookingId)
-        .maybeSingle();
-      if (bookingError) throw bookingError;
-      if (!booking || booking.status !== "checked_in" || booking.billed_on_actual_time !== true) {
+      if (booking.status !== "checked_in") {
         return { success: false, error: "Undo history is available only for an active play session." };
       }
 
@@ -1441,7 +1613,8 @@ export async function setSharedPlayParticipants(
       p_sit_in_clock: sitInClock,
       p_sit_in_date: sitInDate,
       p_sit_out_clock: sitOutClock,
-      p_sit_out_date: sitOutDate
+      p_sit_out_date: sitOutDate,
+      p_discard_initial_period: discardInitialPeriod
     });
     if (error) {
       if (historyId) await supabaseAdmin.from("shared_play_change_history").delete().eq("id", historyId);
@@ -1449,12 +1622,12 @@ export async function setSharedPlayParticipants(
     }
 
     // Food ordered before Shared Play was enabled belongs to the booking
-    // customer. Attach those unassigned lines to their participant so their
-    // food appears in their individual amount and checkout breakdown.
+    // customer. Attach those unassigned lines (and link the owner customer_id)
+    // to their participant so their food and online-payment credit follow them.
     if (enabled && !wasSharedPlayEnabled && bookingCustomerName) {
       const { data: participants, error: participantsError } = await supabaseAdmin
         .from("shared_play_participants")
-        .select("id, name")
+        .select("id, name, customer_id")
         .eq("booking_id", bookingId);
       if (participantsError) throw participantsError;
       const customerParticipant = (participants || []).find((participant: any) =>
@@ -1467,6 +1640,30 @@ export async function setSharedPlayParticipants(
           .eq("booking_id", bookingId)
           .is("participant_id", null);
         if (foodAssignmentError) throw foodAssignmentError;
+
+        if (!customerParticipant.customer_id) {
+          let ownerCustomerId = booking.customer_id as string | null;
+          if (!ownerCustomerId && booking.customer_phone) {
+            const normalizedPhone = String(booking.customer_phone).replace(/\D/g, "").slice(-10);
+            if (normalizedPhone.length === 10) {
+              const { data: matchedCustomer, error: customerLookupError } = await supabaseAdmin
+                .from("customers")
+                .select("id")
+                .eq("phone", normalizedPhone)
+                .maybeSingle();
+              if (customerLookupError) throw customerLookupError;
+              ownerCustomerId = matchedCustomer?.id || null;
+            }
+          }
+          if (ownerCustomerId) {
+            const { error: ownerLinkError } = await supabaseAdmin
+              .from("shared_play_participants")
+              .update({ customer_id: ownerCustomerId })
+              .eq("id", customerParticipant.id)
+              .eq("booking_id", bookingId);
+            if (ownerLinkError) throw ownerLinkError;
+          }
+        }
       }
     }
 
@@ -1510,7 +1707,15 @@ export async function setSharedPlayParticipants(
       }
     }
 
-    return { success: true };
+      if (playMode && enabled) {
+        const { error: modeError } = await supabaseAdmin.rpc("set_booking_play_mode_v1", {
+          p_booking_id: bookingId,
+          p_play_mode: playMode,
+        });
+        if (modeError) throw modeError;
+      }
+
+      return { success: true };
   } catch (err: any) {
     console.error("Update shared play participants error:", err);
     return { success: false, error: err.message };
@@ -1530,6 +1735,163 @@ export async function undoLatestSharedPlayChange(bookingId: string) {
   }
 }
 
+/** Record a frame's losing players, or clear the result to return to an even split. */
+export async function setSharedPlayFrameLosers(
+  bookingId: string,
+  periodIds: string[],
+  loserParticipantIds: string[]
+) {
+  await requireStaff();
+  if (periodIds.length < 2 || new Set(periodIds).size !== periodIds.length) {
+    return { success: false as const, error: "This frame needs at least two different players." };
+  }
+  if (loserParticipantIds.some((id) => !id) || new Set(loserParticipantIds).size !== loserParticipantIds.length) {
+    return { success: false as const, error: "The loser selection is invalid." };
+  }
+
+  try {
+    const { data, error } = await supabaseAdmin.rpc("set_shared_play_frame_losers", {
+      p_booking_id: bookingId,
+      p_period_ids: periodIds,
+      p_loser_participant_ids: loserParticipantIds,
+    });
+    if (error) throw error;
+    revalidatePath("/admin/bookings");
+    return { success: true as const, message: String(data || "Frame result saved") };
+  } catch (error: any) {
+    return { success: false as const, error: error.message || "Could not save this frame result." };
+  }
+}
+
+/**
+ * In Loser Pays mode, end the active frame (if still running), record the
+ * winner(s) / loser(s), and optionally start the next frame immediately.
+ */
+export async function finishAndRecordLoserPayFrame(input: {
+  bookingId: string;
+  winnerParticipantIds: string[];
+  startNextFrame?: boolean;
+}) {
+  await requireStaff();
+  try {
+    if (!input.winnerParticipantIds.length) {
+      return { success: false as const, error: "Select at least one winner for this frame." };
+    }
+
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, status, shared_play_enabled, play_mode")
+      .eq("id", input.bookingId)
+      .maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking || booking.status !== "checked_in" || !booking.shared_play_enabled) {
+      return { success: false as const, error: "This Loser Pays session is no longer active." };
+    }
+
+    const { data: participants, error: participantsError } = await supabaseAdmin
+      .from("shared_play_participants")
+      .select("id, name, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
+      .eq("booking_id", input.bookingId)
+      .order("created_at", { ascending: true });
+    if (participantsError) throw participantsError;
+
+    const allParticipants = (participants || []) as Array<{
+      id: string;
+      name: string;
+      shared_play_periods: any[];
+    }>;
+    const activeParticipants = allParticipants.filter((p) =>
+      (p.shared_play_periods || []).some((period) => !period.ended_at)
+    );
+
+    if (activeParticipants.length > 0) {
+      if (activeParticipants.length < 2) {
+        return { success: false as const, error: "At least two players must be in the frame." };
+      }
+      const sitOutResult = await setSharedPlayParticipants(
+        input.bookingId,
+        true,
+        allParticipants.map((p) => p.name),
+        [],
+        [],
+        null,
+        null,
+        null,
+        null,
+        false,
+        (booking.play_mode as BookingPlayMode) || "loser_pays"
+      );
+      if (!sitOutResult.success) {
+        return { success: false as const, error: sitOutResult.error || "Could not finish the active frame." };
+      }
+    }
+
+    const { data: refreshedParticipants, error: refreshedError } = await supabaseAdmin
+      .from("shared_play_participants")
+      .select("id, name, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
+      .eq("booking_id", input.bookingId);
+    if (refreshedError) throw refreshedError;
+
+    const periods = (refreshedParticipants || []).flatMap((participant: any) =>
+      (participant.shared_play_periods || []).map((period: any) => ({
+        ...period,
+        participant_id: participant.id,
+      }))
+    );
+    const finishedFrames = getSharedPlayFrames(periods, new Date()).filter(
+      (frame) => !frame.active && frame.participantIds.length >= 2
+    );
+    const targetFrame = finishedFrames[finishedFrames.length - 1];
+    if (!targetFrame) {
+      return { success: false as const, error: "No finished multi-player frame found to record." };
+    }
+
+    const winnerSet = new Set(input.winnerParticipantIds);
+    const loserIds = targetFrame.participantIds.filter((id) => !winnerSet.has(id));
+    if (loserIds.length === 0 || loserIds.length === targetFrame.participantIds.length) {
+      return { success: false as const, error: "Select at least one winner and leave at least one loser." };
+    }
+
+    const loserResult = await setSharedPlayFrameLosers(
+      input.bookingId,
+      targetFrame.periodIds,
+      loserIds
+    );
+    if (!loserResult.success) {
+      return { success: false as const, error: loserResult.error };
+    }
+
+    if (input.startNextFrame) {
+      const lineupIds = new Set(targetFrame.participantIds);
+      const lineupNames = (refreshedParticipants || [])
+        .filter((p: any) => lineupIds.has(p.id))
+        .map((p: any) => p.name);
+      const nextResult = await setSharedPlayParticipants(
+        input.bookingId,
+        true,
+        (refreshedParticipants || []).map((p: any) => p.name),
+        lineupNames,
+        [],
+        null,
+        null,
+        null,
+        null,
+        false,
+        (booking.play_mode as BookingPlayMode) || "loser_pays"
+      );
+      if (!nextResult.success) {
+        return { success: false as const, error: nextResult.error || "Result saved, but next frame could not start." };
+      }
+    }
+
+    revalidatePath("/admin/bookings");
+    return { success: true as const, nextFrameStarted: Boolean(input.startNextFrame) };
+  } catch (error: any) {
+    console.error("Finish and record loser-pay frame error:", error);
+    return { success: false as const, error: error?.message || "Could not record this frame result." };
+  }
+}
+
 export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: string) {
   const actor = await requireStaff();
   try {
@@ -1539,13 +1901,13 @@ export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: 
       .eq("id", bookingId)
       .maybeSingle();
     if (bookingError) throw bookingError;
-    if (!booking || booking.status !== "checked_in" || booking.completed_at || booking.billed_on_actual_time !== true || booking.shared_play_enabled !== true) {
+    if (!booking || booking.status !== "checked_in" || booking.completed_at || booking.shared_play_enabled !== true) {
       return { success: false as const, error: "This shared-play session is no longer active." };
     }
 
     const { data: participants, error: participantsError } = await supabaseAdmin
       .from("shared_play_participants")
-      .select("id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players)")
+      .select("id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result)")
       .eq("booking_id", bookingId);
     if (participantsError) throw participantsError;
     if ((participants || []).some((participant: any) => participant.checked_out_at)) {
@@ -1587,6 +1949,73 @@ export async function deleteLatestSharedPlaySessionAndResumePrevious(bookingId: 
   }
 }
 
+async function creditRemainingSharedPlayPrepaidSurplus(
+  bookingId: string,
+  fallbackDate: Date = new Date()
+): Promise<number> {
+  const { data: booking, error: bookingError } = await supabaseAdmin
+    .from("bookings")
+    .select("shared_play_enabled, amount_paid, shared_play_prepaid_surplus_credited, booking_number, checked_in_at, created_at, booking_device_slots(slot_date)")
+    .eq("id", bookingId)
+    .maybeSingle();
+  if (bookingError) throw bookingError;
+  if (!booking || !booking.shared_play_enabled || Number(booking.shared_play_prepaid_surplus_credited || 0) > 0) {
+    return 0;
+  }
+
+  const [{ data: participants, error: participantsError }, { data: paymentEvents, error: eventsError }] =
+    await Promise.all([
+      supabaseAdmin
+        .from("shared_play_participants")
+        .select("prepaid_credit_applied")
+        .eq("booking_id", bookingId),
+      supabaseAdmin
+        .from("shared_play_payment_events")
+        .select("paid_amount")
+        .eq("booking_id", bookingId),
+    ]);
+  if (participantsError) throw participantsError;
+  if (eventsError) throw eventsError;
+
+  const settledEventsTotal = (paymentEvents || []).reduce(
+    (sum: number, row: any) => sum + Number(row.paid_amount || 0),
+    0
+  );
+  const prepaidAllocatedTotal = roundToTwo(
+    (participants || []).reduce(
+      (sum: number, row: any) => sum + Number(row.prepaid_credit_applied || 0),
+      0
+    )
+  );
+  const prepaidAvailable = computeSharedPlayPrepaidAvailable({
+    bookingAmountPaid: booking.amount_paid,
+    settledPaymentEventsTotal: settledEventsTotal,
+    prepaidAllocatedTotal,
+  });
+  if (prepaidAvailable <= 0) return 0;
+
+  const sessionDate =
+    booking.booking_device_slots?.[0]?.slot_date ||
+    booking.checked_in_at ||
+    booking.created_at ||
+    fallbackDate;
+  const note = formatSharedPlayWalletSurplusNote({
+    sessionDate,
+    appliedAmount: prepaidAllocatedTotal,
+    bookingNumber: booking.booking_number,
+  });
+
+  const { data: surplusData, error: surplusError } = await supabaseAdmin.rpc(
+    "credit_shared_play_prepaid_surplus_to_owner_wallet",
+    {
+      p_booking_id: bookingId,
+      p_description: note,
+    }
+  );
+  if (surplusError) throw surplusError;
+  return roundToTwo(Number((surplusData as any)?.credited_amount || 0));
+}
+
 async function sharedPlayParticipantCheckoutQuote(
   bookingId: string,
   participantId: string,
@@ -1594,13 +2023,19 @@ async function sharedPlayParticipantCheckoutQuote(
 ) {
   const { data: booking, error: bookingError } = await supabaseAdmin
     .from("bookings")
-    .select("id, status, shared_play_enabled, device_subtotal, subscription_discount, promo_discount, happy_hour_discount, booking_device_slots(hourly_rate, included_players, extra_player_charge), shared_play_participants(id, name, customer_id, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players))")
+    .select("id, status, shared_play_enabled, billed_on_actual_time, customer_id, customer_name, booking_number, amount_paid, checked_in_at, created_at, shared_play_online_credit_participant_id, shared_play_prepaid_surplus_credited, device_subtotal, subscription_discount, promo_discount, happy_hour_discount, booking_device_slots(slot_date, hourly_rate, included_players, extra_player_charge), shared_play_participants!shared_play_participants_booking_id_fkey(id, name, customer_id, prepaid_credit_applied, checked_out_at, shared_play_periods(id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result))")
     .eq("id", bookingId)
     .maybeSingle();
   if (bookingError) throw bookingError;
   if (!booking || booking.status !== "checked_in" || !booking.shared_play_enabled) {
     throw new Error("This shared-play booking is no longer active.");
   }
+
+  const { data: paymentEvents, error: paymentEventsError } = await supabaseAdmin
+    .from("shared_play_payment_events")
+    .select("paid_amount")
+    .eq("booking_id", bookingId);
+  if (paymentEventsError) throw paymentEventsError;
 
   const participant = (booking.shared_play_participants || []).find((row: any) => row.id === participantId);
   if (!participant) throw new Error("Participant not found in this booking.");
@@ -1663,6 +2098,37 @@ async function sharedPlayParticipantCheckoutQuote(
     walletBalance = Math.max(0, Number(wallet.balance || 0));
   }
 
+  const allParticipants = (booking.shared_play_participants || []) as Array<{
+    id: string;
+    name: string;
+    customer_id?: string | null;
+    prepaid_credit_applied?: number | null;
+  }>;
+  const ownerParticipantId = resolveSharedPlayOwnerParticipantId(
+    { customer_id: booking.customer_id, customer_name: booking.customer_name },
+    allParticipants
+  );
+  const participantIds = new Set(allParticipants.map((row) => row.id));
+  const selectedCreditParticipantId =
+    booking.shared_play_online_credit_participant_id && participantIds.has(booking.shared_play_online_credit_participant_id)
+      ? booking.shared_play_online_credit_participant_id
+      : ownerParticipantId;
+
+  const settledEventsTotal = (paymentEvents || []).reduce(
+    (sum: number, event: any) => sum + Number(event.paid_amount || 0),
+    0
+  );
+  const prepaidAllocatedTotal = allParticipants.reduce(
+    (sum: number, row) => sum + Number(row.prepaid_credit_applied || 0),
+    0
+  );
+  const prepaidAvailable = computeSharedPlayPrepaidAvailable({
+    bookingAmountPaid: booking.amount_paid,
+    settledPaymentEventsTotal: settledEventsTotal,
+    prepaidAllocatedTotal,
+  });
+  const sessionDate = String(slot.slot_date || booking.checked_in_at || booking.created_at || now.toISOString());
+
   return {
     participantId,
     participantName: participant.name,
@@ -1675,8 +2141,48 @@ async function sharedPlayParticipantCheckoutQuote(
     totalAmount: roundToTwo(deviceAmount + foodAmount + accessoriesAmount),
     walletBalance,
     foodItems: foodItems || [],
-    accessoryItems: accessoryItems || []
+    accessoryItems: accessoryItems || [],
+    prepaidAvailable,
+    ownerParticipantId,
+    selectedCreditParticipantId,
+    isOnlineCreditRecipient: selectedCreditParticipantId === participantId,
+    sessionDate,
+    bookingNumber: booking.booking_number || null,
   };
+}
+
+/** Choose which Shared Play participant receives the online/pre-paid booking credit. */
+export async function setSharedPlayOnlineCreditParticipant(bookingId: string, participantId: string | null) {
+  await requireStaff();
+  try {
+    if (participantId) {
+      const { data: participant, error: participantError } = await supabaseAdmin
+        .from("shared_play_participants")
+        .select("id")
+        .eq("id", participantId)
+        .eq("booking_id", bookingId)
+        .maybeSingle();
+      if (participantError) throw participantError;
+      if (!participant) {
+        return { success: false as const, error: "Selected participant was not found in this session." };
+      }
+    }
+
+    const { error } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        shared_play_online_credit_participant_id: participantId || null,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bookingId);
+    if (error) throw error;
+
+    revalidatePath("/admin/bookings");
+    return { success: true as const };
+  } catch (error: any) {
+    console.error("Set shared-play online credit participant error:", error);
+    return { success: false as const, error: error.message || "Could not update online credit recipient." };
+  }
 }
 
 export async function getSharedPlayParticipantCheckoutQuote(bookingId: string, participantId: string) {
@@ -1692,6 +2198,9 @@ export async function getSharedPlayParticipantCheckoutQuote(bookingId: string, p
 export async function getSharedPlayCheckoutAllQuotes(bookingId: string) {
   await requireStaff();
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) throw new Error(activeCheck.error);
+
     const { data: participants, error } = await supabaseAdmin
       .from("shared_play_participants")
       .select("id, checked_out_at")
@@ -1709,6 +2218,37 @@ export async function getSharedPlayCheckoutAllQuotes(bookingId: string) {
   } catch (error: any) {
     console.error("Shared-play checkout-all quote error:", error);
     return { success: false as const, error: error.message || "Could not calculate the participants' bills." };
+  }
+}
+
+/** Refresh unpaid completed Shared Play balances from their saved frame results. */
+export async function refreshUnpaidSharedPlayCharges(bookingId: string) {
+  await requireStaff();
+  try {
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, status, billed_on_actual_time, shared_play_enabled, completed_at")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking || booking.status !== "completed" || booking.shared_play_enabled !== true || !booking.completed_at) {
+      throw new Error("Only completed Shared Play sessions can be refreshed.");
+    }
+
+    const { data: participants, error: participantsError } = await supabaseAdmin
+      .from("shared_play_participants")
+      .select("id, settled_amount")
+      .eq("booking_id", bookingId);
+    if (participantsError) throw participantsError;
+    if ((participants || []).some((participant: any) => Number(participant.settled_amount || 0) > 0)) {
+      throw new Error("Charges cannot be refreshed after a participant has paid.");
+    }
+
+    await saveSharedPlayShares(bookingId, new Date(booking.completed_at));
+    revalidatePath("/admin/bookings");
+    return { success: true as const };
+  } catch (error: any) {
+    return { success: false as const, error: error.message || "Could not refresh Shared Play charges." };
   }
 }
 
@@ -1766,6 +2306,7 @@ export async function checkOutAllSharedPlayParticipants(input: {
   idempotencyKey: string;
   discountKind: "value" | "percentage";
   discountValue: number;
+  onlineCreditParticipantId?: string | null;
 }) {
   await requireStaff();
   const settledParticipants: string[] = [];
@@ -1775,6 +2316,21 @@ export async function checkOutAllSharedPlayParticipants(input: {
     }
     if (!Array.isArray(input.useWalletFor)) {
       throw new Error("Choose a valid wallet selection.");
+    }
+
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(input.bookingId);
+    if (!activeCheck.ok) {
+      throw new Error(activeCheck.error);
+    }
+
+    if (input.onlineCreditParticipantId !== undefined) {
+      const assignResult = await setSharedPlayOnlineCreditParticipant(
+        input.bookingId,
+        input.onlineCreditParticipantId
+      );
+      if (!assignResult.success) {
+        throw new Error(assignResult.error);
+      }
     }
 
     const { data: participants, error } = await supabaseAdmin
@@ -1814,6 +2370,17 @@ export async function checkOutAllSharedPlayParticipants(input: {
       return { ...quote, totalAmount: roundToTwo(gross - discount), manualDiscount: discount };
     });
 
+    const prepaidAvailable = roundToTwo(Number(quotes[0]?.prepaidAvailable || 0));
+    const preferredCreditParticipantId =
+      input.onlineCreditParticipantId !== undefined
+        ? input.onlineCreditParticipantId
+        : (quotes[0]?.selectedCreditParticipantId || quotes[0]?.ownerParticipantId || null);
+    const activeCreditRecipientId =
+      prepaidAvailable > 0 && preferredCreditParticipantId &&
+      discountedQuotes.some((quote) => quote.participantId === preferredCreditParticipantId)
+        ? preferredCreditParticipantId
+        : (prepaidAvailable > 0 ? (discountedQuotes[0]?.participantId || null) : null);
+
     let cashRemaining = roundToTwo(Number(input.cashAmount));
     let upiRemaining = roundToTwo(Number(input.upiAmount));
     let cardRemaining = roundToTwo(Number(input.cardAmount));
@@ -1821,19 +2388,33 @@ export async function checkOutAllSharedPlayParticipants(input: {
       throw new Error("Enter valid cash, UPI, and card amounts.");
     }
     const totalExternalDue = roundToTwo(discountedQuotes.reduce((sum, quote) => {
+      const applyPrepaid = quote.participantId === activeCreditRecipientId;
+      const prepaid = computeSharedPlayPrepaidAllocation({
+        prepaidAvailable,
+        participantDue: quote.totalAmount,
+        applyToParticipant: applyPrepaid,
+      });
       const wallet = input.useWalletFor.includes(quote.participantId)
-        ? Math.min(quote.totalAmount, quote.walletBalance)
+        ? Math.min(prepaid.remainingParticipantDue, quote.walletBalance)
         : 0;
-      return sum + roundToTwo(quote.totalAmount - wallet);
+      return sum + roundToTwo(prepaid.remainingParticipantDue - wallet);
     }, 0));
     if (roundToTwo(cashRemaining + upiRemaining + cardRemaining) !== totalExternalDue) {
       throw new Error(`Cash, UPI, and card must add up to the remaining amount of ₹${totalExternalDue.toFixed(2)}.`);
     }
 
+    let prepaidCreditApplied = 0;
+    let surplusCreditedToWallet = 0;
     for (const quote of discountedQuotes) {
+      const applyPrepaid = quote.participantId === activeCreditRecipientId && prepaidAvailable > 0;
+      const prepaid = computeSharedPlayPrepaidAllocation({
+        prepaidAvailable,
+        participantDue: quote.totalAmount,
+        applyToParticipant: applyPrepaid,
+      });
       const useWallet = input.useWalletFor.includes(quote.participantId);
-      const walletAmount = useWallet ? Math.min(quote.totalAmount, quote.walletBalance) : 0;
-      const externalAmount = roundToTwo(quote.totalAmount - walletAmount);
+      const walletAmount = useWallet ? Math.min(prepaid.remainingParticipantDue, quote.walletBalance) : 0;
+      const externalAmount = roundToTwo(prepaid.remainingParticipantDue - walletAmount);
       const cashAmount = roundToTwo(Math.min(cashRemaining, externalAmount));
       cashRemaining = roundToTwo(cashRemaining - cashAmount);
       const upiAmount = roundToTwo(Math.min(upiRemaining, externalAmount - cashAmount));
@@ -1841,6 +2422,13 @@ export async function checkOutAllSharedPlayParticipants(input: {
       const cardAmount = roundToTwo(externalAmount - cashAmount - upiAmount);
       if (cardAmount > cardRemaining + 0.005) throw new Error("The payment split could not be allocated.");
       cardRemaining = roundToTwo(cardRemaining - cardAmount);
+      const surplusNote = applyPrepaid
+        ? formatSharedPlayWalletSurplusNote({
+            sessionDate: quote.sessionDate,
+            appliedAmount: prepaid.applied,
+            bookingNumber: quote.bookingNumber,
+          })
+        : null;
       const { data: settlement, error: settleError } = await supabaseAdmin.rpc("wallet_settle_shared_play_participant", {
         p_booking_id: input.bookingId,
         p_participant_id: quote.participantId,
@@ -1850,16 +2438,32 @@ export async function checkOutAllSharedPlayParticipants(input: {
         p_upi_amount: upiAmount,
         p_use_wallet: useWallet,
         p_checkout_at: checkoutAt.toISOString(),
-        p_idempotency_key: `${input.idempotencyKey}:${quote.participantId}`
+        p_idempotency_key: `${input.idempotencyKey}:${quote.participantId}`,
+        p_apply_prepaid_credit: applyPrepaid,
+        p_credit_surplus_to_owner_wallet: applyPrepaid,
+        p_surplus_description: surplusNote,
       });
       if (settleError) throw settleError;
+      prepaidCreditApplied = roundToTwo(prepaidCreditApplied + Number((settlement as any)?.prepaid_credit_applied || 0));
+      surplusCreditedToWallet = roundToTwo(surplusCreditedToWallet + Number((settlement as any)?.surplus_credited_to_wallet || 0));
       if (!settlement?.already_processed) {
         await addSharedPlayManualDiscount(input.bookingId, quote.manualDiscount, input.discountKind, quote.participantId);
       }
       settledParticipants.push(quote.participantName);
     }
 
-    return { success: true as const, settledParticipants };
+    if (prepaidAvailable > 0 && !activeCreditRecipientId) {
+      surplusCreditedToWallet = roundToTwo(
+        surplusCreditedToWallet + (await creditRemainingSharedPlayPrepaidSurplus(input.bookingId, checkoutAt))
+      );
+    }
+
+    return {
+      success: true as const,
+      settledParticipants,
+      prepaidCreditApplied,
+      surplusCreditedToWallet,
+    };
   } catch (error: any) {
     console.error("Shared-play checkout-all error:", error);
     return {
@@ -1931,11 +2535,25 @@ export async function checkOutSharedPlayParticipant(input: {
   idempotencyKey: string;
   discountKind: "value" | "percentage";
   discountValue: number;
+  onlineCreditParticipantId?: string | null;
 }) {
   await requireStaff();
   try {
     if (!input.idempotencyKey || input.idempotencyKey.length < 12) {
       throw new Error("Checkout request expired. Reopen the participant checkout.");
+    }
+    const frameCheck = await ensureNoActiveSharedPlayPlayers(input.bookingId, { allowOpenPlayers: true });
+    if (!frameCheck.ok) {
+      throw new Error(frameCheck.error);
+    }
+    if (input.onlineCreditParticipantId !== undefined) {
+      const assignResult = await setSharedPlayOnlineCreditParticipant(
+        input.bookingId,
+        input.onlineCreditParticipantId
+      );
+      if (!assignResult.success) {
+        throw new Error(assignResult.error);
+      }
     }
     const quote = await sharedPlayParticipantCheckoutQuote(input.bookingId, input.participantId);
     if ((input.discountKind !== "value" && input.discountKind !== "percentage") || !Number.isFinite(input.discountValue) || input.discountValue < 0 ||
@@ -1947,8 +2565,19 @@ export async function checkOutSharedPlayParticipant(input: {
       : input.discountValue);
     if (manualDiscount > quote.totalAmount) throw new Error("Discount cannot exceed this participant's bill.");
     const discountedTotal = roundToTwo(quote.totalAmount - manualDiscount);
-    const walletAmount = input.useWallet ? Math.min(discountedTotal, quote.walletBalance) : 0;
-    const externalAmount = roundToTwo(discountedTotal - walletAmount);
+    const effectiveCreditParticipantId =
+      input.onlineCreditParticipantId !== undefined
+        ? input.onlineCreditParticipantId
+        : quote.selectedCreditParticipantId;
+    const applyPrepaidCredit =
+      quote.prepaidAvailable > 0 && effectiveCreditParticipantId === input.participantId;
+    const prepaid = computeSharedPlayPrepaidAllocation({
+      prepaidAvailable: quote.prepaidAvailable,
+      participantDue: discountedTotal,
+      applyToParticipant: applyPrepaidCredit,
+    });
+    const walletAmount = input.useWallet ? Math.min(prepaid.remainingParticipantDue, quote.walletBalance) : 0;
+    const externalAmount = roundToTwo(prepaid.remainingParticipantDue - walletAmount);
     const cashAmount = roundToTwo(Number(input.cashAmount));
     const upiAmount = roundToTwo(Number(input.upiAmount));
     const cardAmount = roundToTwo(Number(input.cardAmount));
@@ -1959,9 +2588,16 @@ export async function checkOutSharedPlayParticipant(input: {
     if (externalPaid > externalAmount + 0.01) {
       throw new Error(`Payment cannot exceed the remaining amount of ₹${externalAmount.toFixed(2)}.`);
     }
-    if (externalPaid + walletAmount <= 0 && discountedTotal > 0) {
+    if (externalPaid + walletAmount <= 0 && prepaid.remainingParticipantDue > 0) {
       throw new Error("Enter a payment greater than zero.");
     }
+    const surplusNote = applyPrepaidCredit
+      ? formatSharedPlayWalletSurplusNote({
+          sessionDate: quote.sessionDate,
+          appliedAmount: prepaid.applied,
+          bookingNumber: quote.bookingNumber,
+        })
+      : null;
     const { data, error } = await supabaseAdmin.rpc("wallet_settle_shared_play_participant", {
       p_booking_id: input.bookingId,
       p_participant_id: input.participantId,
@@ -1971,7 +2607,10 @@ export async function checkOutSharedPlayParticipant(input: {
       p_upi_amount: upiAmount,
       p_use_wallet: input.useWallet,
       p_checkout_at: quote.checkoutAt,
-      p_idempotency_key: input.idempotencyKey
+      p_idempotency_key: input.idempotencyKey,
+      p_apply_prepaid_credit: applyPrepaidCredit,
+      p_credit_surplus_to_owner_wallet: applyPrepaidCredit,
+      p_surplus_description: surplusNote,
     });
     if (error) throw error;
     if (!data?.already_processed) {
@@ -1982,6 +2621,8 @@ export async function checkOutSharedPlayParticipant(input: {
       quote: { ...quote, totalAmount: discountedTotal, manualDiscount },
       payment: data,
       paidAmount: Number(data?.paid_amount || 0),
+      prepaidCreditApplied: Number(data?.prepaid_credit_applied || 0),
+      surplusCreditedToWallet: Number(data?.surplus_credited_to_wallet || 0),
       remainingDue: Number(data?.remaining_due || 0),
     };
   } catch (error: any) {
@@ -1995,7 +2636,7 @@ export async function getCustomersForSharedPlay() {
   try {
     const { data, error } = await supabaseAdmin
       .from("customers")
-      .select("id, name, phone, email")
+      .select("id, name, phone, email, photo_url")
       .order("name", { ascending: true });
     if (error) throw error;
     return { success: true as const, customers: data || [] };
@@ -2286,7 +2927,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
 
   const { data: periodRows, error: periodsError } = await supabaseAdmin
     .from("shared_play_periods")
-    .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players")
+    .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result")
     .in("participant_id", participantIds);
   if (periodsError) throw periodsError;
   let periods = periodRows || [];
@@ -2304,7 +2945,7 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
         started_at: booking.checked_in_at,
         ended_at: endedAt.toISOString()
       })
-      .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players")
+      .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result")
       .single();
     if (insertPeriodError) throw insertPeriodError;
     periods = [period];
@@ -2529,21 +3170,22 @@ async function saveSharedPlayShares(bookingId: string, endedAt: Date) {
     ));
   }
 
-  for (const share of calculation.shares) {
-    const player = playerRows.find((row: any) => row.id === share.participantId);
+  // Include participants with no timed interval so their assigned food is still due.
+  for (const player of playerRows) {
+    const shareAmount = byParticipant.get(player.id) || 0;
     const billedAmount = Math.max(0, roundToTwo(
-      share.amount * sharedShareableRatio - (redeemed.get(share.participantId)?.amountCovered || 0)
+      shareAmount * sharedShareableRatio - (redeemed.get(player.id)?.amountCovered || 0)
     ));
     const participantUpdate: Record<string, number> = { billed_amount: billedAmount };
-    if (player?.checked_out_at) {
+    if (player.checked_out_at) {
       participantUpdate.charge_amount = Math.max(0, roundToTwo(
-        billedAmount + (participantExtrasById.get(share.participantId) || 0) - Number(player.manual_discount_amount || 0)
+        billedAmount + (participantExtrasById.get(player.id) || 0) - Number(player.manual_discount_amount || 0)
       ));
     }
     const { error } = await supabaseAdmin
       .from("shared_play_participants")
       .update(participantUpdate)
-      .eq("id", share.participantId);
+      .eq("id", player.id);
     if (error) throw error;
   }
 }
@@ -2757,8 +3399,14 @@ export async function addFoodToBooking(
   await requireStaff();
 
   try {
-    // Keep the server guard in step with the UI: checked-out bookings remain
-    // editable until fully paid, while cancelled and settled bookings are closed.
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
+    // A fully prepaid booking may still receive add-ons while checked in or just
+    // completed. Preserve its original payment as amount_paid; the new order then
+    // opens a balance due for those add-ons. Cancelled/refunded bookings are closed.
     const { data: subject, error: subjectError } = await supabaseAdmin
       .from("bookings")
       .select("status, payment_status, amount_paid, total_amount, billed_on_actual_time, completed_at, shared_play_enabled")
@@ -2776,7 +3424,7 @@ export async function addFoodToBooking(
     );
     if (
       subject.status === "cancelled" ||
-      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      (subjectPaymentStatus === "paid" && !["checked_in", "completed"].includes(subject.status)) ||
       subjectPaymentStatus === "refunded"
     ) {
       return {
@@ -3042,6 +3690,11 @@ export async function increaseFoodItemQuantity(bookingId: string, foodItemId: st
   let updatedFoodItem: { id: string; quantity: number; line_total: number } | null = null;
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
       .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total, participant_id")
@@ -3200,6 +3853,11 @@ export async function decreaseFoodItemQuantity(bookingId: string, foodItemId: st
   let updatedFoodItem: { id: string; quantity: number; line_total: number } | null = null;
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     const { data: foodItem, error: foodItemError } = await supabaseAdmin
       .from("booking_food_items")
       .select("id, booking_id, menu_item_id, item_name, quantity, unit_price, line_total, participant_id")
@@ -3550,6 +4208,11 @@ export async function addAccessoryToBooking(
   await requireStaff();
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.accessoriesEnabled) {
+      return { success: false, error: "Accessories are currently disabled in Arena Settings." };
+    }
+
     if (!bookingId || !Array.isArray(items) || items.length === 0) {
       return { success: false, error: "Select at least one accessory." };
     }
@@ -3575,7 +4238,7 @@ export async function addAccessoryToBooking(
     );
     if (
       subject.status === "cancelled" ||
-      (subjectPaymentStatus === "paid" && !(subject.shared_play_enabled && subject.status === "checked_in")) ||
+      (subjectPaymentStatus === "paid" && !["checked_in", "completed"].includes(subject.status)) ||
       subjectPaymentStatus === "refunded"
     ) {
       return {
@@ -4468,8 +5131,22 @@ export async function createWalkInSession(payload: {
    * form that checks the customer in.
    */
   plannedEndClock?: string | null;
+  /** Start shared-play or loser-pays tracking immediately after check-in. */
+  sharedPlay?: boolean;
+  playMode?: BookingPlayMode;
 }) {
   await requireStaff();
+
+  const resolvedPlayMode: BookingPlayMode =
+    payload.playMode || (payload.sharedPlay ? "shared" : "classic");
+  const isSplitOrLoserMode = resolvedPlayMode !== "classic";
+
+  if (isSplitOrLoserMode && !payload.startedClock) {
+    return {
+      success: false,
+      error: "Shared Play and Loser Pays can only be selected when this session checks in immediately."
+    };
+  }
 
   // Read before anything is written. A time the desk has to go back and correct
   // should not leave an empty booking behind for somebody to cancel.
@@ -4509,6 +5186,12 @@ export async function createWalkInSession(payload: {
       .maybeSingle();
     if (deviceTypeError) throw deviceTypeError;
     if (!deviceType) return { success: false, error: "That device type is no longer available." };
+    if (
+      isSplitOrLoserMode &&
+      !supportsSplitOrLoserPayMode(deviceType.name)
+    ) {
+      return { success: false, error: "Shared Play and Loser Pays are only available for Snooker and Pool tables." };
+    }
     if (requiresIndividualStationSelection(deviceType.name) && !payload.preferredDeviceId) {
       return { success: false, error: "Choose a station for this device type." };
     }
@@ -4585,6 +5268,7 @@ export async function createWalkInSession(payload: {
     let stationNumber: string | null = null;
     let checkedInAt: string | null = null;
     let heldUntil: string | null = null;
+    let sharedPlayError: string | null = null;
 
     if (payload.startedClock) {
       const checkIn = await checkInWalkInSession(
@@ -4599,6 +5283,23 @@ export async function createWalkInSession(payload: {
         stationNumber = checkIn.stationNumber ?? null;
         checkedInAt = checkIn.checkedInAt ?? null;
         heldUntil = checkIn.heldUntil ?? null;
+        if (isSplitOrLoserMode) {
+          const participantName = payload.customerName.trim() || "Player 1";
+          const sharedPlayResult = await setSharedPlayParticipants(
+            booking.id,
+            true,
+            [participantName],
+            [],
+            [],
+            null,
+            null,
+            null,
+            null,
+            true,
+            resolvedPlayMode
+          );
+          if (!sharedPlayResult.success) sharedPlayError = sharedPlayResult.error;
+        }
       } else {
         checkInError = checkIn.error ?? null;
       }
@@ -4612,7 +5313,8 @@ export async function createWalkInSession(payload: {
       checkedInAt,
       stationNumber,
       checkInError,
-      heldUntil
+      heldUntil,
+      sharedPlayError
     };
   } catch (err: any) {
     console.error("Create walk-in session error:", err);
@@ -4801,6 +5503,62 @@ export async function changeBookingStation(bookingId: string, deviceId: string) 
     return {
       success: false,
       error: err?.message || "Could not change the station.",
+    };
+  }
+}
+
+/** Move a confirmed advance booking to another date/time slot, keeping its duration. */
+export async function rescheduleAdvanceBookingSlot(input: {
+  bookingId: string;
+  slotDate: string;
+  startClock: string;
+  deviceId?: string | null;
+}) {
+  await requireStaff();
+
+  try {
+    const slotDate = String(input.slotDate || "").trim();
+    const startClock = String(input.startClock || "").trim().slice(0, 5);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(slotDate)) {
+      return { success: false as const, error: "Choose a valid date." };
+    }
+    if (!/^([01]\d|2[0-3]):([0-5]\d)$/.test(startClock)) {
+      return { success: false as const, error: "Choose a valid start time." };
+    }
+
+    const { data, error } = await supabaseAdmin.rpc("move_advance_booking_slot_v1", {
+      p_booking_id: input.bookingId,
+      p_slot_date: slotDate,
+      p_slot_start_time: `${startClock}:00`,
+      p_device_id: input.deviceId || null,
+    });
+    if (error) throw error;
+
+    const result = (Array.isArray(data) ? data[0] : data) as {
+      slot_date: string;
+      slot_start_time: string;
+      slot_end_time: string;
+      device_id: string;
+      station_number: string;
+    } | null;
+    if (!result) {
+      return { success: false as const, error: "Could not move this booking slot." };
+    }
+
+    revalidatePath("/admin/bookings");
+    return {
+      success: true as const,
+      slotDate: result.slot_date,
+      slotStartTime: result.slot_start_time,
+      slotEndTime: result.slot_end_time,
+      deviceId: result.device_id,
+      stationNumber: result.station_number,
+    };
+  } catch (err: any) {
+    console.error("Reschedule advance booking slot error:", err);
+    return {
+      success: false as const,
+      error: String(err?.message || "Could not move this booking slot."),
     };
   }
 }
@@ -5075,6 +5833,9 @@ export async function checkOutWalkInSession(
   await requireStaff();
 
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false, error: activeCheck.error };
+
     if (statedEnd) {
       // Checked here as well as in the database, because this is a public
       // endpoint and `statedEnd` is whatever the caller sent. The database
@@ -5210,7 +5971,7 @@ export async function checkOutWalkInSession(
 
       const { data: periods, error: periodsError } = await supabaseAdmin
         .from("shared_play_periods")
-        .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players")
+        .select("id, participant_id, started_at, ended_at, hourly_rate, extra_player_rate, included_players, frame_result")
         .in("participant_id", participantIds);
       if (periodsError) throw periodsError;
 
@@ -5825,11 +6586,15 @@ export async function closeBooking(bookingId: string) {
   await requireStaff();
 
   try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false, error: activeCheck.error };
+
     const allowed = await resolveCheckoutStatus(bookingId);
     if (!allowed.ok) return { success: false, error: allowed.error };
 
     const now = new Date().toISOString();
     await saveSharedPlayShares(bookingId, new Date(now));
+    await creditRemainingSharedPlayPrepaidSurplus(bookingId, new Date(now));
 
     const { data, error } = await supabaseAdmin
       .from("bookings")
@@ -5880,9 +6645,10 @@ export async function getBookingBillingDetails(bookingId: string) {
         payment_status,
         status,
         shared_play_enabled,
+        play_mode,
         completed_at,
         billed_on_actual_time,
-        shared_play_participants(id, checked_out_at, charge_amount, settled_amount),
+        shared_play_participants!shared_play_participants_booking_id_fkey(id, checked_out_at, charge_amount, settled_amount),
         booking_device_slots(
           id,
           duration_hours,
@@ -6002,7 +6768,7 @@ export async function getOutstandingPayments() {
   try {
     const { data, error } = await supabaseAdmin
       .from("bookings")
-      .select("id, booking_number, customer_id, customer_name, customer_phone, total_amount, amount_paid, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, payment_status, status, shared_play_enabled, created_at, updated_at, shared_play_participants(id, name, customer_id, checked_out_at, charge_amount, settled_amount, customer:customers(name, phone))")
+      .select("id, booking_number, customer_id, customer_name, customer_phone, total_amount, amount_paid, device_subtotal, food_subtotal, accessories_subtotal, subscription_discount, promo_discount, happy_hour_discount, hour_pass_discount, manual_discount, payment_status, status, shared_play_enabled, play_mode, created_at, updated_at, shared_play_participants!shared_play_participants_booking_id_fkey(id, name, customer_id, checked_out_at, charge_amount, settled_amount, customer:customers(name, phone))")
       .neq("payment_status", "refunded")
       .order("updated_at", { ascending: false });
     if (error) throw error;
@@ -6139,7 +6905,7 @@ export async function markSharedPlayParticipantBalanceAsPaid(
     }
     const { data: participant, error: participantError } = await supabaseAdmin
       .from("shared_play_participants")
-      .select("id, checked_out_at, charge_amount, settled_amount")
+      .select("id, checked_out_at, charge_amount, settled_amount, billed_amount, manual_discount_amount")
       .eq("id", participantId)
       .eq("booking_id", bookingId)
       .maybeSingle();
@@ -6148,7 +6914,35 @@ export async function markSharedPlayParticipantBalanceAsPaid(
       throw new Error("This participant has not checked out yet.");
     }
 
-    const chargeAmount = roundToTwo(Number(participant.charge_amount || 0));
+    const [foodResult, accessoryResult] = await Promise.all([
+      supabaseAdmin
+        .from("booking_food_items")
+        .select("line_total")
+        .eq("participant_id", participantId),
+      supabaseAdmin
+        .from("booking_accessory_items")
+        .select("line_total")
+        .eq("participant_id", participantId),
+    ]);
+    if (foodResult.error) throw foodResult.error;
+    if (accessoryResult.error) throw accessoryResult.error;
+
+    const foodAmount = roundToTwo((foodResult.data || []).reduce(
+      (total: number, item: { line_total: number | null }) => total + Number(item.line_total || 0),
+      0
+    ));
+    const accessoriesAmount = roundToTwo((accessoryResult.data || []).reduce(
+      (total: number, item: { line_total: number | null }) => total + Number(item.line_total || 0),
+      0
+    ));
+    const chargeAmount = getSharedPlayParticipantChargeAmount({
+      chargeAmount: participant.charge_amount,
+      billedAmount: participant.billed_amount,
+      foodAmount,
+      accessoriesAmount,
+      manualDiscountAmount: participant.manual_discount_amount,
+      settledAmount: participant.settled_amount,
+    });
     const balanceDue = roundToTwo(Math.max(0, chargeAmount - Number(participant.settled_amount || 0)));
     const paymentAmount = roundToTwo(amounts.reduce((sum, amount) => sum + amount, 0));
     if (paymentAmount <= 0 || paymentAmount > balanceDue + 0.01) {
@@ -6256,6 +7050,11 @@ export async function createFoodOnlyWalkInBooking(payload: {
   await requireStaff();
 
   try {
+    const arenaSettings = await getArenaSettings();
+    if (!arenaSettings.foodEnabled) {
+      return { success: false, error: "Food ordering is currently disabled in Arena Settings." };
+    }
+
     // Step 1: Get or create customer
     let customerId = payload.customerId;
 

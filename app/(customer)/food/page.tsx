@@ -14,7 +14,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { getMenuItems } from "./actions";
+import { getMenuItems, getBookingFoodHistory } from "./actions";
 import {
   Search,
   ShoppingCart,
@@ -28,15 +28,19 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
+import { BookingOrderedFoodBanner } from "@/components/customer/food/BookingOrderedFoodBanner";
 import { toast } from "sonner";
 import Link from "next/link";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 
 function FoodMenuPageContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const dispatch = useAppDispatch();
   const cartItems = useAppSelector((state) => state.foodCart.items);
+  const reduxBookingId = useAppSelector((state) => state.foodCart.bookingId);
   const bookingNumber = useAppSelector((state) => state.foodCart.bookingNumber);
+  const activeBookingId = searchParams.get("bookingId") || reduxBookingId;
 
   const cartTotal = useMemo(() => {
     return cartItems.reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -52,6 +56,9 @@ function FoodMenuPageContent() {
   const [searchQuery, setSearchQuery] = useState("");
   const [activeCategory, setActiveCategory] = useState("all");
   const [isCartListOpen, setIsCartListOpen] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+  const [orderedFoodItems, setOrderedFoodItems] = useState<any[]>([]);
+  const [orderedFoodSubtotal, setOrderedFoodSubtotal] = useState<number>(0);
 
   // Dynamically set main element z-index to ensure the fixed cart bar stays above the footer
   useEffect(() => {
@@ -89,6 +96,22 @@ function FoodMenuPageContent() {
     loadMenuData();
   }, []);
 
+  useEffect(() => {
+    if (!activeBookingId) {
+      setOrderedFoodItems([]);
+      setOrderedFoodSubtotal(0);
+      return;
+    }
+    getBookingFoodHistory(activeBookingId)
+      .then((res) => {
+        if (res.success) {
+          setOrderedFoodItems(res.items || []);
+          setOrderedFoodSubtotal(Number(res.foodSubtotal || 0));
+        }
+      })
+      .catch(() => {});
+  }, [activeBookingId]);
+
   /**
    * One read, not two.
    *
@@ -103,6 +126,13 @@ function FoodMenuPageContent() {
    */
   const loadMenuData = async () => {
     setLoading(true);
+    const settings = await getPublicArenaSettings().catch(() => ({ foodEnabled: true }));
+    if (!settings.foodEnabled) {
+      setFoodEnabled(false);
+      setLoading(false);
+      return;
+    }
+    setFoodEnabled(true);
     const menuResult = await getMenuItems({ availableOnly: true });
 
     if (menuResult.success) {
@@ -201,6 +231,22 @@ function FoodMenuPageContent() {
     );
   }
 
+  if (!foodEnabled) {
+    return (
+      <div className="w-full max-w-xl mx-auto py-16 px-4">
+        <Card className="bg-[#111] border-zinc-900 p-8 text-center space-y-4 rounded-2xl">
+          <h2 className="text-xl font-black uppercase text-white">Food Ordering Unavailable</h2>
+          <p className="text-sm text-zinc-400">
+            Online food ordering is currently disabled. Please check back later or contact the front desk.
+          </p>
+          <Button variant="gradient" onClick={() => router.push("/")} className="text-black font-black uppercase text-xs">
+            Back to Home
+          </Button>
+        </Card>
+      </div>
+    );
+  }
+
   return (
     <div className="w-full max-w-7xl mx-auto py-4 px-4 space-y-8 pb-36 animate-in fade-in duration-300">
 
@@ -233,6 +279,28 @@ function FoodMenuPageContent() {
           </div>
         )}
       </div>
+
+      {activeBookingId && (
+        <BookingOrderedFoodBanner
+          bookingNumber={bookingNumber}
+          foodSubtotal={orderedFoodSubtotal}
+          items={orderedFoodItems}
+          getCartQuantity={getCartItemQuantity}
+          canAddItem={(menuItemId) => {
+            const found = menuItems.find((m) => m.id === menuItemId);
+            return Boolean(
+              found &&
+                found.status === "available" &&
+                Number(found.quantity || 0) > getCartItemQuantity(menuItemId)
+            );
+          }}
+          onIncrement={(menuItemId) => {
+            const found = menuItems.find((m) => m.id === menuItemId);
+            if (found) handleAddToCart(found);
+          }}
+          onDecrement={(menuItemId) => dispatch(decrementQuantity(menuItemId))}
+        />
+      )}
 
       <div className="flex flex-col gap-4">
         <div className="relative group w-full xl:max-w-xs">

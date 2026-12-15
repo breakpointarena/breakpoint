@@ -9,12 +9,17 @@ import { EditPromoCodeModal } from "@/components/admin/promo-code/EditPromoCodeM
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PromoCodeRow } from "@/lib/types/promo-code";
 import { Button } from "@/components/ui/button";
+import Link from "next/link";
+import { Card } from "@/components/ui/card";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { PlusCircle } from "lucide-react";
 import { toast } from "sonner";
 
 export default function AdminPromoCodeDashboard() {
   const [promos, setPromos] = useState<PromoCodeRow[]>([]);
   const [loading, setLoading] = useState(true);
+  const [promoCodesEnabled, setPromoCodesEnabled] = useState(true);
+  const [canEditSettings, setCanEditSettings] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -30,6 +35,16 @@ export default function AdminPromoCodeDashboard() {
   async function loadPromoInventoryGrid() {
     setLoading(true);
     setError(null);
+    const settingsRes = await getArenaSettingsAction().catch(() => null);
+    if (settingsRes?.success) {
+      setCanEditSettings(settingsRes.canEdit);
+      if (!settingsRes.settings.promoCodesEnabled) {
+        setPromoCodesEnabled(false);
+        setLoading(false);
+        return;
+      }
+      setPromoCodesEnabled(true);
+    }
     const res = await getLivePromoListAction();
     if (res.error) {
       toast.error(res.error);
@@ -62,6 +77,24 @@ export default function AdminPromoCodeDashboard() {
     }
     setDeleteId(null);
   };
+
+  if (!loading && !promoCodesEnabled) {
+    return (
+      <div className="w-full max-w-7xl mx-auto p-4 sm:p-6 text-white">
+        <Card className="bg-[var(--surface)] border-zinc-900 max-w-lg p-6 space-y-4">
+          <h1 className="text-xl font-black uppercase text-white">Promo Codes Module Disabled</h1>
+          <p className="text-sm text-secondary-content">
+            Promo Codes are currently turned off in Arena Settings.
+          </p>
+          {canEditSettings && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover w-fit">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-7xl mx-auto space-y-6 text-white p-2 sm:p-6 animate-in fade-in duration-300">

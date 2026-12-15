@@ -24,6 +24,7 @@ import {
   calculateEndTime,
   getMaxDurationForStartTime,
   calculatePrice,
+  formatTo24Hour,
   isWithinBusinessHours,
   isTimeSlotWithinRange,
   crossesMidnight,
@@ -31,6 +32,17 @@ import {
 } from "@/lib/utils/timeSlots";
 import { availableStartMinutes, type DeviceTypeOccupancy } from "@/lib/bookings/slotAvailability";
 import { useHappyHours } from "@/lib/hooks/useHappyHours";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
+import {
+  DEFAULT_ARENA_SETTINGS,
+  DAY_NAMES,
+  clockToMinutes,
+  formatShopHoursLabel,
+  getClosedSlotLabel,
+  getDayOfWeekKeyFromDate,
+  isRangeWithinShopHours,
+  type ArenaSettings,
+} from "@/lib/settings/arenaSettings";
 import { formatCurrency } from "@/lib/currency";
 import { extraPlayersCharge, hourlyRateForPlayerCount, perExtraPlayerCharge } from "@/lib/payments/money";
 
@@ -58,6 +70,19 @@ export default function FlexibleSlotBookingPage() {
   const [mobileStartTimeOpen, setMobileStartTimeOpen] = useState(false);
   const [mobileDurationOpen, setMobileDurationOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+
+  useEffect(() => {
+    let active = true;
+    getPublicArenaSettings()
+      .then((res) => {
+        if (active && res) setArenaSettings(res);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Happy Hours integration
   const { checkHappyHour, calculateDiscount, rules: happyHourRules } = useHappyHours();
@@ -65,11 +90,24 @@ export default function FlexibleSlotBookingPage() {
   const allStartTimes = useMemo(() => generateStartTimes(), []);
   const allDurations = useMemo(() => generateDurationOptions(), []);
 
-  // Filter out past time slots for today (allow the next upcoming slot right up to start time)
+  // Filter out past time slots for today; closed shop hours remain visible with a "Shop Closed" label
   const availableStartTimesForDate = useMemo(() => {
     if (!calendarDay) return allStartTimes;
     return filterPastTimeSlots(allStartTimes, calendarDay, 0);
   }, [allStartTimes, calendarDay]);
+
+  const closedSlotLabel = useMemo(
+    () => getClosedSlotLabel(arenaSettings, calendarDay),
+    [arenaSettings, calendarDay]
+  );
+
+  const selectedDayShort = useMemo(() => {
+    const key = getDayOfWeekKeyFromDate(calendarDay);
+    return key ? DAY_NAMES[key].short : null;
+  }, [calendarDay]);
+
+  const isStartInShopHours = (time12: string) =>
+    isRangeWithinShopHours(clockToMinutes(formatTo24Hour(time12)), 30, arenaSettings, calendarDay);
 
   /**
    * Which of those start times can actually take a booking of the chosen
@@ -80,12 +118,14 @@ export default function FlexibleSlotBookingPage() {
    */
   const availableStartTimes = useMemo(() => {
     if (!occupancy) return new Set<string>();
-    return new Set(availableStartMinutes(occupancy, selectedDuration).map(formatMinutesTo12Hour));
-  }, [occupancy, selectedDuration]);
+    return new Set(
+      availableStartMinutes(occupancy, selectedDuration, arenaSettings, calendarDay).map(formatMinutesTo12Hour)
+    );
+  }, [occupancy, selectedDuration, arenaSettings, calendarDay]);
   const availableHalfHourTimes = useMemo(() => {
     if (!occupancy) return new Set<string>();
-    return new Set(availableStartMinutes(occupancy, 30).map(formatMinutesTo12Hour));
-  }, [occupancy]);
+    return new Set(availableStartMinutes(occupancy, 30, arenaSettings, calendarDay).map(formatMinutesTo12Hour));
+  }, [occupancy, arenaSettings, calendarDay]);
 
   useEffect(() => {
     setMounted(true);
@@ -285,8 +325,32 @@ export default function FlexibleSlotBookingPage() {
 
   const filteredDurations = useMemo(() => {
     if (!selectedStartTime) return allDurations;
-    return allDurations.filter(d => d.value <= maxDurationForSelectedStartTime);
-  }, [allDurations, maxDurationForSelectedStartTime, selectedStartTime]);
+    const startMinutes = clockToMinutes(formatTo24Hour(selectedStartTime));
+    return allDurations.filter(
+      (d) =>
+        d.value <= maxDurationForSelectedStartTime &&
+        isRangeWithinShopHours(startMinutes, d.value, arenaSettings, calendarDay)
+    );
+  }, [allDurations, maxDurationForSelectedStartTime, selectedStartTime, arenaSettings, calendarDay]);
+
+  useEffect(() => {
+    if (
+      selectedStartTime &&
+      (!availableStartTimesForDate.includes(selectedStartTime) ||
+        !isRangeWithinShopHours(clockToMinutes(formatTo24Hour(selectedStartTime)), 30, arenaSettings, calendarDay))
+    ) {
+      setSelectedStartTime(null);
+    }
+  }, [availableStartTimesForDate, selectedStartTime, arenaSettings, calendarDay]);
+
+  useEffect(() => {
+    if (!selectedStartTime || filteredDurations.length === 0) return;
+    if (!filteredDurations.some((d) => d.value === selectedDuration)) {
+      const fallback = filteredDurations[filteredDurations.length - 1];
+      setSelectedDuration(fallback.value);
+      dispatch(setDuration(fallback.value));
+    }
+  }, [filteredDurations, selectedDuration, selectedStartTime, dispatch]);
 
   const additivesCostAggregated = useMemo(() => {
     return addons.reduce((sum, asset) => sum + (asset.price * asset.quantity), 0);
@@ -405,6 +469,11 @@ export default function FlexibleSlotBookingPage() {
 
     if (!isWithinBusinessHours(selectedStartTime, endTime)) {
       toast.error("Selected time range exceeds business hours");
+      return;
+    }
+
+    if (!isRangeWithinShopHours(clockToMinutes(formatTo24Hour(selectedStartTime)), selectedDuration, arenaSettings, calendarDay)) {
+      toast.error(`Online bookings are only allowed during shop hours (${formatShopHoursLabel(arenaSettings, calendarDay)})`);
       return;
     }
 
@@ -543,6 +612,11 @@ export default function FlexibleSlotBookingPage() {
               <div className="min-w-0 flex-1">
                 <h4 className="font-black text-xs sm:text-sm min-w-0 text-white uppercase break-words leading-tight">{hydrated ? (deviceTypeName || "Gaming Device") : pending("w-28")}</h4>
                 <p className="text-zinc-400 text-xs font-bold mt-0.5"><span className="text-primary font-black">{hydrated ? `₹${hourlyRate || 0}` : pending("w-10")}</span> / hour</p>
+                {arenaSettings.bookingHoursRestricted && (
+                  <p className="text-[11px] text-amber-400 font-bold mt-1">
+                    Booking hours{selectedDayShort ? ` (${selectedDayShort})` : ""}: {formatShopHoursLabel(arenaSettings, calendarDay)}
+                  </p>
+                )}
               </div>
             </div>
             <Button variant="gradient" onClick={() => router.push("/booking")} className="text-black font-black text-xs uppercase h-7 px-3 flex-shrink-0">
@@ -735,13 +809,14 @@ export default function FlexibleSlotBookingPage() {
                   onMouseLeave={() => setHoveredStartTime(null)}
                 >
                   {availableStartTimesForDate.map((time) => {
-                    const isAvailable = isTimeAvailable(time);
-                    const isHalfHourFree = availableHalfHourTimes.has(time);
+                    const isWithinShopHours = isStartInShopHours(time);
+                    const isAvailable = isWithinShopHours && isTimeAvailable(time);
+                    const isHalfHourFree = isWithinShopHours && availableHalfHourTimes.has(time);
                     const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
-                    const isHoveredRange = !isSelected && hoveredStartTime
+                    const isHoveredRange = isWithinShopHours && !isSelected && hoveredStartTime
                       ? isTimeSlotWithinRange(time, hoveredStartTime, selectedDuration)
                       : false;
-                    const happyHour = happyHourBySlot.get(time);
+                    const happyHour = isWithinShopHours ? happyHourBySlot.get(time) : undefined;
                     const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
                     return (
                       <button
@@ -756,13 +831,15 @@ export default function FlexibleSlotBookingPage() {
                           ? "bg-gradient-to-r from-primary via-yellow-400 to-primary border-transparent text-black shadow-[0_4px_20px_rgba(255,193,7,0.4)]"
                           : isHoveredRange
                             ? "bg-primary/15 border-primary/70 text-primary shadow-[0_0_15px_rgba(255,193,7,0.2)]"
-                            : !isAvailable
-                              ? isHalfHourFree
-                                ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-400 cursor-not-allowed"
-                                : "bg-zinc-950/20 border-zinc-950 text-zinc-700 cursor-not-allowed"
-                              : happyHour
-                                ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200 hover:border-yellow-500/50 hover:bg-gradient-to-r hover:from-yellow-500/20 hover:to-orange-500/20 hover:shadow-[0_0_15px_rgba(255,193,7,0.3)]"
-                                : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
+                            : !isWithinShopHours
+                              ? "bg-zinc-950/60 border-zinc-900/70 text-zinc-500 cursor-not-allowed"
+                              : !isAvailable
+                                ? isHalfHourFree
+                                  ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-400 cursor-not-allowed"
+                                  : "bg-zinc-950/20 border-zinc-950 text-zinc-700 cursor-not-allowed"
+                                : happyHour
+                                  ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200 hover:border-yellow-500/50 hover:bg-gradient-to-r hover:from-yellow-500/20 hover:to-orange-500/20 hover:shadow-[0_0_15px_rgba(255,193,7,0.3)]"
+                                  : "bg-[#111] border-zinc-900 text-zinc-300 hover:border-primary/50 hover:bg-gradient-to-r hover:from-primary/10 hover:to-yellow-400/10 hover:shadow-[0_0_15px_rgba(255,193,7,0.2)]"
                           }`}
                       >
                         <div className="flex items-center justify-between gap-2">
@@ -773,7 +850,12 @@ export default function FlexibleSlotBookingPage() {
                                 → {fullEndTime}
                               </span>
                             )}
-                            {!isAvailable && !isSelected && (
+                            {!isWithinShopHours && !isSelected && (
+                              <span className="text-[10px] uppercase tracking-wider font-bold text-amber-500/80">
+                                {closedSlotLabel}
+                              </span>
+                            )}
+                            {isWithinShopHours && !isAvailable && !isSelected && (
                               <span className={`text-[10px] uppercase tracking-wider font-bold ${isHalfHourFree ? "text-zinc-500" : "text-zinc-700"}`}>
                                 {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
                               </span>
@@ -977,10 +1059,11 @@ export default function FlexibleSlotBookingPage() {
             ) : (
             <div className="grid grid-cols-2 gap-2 overflow-y-auto pr-1 pb-4 scrollbar-thin">
               {availableStartTimesForDate.map((time) => {
-                const isAvailable = isTimeAvailable(time);
-                const isHalfHourFree = availableHalfHourTimes.has(time);
+                const isWithinShopHours = isStartInShopHours(time);
+                const isAvailable = isWithinShopHours && isTimeAvailable(time);
+                const isHalfHourFree = isWithinShopHours && availableHalfHourTimes.has(time);
                 const isSelected = selectedStartTime ? isTimeSlotWithinRange(time, selectedStartTime, selectedDuration) : false;
-                const happyHour = happyHourBySlot.get(time);
+                const happyHour = isWithinShopHours ? happyHourBySlot.get(time) : undefined;
                 const fullEndTime = selectedDuration > 30 ? calculateEndTime(time, selectedDuration) : null;
                 return (
                   <button
@@ -999,13 +1082,15 @@ export default function FlexibleSlotBookingPage() {
                     }}
                     className={`p-3 text-center rounded-xl text-xs font-black uppercase transition-colors duration-200 tracking-wider border relative ${isSelected
                       ? "bg-primary border-transparent text-black shadow-[0_0_15px_rgba(255,193,7,0.25)]"
-                      : !isAvailable
-                        ? isHalfHourFree
-                          ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-500 cursor-not-allowed"
-                          : "bg-zinc-950/40 border-zinc-900/40 text-zinc-700 cursor-not-allowed line-through"
-                        : happyHour
-                          ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200"
-                          : "bg-zinc-900 border-zinc-800 text-zinc-300 active:border-zinc-700"
+                      : !isWithinShopHours
+                        ? "bg-zinc-950/60 border-zinc-900/70 text-zinc-500 cursor-not-allowed"
+                        : !isAvailable
+                          ? isHalfHourFree
+                            ? "bg-zinc-900/40 border-zinc-800/70 text-zinc-500 cursor-not-allowed"
+                            : "bg-zinc-950/40 border-zinc-900/40 text-zinc-700 cursor-not-allowed line-through"
+                          : happyHour
+                            ? "bg-gradient-to-r from-yellow-500/10 to-orange-500/10 border-yellow-500/30 text-yellow-200"
+                            : "bg-zinc-900 border-zinc-800 text-zinc-300 active:border-zinc-700"
                       }`}
                   >
                     <div className="flex flex-col gap-1">
@@ -1015,7 +1100,12 @@ export default function FlexibleSlotBookingPage() {
                           Ends {fullEndTime}
                         </span>
                       )}
-                      {!isAvailable && !isSelected && (
+                      {!isWithinShopHours && !isSelected && (
+                        <span className="text-[9px] font-bold text-amber-500/80 normal-case">
+                          {closedSlotLabel}
+                        </span>
+                      )}
+                      {isWithinShopHours && !isAvailable && !isSelected && (
                         <span className="text-[9px] font-bold opacity-75">
                           {isHalfHourFree ? `Free (< ${selectedDurationLabel})` : "Booked"}
                         </span>

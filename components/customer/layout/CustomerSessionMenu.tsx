@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { Award, ChevronDown, LogOut, UserCheck, UserRound, Loader2 } from "lucide-react";
+import { Award, Camera, ChevronDown, LogOut, UserCheck, UserRound, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { signOutCustomerAction } from "@/app/(customer)/booking/otp-actions";
 import {
@@ -10,7 +10,13 @@ import {
   notifyCustomerSessionChanged,
   subscribeToCustomerSession,
 } from "@/lib/auth/customer-session-client";
-import type { ActivePlanSummary } from "@/app/(customer)/my-subscription/action";
+import {
+  removeMyCustomerPhotoAction,
+  uploadMyCustomerPhotoAction,
+  type ActivePlanSummary,
+} from "@/app/(customer)/my-subscription/action";
+import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
+import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 
 /**
  * Who is signed in, what they are a member of, and the way out.
@@ -45,10 +51,25 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
   const pathname = usePathname();
   const [phone, setPhone] = useState<string | null>(null);
   const [customerName, setCustomerName] = useState<string | null>(null);
+  const [photoUrl, setPhotoUrl] = useState<string | null>(null);
   const [plan, setPlan] = useState<ActivePlanSummary | null>(null);
   const [signingOut, setSigningOut] = useState(false);
+  const [uploadingPhoto, setUploadingPhoto] = useState(false);
   const [open, setOpen] = useState(false);
+  const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
   const menuRef = useRef<HTMLDivElement>(null);
+  const photoInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const loadSettings = () => {
+      getPublicArenaSettings()
+        .then((res) => setArenaSettings(res))
+        .catch(() => {});
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
+  }, []);
 
   /**
    * Newest lookup wins.
@@ -72,6 +93,7 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
         if (request !== latestRequest.current) return;
         setPhone(state.phone);
         setCustomerName(state.name);
+        setPhotoUrl(state.phone ? state.photoUrl : null);
         // A membership without a live session is not shown; the server already
         // returns null for the plan in that case, and the control itself
         // renders nothing without a number.
@@ -81,6 +103,7 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
         if (request !== latestRequest.current) return;
         setPhone(null);
         setCustomerName(null);
+        setPhotoUrl(null);
         setPlan(null);
       });
   }, []);
@@ -139,6 +162,7 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
       await signOutCustomerAction();
       setPhone(null);
       setCustomerName(null);
+      setPhotoUrl(null);
       setPlan(null);
       setOpen(false);
       // The other direction of the same problem: anything else on screen that
@@ -158,7 +182,94 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
     }
   };
 
+  const handlePhotoSelected = async (file?: File) => {
+    if (!file || uploadingPhoto) return;
+    if (!file.type.startsWith("image/")) {
+      toast.error("Choose an image file");
+      return;
+    }
+    if (file.size > 8 * 1024 * 1024) {
+      toast.error("Photo must be 8 MB or smaller");
+      return;
+    }
+    setUploadingPhoto(true);
+    try {
+      const formData = new FormData();
+      formData.append("photo", file);
+      const result = await uploadMyCustomerPhotoAction(formData);
+      if (!result.success) {
+        toast.error("Could not upload photo", { description: result.error });
+        return;
+      }
+      setPhotoUrl(result.photoUrl);
+      notifyCustomerSessionChanged();
+      toast.success("Profile photo updated");
+    } catch {
+      toast.error("Could not upload photo");
+    } finally {
+      setUploadingPhoto(false);
+      if (photoInputRef.current) photoInputRef.current.value = "";
+    }
+  };
+
+  const handleRemovePhoto = async () => {
+    if (uploadingPhoto) return;
+    setUploadingPhoto(true);
+    try {
+      const result = await removeMyCustomerPhotoAction();
+      if (!result.success) {
+        toast.error("Could not remove photo", { description: result.error });
+        return;
+      }
+      setPhotoUrl(null);
+      notifyCustomerSessionChanged();
+      toast.success("Profile photo removed");
+    } catch {
+      toast.error("Could not remove photo");
+    } finally {
+      setUploadingPhoto(false);
+    }
+  };
+
   const masked = `+91 ${phone.slice(0, 2)}•••••${phone.slice(-3)}`;
+
+  const profileHeader = (
+    <div className="flex items-center gap-3">
+      <div className="relative flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full border border-primary/35 bg-primary/10 text-primary">
+        {photoUrl ? (
+          <img src={photoUrl} alt={customerName || "Profile"} className="h-full w-full object-cover" />
+        ) : (
+          <UserCheck className="h-5 w-5" />
+        )}
+      </div>
+      <div className="min-w-0 flex-1">
+        <p className="truncate text-sm font-bold text-white">{customerName || masked}</p>
+        {customerName && <p className="text-xs font-medium text-zinc-400">{masked}</p>}
+        <div className="mt-1.5 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={uploadingPhoto}
+            onClick={() => photoInputRef.current?.click()}
+            className="inline-flex items-center gap-1 rounded-md border border-zinc-700 bg-zinc-900 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-200 transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+          >
+            {uploadingPhoto ? <Loader2 className="h-3 w-3 animate-spin" /> : <Camera className="h-3 w-3" />}
+            {photoUrl ? "Change photo" : "Add photo"}
+          </button>
+          {photoUrl && (
+            <button
+              type="button"
+              disabled={uploadingPhoto}
+              onClick={() => void handleRemovePhoto()}
+              className="inline-flex items-center gap-0.5 text-[10px] font-bold uppercase tracking-wider text-zinc-500 transition-colors hover:text-red-400 disabled:opacity-50"
+            >
+              <X className="h-3 w-3" />
+              Remove
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
   const go = (path: string) => {
     setOpen(false);
@@ -166,7 +277,24 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
   };
 
   /** The plan block, shared by the dropdown and the mobile sheet. */
-  const planDetails = plan ? (
+  const planDetails = !arenaSettings.subscriptionEnabled ? (
+    arenaSettings.walletEnabled ? (
+      <div className="space-y-3">
+        <p className="text-[10px] font-black uppercase tracking-[0.18em] text-zinc-500">
+          Wallet
+        </p>
+        <p className="text-xs leading-relaxed text-zinc-400">
+          View your wallet balance and credit offers.
+        </p>
+        <button
+          onClick={() => go("/wallet")}
+          className="w-full rounded-xl border border-primary/60 py-2.5 text-xs font-black uppercase tracking-wider text-primary transition-colors hover:bg-primary/10"
+        >
+          My Wallet
+        </button>
+      </div>
+    ) : null
+  ) : plan ? (
     <div className="space-y-3">
       <p className="text-[10px] font-black uppercase tracking-[0.18em] text-primary">
         Active Plan
@@ -251,14 +379,15 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
   if (compact) {
     return (
       <div className="space-y-4 rounded-2xl border border-zinc-800 bg-[#111111] p-4">
-        <span className="flex items-center gap-2 text-sm font-bold text-white">
-          <UserCheck className="h-4 w-4 text-primary" />
-          <span className="min-w-0">
-            <span className="block truncate">{customerName || masked}</span>
-            {customerName && <span className="block text-xs font-medium text-zinc-400">{masked}</span>}
-          </span>
-        </span>
-        <div className="border-t border-zinc-900 pt-4">{planDetails}</div>
+        <input
+          ref={photoInputRef}
+          type="file"
+          accept="image/jpeg,image/png,image/webp,image/avif"
+          className="sr-only"
+          onChange={(event) => void handlePhotoSelected(event.target.files?.[0])}
+        />
+        {profileHeader}
+        {planDetails && <div className="border-t border-zinc-900 pt-4">{planDetails}</div>}
         <div className="border-t border-zinc-900 pt-4">{signOutRow}</div>
       </div>
     );
@@ -266,6 +395,13 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
 
   return (
     <div ref={menuRef} className="relative hidden lg:block">
+      <input
+        ref={photoInputRef}
+        type="file"
+        accept="image/jpeg,image/png,image/webp,image/avif"
+        className="sr-only"
+        onChange={(event) => void handlePhotoSelected(event.target.files?.[0])}
+      />
       <button
         onClick={() => setOpen((wasOpen) => !wasOpen)}
         aria-haspopup="menu"
@@ -281,7 +417,15 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
           className={`h-4 w-4 shrink-0 text-zinc-500 transition-transform duration-200 ${open ? "rotate-180" : ""
             }`}
         />
-        <UserRound className="h-4 w-4 shrink-0 text-primary" />
+        {photoUrl ? (
+          <img
+            src={photoUrl}
+            alt={customerName || "Customer profile"}
+            className="h-6 w-6 shrink-0 rounded-full object-cover ring-1 ring-primary/50"
+          />
+        ) : (
+          <UserRound className="h-4 w-4 shrink-0 text-primary" />
+        )}
       </button>
 
       {open && (
@@ -289,15 +433,9 @@ export function CustomerSessionMenu({ compact = false }: { compact?: boolean }) 
           role="menu"
           className="absolute right-0 z-50 mt-2 w-80 space-y-4 rounded-2xl border border-zinc-800 bg-[#111111] p-4 shadow-[0_20px_60px_rgba(0,0,0,0.7)] animate-in fade-in slide-in-from-top-2 duration-150"
         >
-          <span className="flex items-center gap-2 text-sm font-bold text-white">
-            <UserCheck className="h-4 w-4 text-primary" />
-            <span className="min-w-0">
-              <span className="block truncate">{customerName || masked}</span>
-              {customerName && <span className="block text-xs font-medium text-zinc-400">{masked}</span>}
-            </span>
-          </span>
+          {profileHeader}
 
-          <div className="border-t border-zinc-900 pt-4">{planDetails}</div>
+          {planDetails && <div className="border-t border-zinc-900 pt-4">{planDetails}</div>}
 
           <div className="border-t border-zinc-900 pt-4">{signOutRow}</div>
         </div>

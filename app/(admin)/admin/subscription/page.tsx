@@ -1,12 +1,15 @@
 'use client'
 
 import { useState, useEffect, useTransition } from 'react'
+import Link from 'next/link'
 import { PlusCircle } from 'lucide-react'
 import { AddSubscriptionModal } from '@/components/admin/subscription/AddSubscriptionModal'
 import { EditSubscriptionModal } from '@/components/admin/subscription/EditSubscriptionModal'
 import { BreakpointLoader } from '@/components/shared/BreakpointLoader'
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { getArenaSettingsAction } from '@/app/(admin)/admin/settings/actions'
 import { toast } from 'sonner'
 import { SubscriptionTable } from '@/components/admin/subscription/SubscriptionTable'
 
@@ -32,6 +35,8 @@ export default function SubscriptionPage() {
   const [planToDelete, setPlanToDelete] = useState<string | null>(null)
 
   const [isLoading, setIsLoading] = useState(true)
+  const [subscriptionEnabled, setSubscriptionEnabled] = useState(true)
+  const [canEditSettings, setCanEditSettings] = useState(false)
   // No isPending here: ConfirmDialog closes on confirm and the outcome is
   // reported by a toast, matching the promo code screen.
   const [, startTransition] = useTransition()
@@ -40,6 +45,15 @@ export default function SubscriptionPage() {
   const loadPlans = async () => {
     setIsLoading(true)
     try {
+      const settingsRes = await getArenaSettingsAction().catch(() => null)
+      if (settingsRes?.success) {
+        setCanEditSettings(settingsRes.canEdit)
+        if (!settingsRes.settings.subscriptionEnabled) {
+          setSubscriptionEnabled(false)
+          return
+        }
+        setSubscriptionEnabled(true)
+      }
       const result = await getSubscriptionPlans()
       if (!result.success) throw new Error(result.error)
       setPlans(result.data || [])
@@ -85,6 +99,24 @@ export default function SubscriptionPage() {
         toast.error('Deletion Failed', { description: result.error })
       }
     })
+  }
+
+  if (!isLoading && !subscriptionEnabled) {
+    return (
+      <div className="p-6 md:p-8 min-h-screen bg-[var(--background)] text-white">
+        <Card className="bg-[var(--surface)] border-[#27272a] max-w-lg p-6 space-y-4">
+          <h1 className="text-xl font-black uppercase text-white">Subscriptions Module Disabled</h1>
+          <p className="text-sm text-secondary-content">
+            Membership and subscription plans are currently turned off in Arena Settings.
+          </p>
+          {canEditSettings && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover w-fit">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </Card>
+      </div>
+    )
   }
 
   return (

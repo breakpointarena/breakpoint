@@ -156,9 +156,12 @@
 'use client'
 
 import { useState, useEffect, useTransition } from 'react'
+import Link from 'next/link'
 import { PlusCircle, Timer } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
 import { toast } from 'sonner'
+import { getArenaSettingsAction } from '@/app/(admin)/admin/settings/actions'
 
 import { ConfirmDialog } from '@/components/ui/confirm-dialog'
 import { EditHappyHourModal } from '@/components/admin/happy-hours/EditHappyHourModal'
@@ -178,6 +181,8 @@ export default function HappyHoursPage() {
   const [ruleToDelete, setRuleToDelete] = useState<string | null>(null)
   
   const [isLoading, setIsLoading] = useState(true)
+  const [happyHoursEnabled, setHappyHoursEnabled] = useState(true)
+  const [canEditSettings, setCanEditSettings] = useState(false)
   // No isPending here: ConfirmDialog closes on confirm and the outcome is
   // reported by a toast, matching the promo code screen.
   const [, startTransition] = useTransition()
@@ -186,6 +191,15 @@ export default function HappyHoursPage() {
   const loadRules = async () => {
     setIsLoading(true)
     try {
+      const settingsRes = await getArenaSettingsAction().catch(() => null)
+      if (settingsRes?.success) {
+        setCanEditSettings(settingsRes.canEdit)
+        if (!settingsRes.settings.happyHoursEnabled) {
+          setHappyHoursEnabled(false)
+          return
+        }
+        setHappyHoursEnabled(true)
+      }
       const result = await getHappyHours()
       if (result.success) {
         setRules(result.data || [])
@@ -225,6 +239,24 @@ export default function HappyHoursPage() {
         toast.error('Failed to delete rule', { description: result.error })
       }
     })
+  }
+
+  if (!isLoading && !happyHoursEnabled) {
+    return (
+      <div className="flex flex-col gap-6 p-3 md:p-8 bg-[var(--background)] min-h-screen text-white">
+        <Card className="bg-[var(--surface)] border-[#27272a] max-w-lg p-6 space-y-4">
+          <h1 className="text-xl font-black uppercase text-white">Happy Hours Module Disabled</h1>
+          <p className="text-sm text-secondary-content">
+            Happy Hours pricing rules are currently turned off in Arena Settings.
+          </p>
+          {canEditSettings && (
+            <Button asChild className="bg-primary text-black font-bold hover:bg-primary-hover w-fit">
+              <Link href="/admin/settings">Open Arena Settings</Link>
+            </Button>
+          )}
+        </Card>
+      </div>
+    )
   }
 
   return (

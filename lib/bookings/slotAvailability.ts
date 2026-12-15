@@ -14,6 +14,11 @@
  */
 
 import { liveSessionEndMinutes } from '@/lib/bookings/walkInSession'
+import {
+  isRangeWithinShopHours,
+  type ArenaSettings,
+  type DailyBookingHours,
+} from '@/lib/settings/arenaSettings'
 
 export const SLOT_INTERVAL_MINUTES = 30
 export const MINUTES_PER_DAY = 24 * 60
@@ -163,12 +168,23 @@ export function isRangeAvailable(
  */
 export function availableStartMinutes(
   occupancy: DeviceTypeOccupancy,
-  durationMinutes: number
+  durationMinutes: number,
+  shopHours?:
+    | (Pick<ArenaSettings, 'bookingHoursRestricted' | 'shopOpenTime' | 'shopCloseTime'> & {
+        dailyBookingHours?: DailyBookingHours
+      })
+    | null,
+  dateOrIso?: Date | string | null
 ): number[] {
   const starts: number[] = []
 
   for (let start = 0; start < MINUTES_PER_DAY; start += SLOT_INTERVAL_MINUTES) {
-    if (isRangeAvailable(occupancy, start, durationMinutes)) starts.push(start)
+    if (
+      isRangeAvailable(occupancy, start, durationMinutes) &&
+      isRangeWithinShopHours(start, durationMinutes, shopHours, dateOrIso)
+    ) {
+      starts.push(start)
+    }
   }
 
   return starts

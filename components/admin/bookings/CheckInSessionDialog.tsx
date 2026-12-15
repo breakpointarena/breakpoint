@@ -19,6 +19,7 @@ import {
   checkInBookingOnStation,
   checkInWalkInSession,
   getBookingStationOptions,
+  setSharedPlayParticipants,
 } from "@/app/(admin)/admin/bookings/actions";
 import { stationShortLabel } from "@/lib/bookings/stationSelection";
 import {
@@ -34,6 +35,7 @@ import {
   formatClockTime12h,
 } from "@/lib/utils/dates";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
+import { supportsSplitOrLoserPayMode } from "@/lib/bookings/sharedPlay";
 
 export interface CheckInTargetBooking {
   id: string;
@@ -77,9 +79,15 @@ export function CheckInSessionDialog({
   const [selectedStationId, setSelectedStationId] = useState("");
 
   const [submitting, setSubmitting] = useState(false);
+  const [playMode, setPlayMode] = useState<"standard" | "shared" | "loser_pays">("standard");
 
   const isSession = target?.billed_on_actual_time === true;
   const firstSlot = target?.booking_device_slots?.[0] || null;
+  const canChooseSharedPlay = [
+    target?.walk_in_device_type_name,
+    firstSlot?.device_type,
+    deviceTypeName,
+  ].some((typeName) => supportsSplitOrLoserPayMode(typeName));
   const todayStr = useMemo(() => arenaToday(new Date()), [open]);
   const yesterdayStr = useMemo(() => arenaDateOffset(-1), [open]);
 
@@ -95,6 +103,7 @@ export function CheckInSessionDialog({
     setStartClock(pendingStart || arenaClockTime(now).slice(0, 5));
     setStartTouched(Boolean(pendingStart));
     setPlannedEndClock("");
+    setPlayMode("standard");
     setStations([]);
     setSelectedStationId("");
     setRequiresStation(false);
@@ -170,6 +179,38 @@ export function CheckInSessionDialog({
 
     setSubmitting(true);
     try {
+      const enableSharedPlayAfterCheckIn = async (stationDetail?: string) => {
+        const participantName = target.customer_name?.trim() || "Player 1";
+        const targetMode = playMode === "loser_pays" ? "loser_pays" : "shared";
+        const modeLabel = targetMode === "loser_pays" ? "Loser Pays" : "Shared Play";
+        const sharedPlayResult = await setSharedPlayParticipants(
+          target.id,
+          true,
+          [participantName],
+          [],
+          [],
+          null,
+          null,
+          null,
+          null,
+          true,
+          targetMode
+        );
+        if (!sharedPlayResult.success) {
+          toast.error(`Checked in, but ${modeLabel} could not be enabled`, {
+            description: sharedPlayResult.error
+          });
+        } else {
+          toast.success(`Checked in — ${modeLabel} ready`, {
+            description:
+              `${stationDetail ? `${stationDetail} · ` : ""}` +
+              (targetMode === "loser_pays"
+                ? "add players and start Frame 1"
+                : "select players and tap Sit in when the frame starts")
+          });
+        }
+      };
+
       if (isSession) {
         const result = await checkInWalkInSession(
           target.id,
@@ -182,14 +223,18 @@ export function CheckInSessionDialog({
           toast.error("Check-in failed", { description: result.error });
           return;
         }
-        toast.success("Checked in — playing now", {
-          description:
-            `Station ${result.stationNumber} · play time starts ` +
-            `${formatClockTime12h(result.checkedInAt!)}` +
-            (plannedEndClock && result.heldUntil
-              ? ` · held until ${formatClockTime12h(result.heldUntil)}`
-              : ""),
-        });
+        if (playMode !== "standard") {
+          await enableSharedPlayAfterCheckIn(`Station ${result.stationNumber}`);
+        } else {
+          toast.success("Checked in — playing now", {
+            description:
+              `Station ${result.stationNumber} · play time starts ` +
+              `${formatClockTime12h(result.checkedInAt!)}` +
+              (plannedEndClock && result.heldUntil
+                ? ` · held until ${formatClockTime12h(result.heldUntil)}`
+                : ""),
+          });
+        }
       } else {
         const startedAtInput =
           startTouched && startTimeCheck?.ok
@@ -205,22 +250,30 @@ export function CheckInSessionDialog({
             toast.error("Check-in failed", { description: result.error });
             return;
           }
-          toast.success("Customer checked in", {
-            description:
-              `Booking ${target.booking_number || ""} · Station ${result.stationNumber}` +
-              (result.checkedInAt ? ` · starts ${formatClockTime12h(result.checkedInAt)}` : ""),
-          });
+          if (playMode !== "standard") {
+            await enableSharedPlayAfterCheckIn(`Station ${result.stationNumber}`);
+          } else {
+            toast.success("Customer checked in", {
+              description:
+                `Booking ${target.booking_number || ""} · Station ${result.stationNumber}` +
+                (result.checkedInAt ? ` · starts ${formatClockTime12h(result.checkedInAt)}` : ""),
+            });
+          }
         } else {
           const result = await checkInBooking(target.id, startedAtInput);
           if (!result.success) {
             toast.error("Check-in failed", { description: result.error });
             return;
           }
-          toast.success("Customer checked in", {
-            description:
-              `Booking ${target.booking_number || ""}` +
-              (result.checkedInAt ? ` · play time starts ${formatClockTime12h(result.checkedInAt)}` : ""),
-          });
+          if (playMode !== "standard") {
+            await enableSharedPlayAfterCheckIn(target.booking_number ? `Booking ${target.booking_number}` : undefined);
+          } else {
+            toast.success("Customer checked in", {
+              description:
+                `Booking ${target.booking_number || ""}` +
+                (result.checkedInAt ? ` · play time starts ${formatClockTime12h(result.checkedInAt)}` : ""),
+            });
+          }
         }
       }
 
@@ -271,6 +324,56 @@ export function CheckInSessionDialog({
                 {firstSlot?.device_station_number ? ` · Station #${firstSlot.device_station_number}` : ""}
               </p>
             </div>
+
+            {canChooseSharedPlay && (
+              <div className="space-y-2 rounded-lg border border-[#27272a] bg-[var(--surface)] p-3.5">
+                <div>
+                  <Label className="text-label text-muted-content">Choose play mode</Label>
+                  <p className="mt-1 text-[11px] text-secondary-content">
+                    Choose how this session will be tracked and billed.
+                  </p>
+                </div>
+                <div className="grid gap-2 sm:grid-cols-3" role="group" aria-label="Play mode">
+                  {[
+                    {
+                      value: "standard" as const,
+                      title: "Classic Play",
+                      description: "One booking bill based on the player count."
+                    },
+                    {
+                      value: "shared" as const,
+                      title: "Shared play",
+                      description: "Track participants’ play time and individual charges."
+                    },
+                    {
+                      value: "loser_pays" as const,
+                      title: "Loser Pays",
+                      description: "Frame-based play where losers pay the frame charge."
+                    }
+                  ].map((mode) => {
+                    const selected = playMode === mode.value;
+                    return (
+                      <button
+                        key={mode.value}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => setPlayMode(mode.value)}
+                        className={`rounded-xl border p-3 text-left transition-colors ${
+                          selected
+                            ? "border-primary bg-primary/10"
+                            : "border-zinc-800 bg-[var(--background)] hover:border-primary/60"
+                        }`}
+                      >
+                        <span className={`block text-sm font-black ${selected ? "text-primary" : "text-white"}`}>
+                          {mode.title}
+                        </span>
+                        <span className="mt-1 block text-xs text-secondary-content">{mode.description}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {earlyCheckInMinutes !== null && (
               <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 flex items-start gap-2.5">

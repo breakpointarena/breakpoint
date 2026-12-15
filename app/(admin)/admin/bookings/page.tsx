@@ -17,6 +17,7 @@ import { BookingTotalSplit } from "@/components/admin/bookings/BookingTotalSplit
 import { PaymentStatusBadge } from "@/components/admin/bookings/PaymentStatusBadge";
 import { BookingsGrid } from "@/components/admin/bookings/BookingsGrid";
 import { BookingDetailModal } from "@/components/admin/bookings/BookingDetailModal";
+import { canRescheduleAdvanceBooking, RescheduleBookingDialog } from "@/components/admin/bookings/RescheduleBookingDialog";
 import { UpcomingFreeSlotsModal } from "@/components/admin/bookings/UpcomingFreeSlotsModal";
 import { RevealAmount } from "@/components/admin/dashboard/RevealAmount";
 import { useNotifications } from "@/lib/contexts/NotificationContext";
@@ -42,8 +43,8 @@ import {
   type PaymentSplit,
 } from "@/lib/bookings/paymentSplit";
 import { getBookingsOverview, checkOutBooking, checkOutOnlineBookingAtTime, checkOutWalkInSession, getBookingBillingDetails, markBookingAsPaid, setBookingManualDiscount, cancelBooking, markBookingRefunded, deleteBooking } from "./actions";
-import { BreakpointLoader, BreakpointLoaderFullScreen } from "@/components/shared/BreakpointLoader";
-import { Search, Filter, Calendar, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, Trash2 } from "lucide-react";
+import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
+import { Search, Filter, Calendar, CalendarClock, CalendarDays, Users, CheckCircle2, Clock, Loader2, Eye, ReceiptIndianRupee, PlusCircle, UserCheck, LogOut, UtensilsCrossed, ShoppingBag, ChevronDown, ChevronRight, Link2, CreditCard, Grid3x3, List, AlertCircle, RefreshCw, ShieldAlert, AlertTriangle, Ban, Undo2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { format } from "date-fns";
 import { CountUp } from "@/components/shared/CountUp";
@@ -51,6 +52,7 @@ import { roundToTwo, formatCurrency } from "@/lib/currency";
 import { liveSessionEstimate } from "@/lib/bookings/liveSessionAmount";
 import { formatDbTime, formatDbTimeRange } from "@/lib/utils/timeSlots";
 import { getUserRole } from "@/lib/auth/roles";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { BookingTimingCell } from "@/components/admin/bookings/SessionTimeline";
 import { TimeOfDayField } from "@/components/ui/time-of-day-field";
 import {
@@ -140,9 +142,13 @@ export default function AdminBookingsPage() {
   const [participantBillingBookingId, setParticipantBillingBookingId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<any>(null);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [openFoodModal, setOpenFoodModal] = useState(false);
   const [openAccessoryModal, setOpenAccessoryModal] = useState(false);
+  const [foodEnabled, setFoodEnabled] = useState(true);
+  const [accessoriesEnabled, setAccessoriesEnabled] = useState(true);
+  const [walletEnabled, setWalletEnabled] = useState(true);
   const [cancelTarget, setCancelTarget] = useState<any>(null);
   /** The booking whose Check-In time / station confirmation popup is open. */
   const [checkInTarget, setCheckInTarget] = useState<any>(null);
@@ -157,14 +163,28 @@ export default function AdminBookingsPage() {
     void getUserRole().then((role) => {
       if (active) setIsAdmin(role === "admin");
     });
-    return () => { active = false; };
+    const loadSettings = () => {
+      void getArenaSettingsAction().then((res) => {
+        if (active && res.success) {
+          setFoodEnabled(res.settings.foodEnabled);
+          setAccessoriesEnabled(res.settings.accessoriesEnabled);
+          setWalletEnabled(res.settings.walletEnabled);
+        }
+      });
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => {
+      active = false;
+      window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
+    };
   }, []);
   const [cancelReason, setCancelReason] = useState("");
   const [checkoutBookingId, setCheckoutBookingId] = useState<string | null>(null);
   const [openCheckoutModal, setOpenCheckoutModal] = useState(false);
   const [isPending, startTransition] = useTransition();
   const [expandedCustomers, setExpandedCustomers] = useState<Set<string>>(new Set());
-  const [viewMode, setViewMode] = useState<"list" | "grid">("list");
+  const [viewMode, setViewMode] = useState<"list" | "grid">("grid");
   const [pendingPaymentModal, setPendingPaymentModal] = useState<{
     open: boolean;
     bookingId: string | null;
@@ -349,7 +369,7 @@ export default function AdminBookingsPage() {
         toast.error("Failed to load bookings", { description: error?.message });
       }
     } finally {
-      if (requestId === overviewRequestIdRef.current && !silent) {
+      if (requestId === overviewRequestIdRef.current) {
         setLoading(false);
         setStatsLoading(false);
       }
@@ -385,6 +405,14 @@ export default function AdminBookingsPage() {
     setOpenAccessoryModal(false);
     // Reload data when closing booking detail modal
     refreshAll();
+  };
+
+  const handleOpenBookingDetails = (booking: any) => {
+    if (window.matchMedia("(max-width: 639px)").matches) {
+      router.push(`/admin/bookings/${booking.id}`);
+      return;
+    }
+    setSelectedBooking(booking);
   };
 
   /**
@@ -814,6 +842,7 @@ export default function AdminBookingsPage() {
     return {
       phone,
       customerName: sorted[0].customer_name,
+      customerPhotoUrl: sorted.find((b: any) => b.customer?.photo_url)?.customer?.photo_url ?? null,
       bookings: sorted,
       count: sorted.length,
       totalAmount,
@@ -839,56 +868,36 @@ export default function AdminBookingsPage() {
     });
   };
 
-  const hasOpenModal = Boolean(
-    selectedBooking ||
-      openCheckoutModal ||
-      checkInTarget ||
-      checkOutTarget ||
-      pendingPaymentModal.open ||
-      cancelTarget ||
-      deleteTarget ||
-      freeSlotsOpen
-  );
-  const showFullPageLoader =
-    !hasOpenModal &&
-    (loading || statsLoading || isPending || busyBookingAction !== null);
-
   return (
-    <div className="p-3 sm:p-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
-      {showFullPageLoader && (
-        <BreakpointLoaderFullScreen
-          text={isPending || busyBookingAction ? "Processing..." : "Loading Bookings..."}
-        />
-      )}
-      {/* Header */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-3 sm:gap-4">
-        <div>
-          <h1 className="text-xl sm:text-2xl font-black uppercase text-white tracking-tight">BOOKING MANAGEMENT</h1>
-          <p className="text-xs sm:text-description font-medium mt-0.5 sm:mt-1">View and manage all customer bookings</p>
+    <div className="px-3 pb-3 pt-0 sm:px-6 sm:pb-6 space-y-3 sm:space-y-6 max-w-[1600px] mx-auto">
+      <div className="sticky top-0 z-30 -mx-3 flex w-[calc(100%+1.5rem)] min-w-0 flex-col gap-2 border-b border-zinc-800/80 bg-[var(--background)]/95 px-3 py-3 backdrop-blur-md sm:-mx-6 sm:w-[calc(100%+3rem)] sm:flex-row sm:items-center sm:justify-between sm:gap-4 sm:px-6 sm:py-4">
+        <div className="min-w-0">
+          <h1 className="text-[15px] font-bold uppercase tracking-wide text-white sm:text-base">Booking Management</h1>
+          <p className="mt-0.5 truncate text-[10px] font-medium text-slate-400 sm:text-[11px]">View and manage all real-time bookings</p>
         </div>
-        <div className="flex flex-wrap gap-2 w-full md:w-auto">
+        <div className="flex w-full flex-wrap gap-1.5 sm:w-auto sm:shrink-0 sm:gap-2">
           <Button
             onClick={() => setFreeSlotsOpen(true)}
             variant="outline"
-            className="border-primary/40 text-primary hover:bg-primary/10 hover:text-primary font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
+            className="h-8 rounded-md border border-emerald-500/30 bg-[#102b28] px-2.5 text-[10px] font-semibold normal-case text-emerald-300 hover:border-emerald-400/50 hover:bg-[#143a33] hover:text-emerald-200 sm:px-3"
           >
-            <Clock className="h-4 w-4 mr-1.5 sm:mr-2" />
+            <span className="mr-2 h-1.5 w-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.6)]" />
             Free Slots
           </Button>
           <Button
             onClick={handleRefresh}
             disabled={loading}
             variant="outline"
-            className="border-[#27272a] text-white hover:bg-[var(--surface)] font-black uppercase text-xs h-9 sm:h-10 px-3 sm:px-4"
+            className="h-8 rounded-md border border-[#3f3f46] bg-[var(--background)] px-2.5 text-[10px] font-semibold text-slate-200 hover:border-[#52525b] hover:bg-[var(--surface)] hover:text-white sm:px-3"
           >
-            <RefreshCw className={`h-4 w-4 mr-1.5 sm:mr-2 ${loading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`mr-1.5 h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             Refresh
           </Button>
           <Button
             onClick={() => router.push("/admin/bookings/walk-in")}
-            className="flex-1 sm:flex-initial bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-9 sm:h-10 px-4 sm:px-6"
+            className="h-8 flex-1 rounded-md bg-[#ffc21a] px-2.5 text-[10px] font-black uppercase text-[#17130a] hover:bg-[#ffd04a] sm:flex-initial sm:px-4"
           >
-            <PlusCircle className="h-4 w-4 mr-1.5 sm:mr-2 stroke-[3]" />
+            <PlusCircle className="mr-1.5 h-3.5 w-3.5 stroke-[3]" />
             Walk-In Booking
           </Button>
         </div>
@@ -944,6 +953,7 @@ export default function AdminBookingsPage() {
                 {stats?.businessWindowLabel || (businessWindow ? "8 AM – 8 AM IST" : "Selected range")}
               </p>
             </div>
+            {accessoriesEnabled && (
             <div
               className="shrink-0"
               onMouseEnter={openAccessoryInfoOnHover}
@@ -1038,6 +1048,7 @@ export default function AdminBookingsPage() {
                 </PopoverContent>
               </Popover>
             </div>
+            )}
           </div>
         </Card>
 
@@ -1104,10 +1115,10 @@ export default function AdminBookingsPage() {
                 size="sm"
                 variant="outline"
                 onClick={() => setQuickDateRange(preset.id)}
-                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[11px] sm:text-xs h-8 sm:h-9 px-3 ${
+                className={`shrink-0 whitespace-nowrap font-bold uppercase text-[10px] sm:text-xs h-7 sm:h-9 px-2 sm:px-3 ${
                   activeQuickFilter === preset.id
-                    ? "bg-primary text-white border-primary glow-box-hover hover:bg-primary hover:text-white"
-                    : "text-primary"
+                    ? "bg-[var(--background)] text-white border-primary shadow-[0_0_0_1px_rgba(255,194,26,0.12)] hover:bg-[var(--background)] hover:text-white"
+                    : "border-[#27272a] bg-[var(--background)] text-primary hover:border-primary/50 hover:bg-[#19191c]"
                 }`}
               >
                 {preset.label}
@@ -1165,7 +1176,7 @@ export default function AdminBookingsPage() {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="w-full bg-[var(--background)] border border-zinc-900 h-10 sm:h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
+                    className="w-full bg-[var(--background)] border border-zinc-900 h-9 sm:h-12 rounded-lg sm:rounded-xl px-2.5 sm:px-4 text-[11px] sm:text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
                   >
                     <span className="truncate mr-2">{dateFrom ? format(new Date(dateFrom), "dd-MM-yyyy") : <span className="text-muted-content">dd-mm-yyyy</span>}</span>
                     <CalendarDays className="h-4 w-4 text-primary flex-shrink-0" />
@@ -1194,7 +1205,7 @@ export default function AdminBookingsPage() {
                 <PopoverTrigger asChild>
                   <button
                     type="button"
-                    className="w-full bg-[var(--background)] border border-zinc-900 h-10 sm:h-12 rounded-xl px-3 sm:px-4 text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
+                    className="w-full bg-[var(--background)] border border-zinc-900 h-9 sm:h-12 rounded-lg sm:rounded-xl px-2.5 sm:px-4 text-[11px] sm:text-xs font-mono font-bold text-left flex items-center justify-between transition-all hover:border-zinc-700 text-white focus:outline-none focus:ring-1 focus:ring-primary overflow-hidden"
                   >
                     <span className="truncate mr-2">{dateTo ? format(new Date(dateTo), "dd-MM-yyyy") : <span className="text-muted-content">dd-mm-yyyy</span>}</span>
                     <CalendarDays className="h-4 w-4 text-primary flex-shrink-0" />
@@ -1220,7 +1231,7 @@ export default function AdminBookingsPage() {
             <Button
               onClick={handleApplyFilters}
               disabled={!!dateRangeError || loading}
-              className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-xs h-10 sm:h-11 rounded-xl px-4 sm:px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+              className="w-full md:w-auto bg-gradient-primary hover:bg-gradient-primary-hover text-[var(--button-text)] font-black uppercase text-[10px] sm:text-xs h-9 sm:h-11 rounded-lg sm:rounded-xl px-2 sm:px-6 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {loading && <Loader2 className="h-4 w-4 animate-spin mr-2" />}
               Apply Range
@@ -1228,7 +1239,7 @@ export default function AdminBookingsPage() {
             <Button
               onClick={() => setQuickDateRange("all")}
               variant="outline"
-              className="w-full md:w-auto font-bold uppercase text-xs h-10 sm:h-11 rounded-xl px-4 sm:px-6"
+              className="w-full md:w-auto font-bold uppercase text-[10px] sm:text-xs h-9 sm:h-11 rounded-lg sm:rounded-xl px-2 sm:px-6"
             >
               Clear Filters
             </Button>
@@ -1268,12 +1279,12 @@ export default function AdminBookingsPage() {
       <div className="space-y-3 sm:space-y-4">
         <div className="flex items-center gap-2">
           <div className="relative flex-1 min-w-0">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-content" />
+            <Search className="absolute left-4 top-1/2 -translate-y-1/2 h-5 w-5 text-[#a1a1aa]" />
             <Input
-              placeholder="Search name, phone, or #..."
+              placeholder="Search name, phone, or booking ID..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="pl-10 bg-[var(--surface)] border-[#27272a] text-white h-10 text-sm"
+              className="h-12 pl-11 rounded-xl border-[#303136] bg-[#1a1a1d] text-[15px] text-white shadow-[inset_0_1px_0_rgba(255,255,255,0.03)] placeholder:text-[#a1a1aa]"
             />
             {loading && (
               <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 h-4 w-4 text-primary animate-spin" />
@@ -1307,7 +1318,7 @@ export default function AdminBookingsPage() {
           </div>
         </div>
 
-        <div className="flex gap-1.5 sm:gap-2 overflow-x-auto pb-1 w-full">
+        <div className="flex gap-2 overflow-x-auto pb-1 w-full">
           {filterTabs.map((tab) => {
             const isActive = activeStatusFilter === tab.id;
             /* The attention tab carries amber when it has anything in it, so an
@@ -1318,19 +1329,21 @@ export default function AdminBookingsPage() {
             return (
               <button
                 key={tab.id}
+                type="button"
+                aria-pressed={isActive}
                 onClick={() => handleFilterChange(tab.id)}
-                className={`px-3 sm:px-4 py-1.5 sm:py-2 text-xs font-black uppercase border rounded-lg transition-all whitespace-nowrap flex items-center gap-1.5 shrink-0 ${isActive
+                className={`h-9 sm:h-11 px-2.5 sm:px-4 text-[10px] sm:text-[13px] font-black uppercase border rounded-lg sm:rounded-xl transition-all whitespace-nowrap flex items-center justify-center gap-1 sm:gap-1.5 shrink-0 ${isActive
                     ? isAlerting
                       ? "bg-amber-500 text-black border-transparent"
                       : "bg-primary text-black border-transparent"
-                    : isAlerting
-                      ? "bg-amber-500/10 border-amber-500/40 text-amber-300 hover:border-amber-500/70"
-                      : "bg-[var(--surface)] border-[#27272a] text-secondary-content hover:border-zinc-700"
+                    : "bg-[var(--surface)] border-[#27272a] text-secondary-content hover:border-zinc-700 hover:text-white"
                   }`}
               >
-                {isAlerting && <AlertTriangle className="h-3.5 w-3.5" />}
+                {isAlerting && (
+                  <AlertTriangle className={`h-3.5 w-3.5 ${isActive ? "text-black" : "text-amber-400"}`} />
+                )}
                 {tab.label}
-                <span className={isActive ? "text-black/70" : isAlerting ? "text-amber-300/70" : "text-secondary-content"}>
+                <span className={isActive ? "text-black/70" : isAlerting ? "text-amber-400" : "text-secondary-content"}>
                   ({tab.count})
                 </span>
               </button>
@@ -1340,7 +1353,7 @@ export default function AdminBookingsPage() {
       </div>
 
       {/* Bookings List/Grid */}
-      {loading ? (
+      {loading && stats === null ? (
         <div className="h-96 flex items-center justify-center">
           <BreakpointLoader size="lg" text="Loading Bookings..." />
         </div>
@@ -1355,7 +1368,7 @@ export default function AdminBookingsPage() {
       ) : viewMode === "grid" ? (
         <BookingsGrid
           customerGroups={customerGroups}
-          onBookingClick={(booking) => setSelectedBooking(booking)}
+          onBookingClick={handleOpenBookingDetails}
           onCheckIn={handleCheckIn}
           onCheckOut={handleCheckOut}
           onCancel={(booking) => {
@@ -1363,6 +1376,8 @@ export default function AdminBookingsPage() {
             setCancelTarget(booking);
           }}
           canCancel={canCancelBooking}
+          onDelete={isAdmin ? (booking) => setDeleteTarget(booking) : undefined}
+          canDelete={canDeleteBooking}
           onMarkRefunded={handleMarkRefunded}
           needsRefund={needsRefund}
           onAddFood={(booking) => {
@@ -1373,7 +1388,10 @@ export default function AdminBookingsPage() {
             setSelectedBooking(booking);
             setOpenAccessoryModal(true);
           }}
+          foodEnabled={foodEnabled}
+          accessoriesEnabled={accessoriesEnabled}
           onPlannedEndSaved={() => refreshAll()}
+          onReschedule={(booking) => setRescheduleTarget(booking)}
           onCheckoutBilling={handleCheckoutBillingClick}
           isPending={isPending}
           busyBookingAction={busyBookingAction}
@@ -1459,7 +1477,16 @@ export default function AdminBookingsPage() {
                           </div>
                         </td>
                         <td className="py-4 px-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex items-center gap-2.5">
+                            {group.customerPhotoUrl && (
+                              <span className="h-8 w-8 shrink-0 overflow-hidden rounded-full border border-zinc-700 bg-zinc-900">
+                                <img
+                                  src={group.customerPhotoUrl}
+                                  alt={group.customerName}
+                                  className="h-full w-full object-cover"
+                                />
+                              </span>
+                            )}
                             <div>
                               <p className="text-sm font-bold text-data-visible">{group.customerName}</p>
                               <p className="text-sm-readable text-secondary-content font-mono">{group.phone}</p>
@@ -1558,6 +1585,8 @@ export default function AdminBookingsPage() {
                             deviceAmount={group.totalDevice}
                             foodAmount={group.totalFood}
                             accessoriesAmount={group.totalAccessories}
+                            showFood={foodEnabled}
+                            showAccessories={accessoriesEnabled}
                           />
                         </td>
                         <td className="py-4 px-4">
@@ -1616,6 +1645,18 @@ export default function AdminBookingsPage() {
                                     : <LogOut className="h-4 w-4" />}
                                 </Button>
                               )}
+                              {canRescheduleAdvanceBooking(firstBooking) && (
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => setRescheduleTarget(firstBooking)}
+                                  disabled={isPending || busyBookingAction?.bookingId === firstBooking.id}
+                                  className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                  title="Reschedule Time"
+                                >
+                                  <CalendarClock className="h-4 w-4" />
+                                </Button>
+                              )}
                               {canCancelBooking(firstBooking) && (
                                 <Button
                                   size="sm"
@@ -1634,34 +1675,39 @@ export default function AdminBookingsPage() {
                               {firstBooking.status !== "cancelled" &&
                                 firstBooking.payment_status !== "paid" &&
                                 firstBooking.payment_status !== "refunded" &&
+                                (foodEnabled || accessoriesEnabled) &&
                                 (firstBooking.status === "confirmed" ||
                                   firstBooking.status === "checked_in" ||
                                   firstBooking.status === "completed") && (
                                 <>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setSelectedBooking(firstBooking);
-                                      setOpenAccessoryModal(true);
-                                    }}
-                                    className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
-                                    title="Add Accessories"
-                                  >
-                                    <ShoppingBag className="h-4 w-4" />
-                                  </Button>
-                                  <Button
-                                    size="sm"
-                                    variant="ghost"
-                                    onClick={() => {
-                                      setSelectedBooking(firstBooking);
-                                      setOpenFoodModal(true);
-                                    }}
-                                    className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
-                                    title="Add Food"
-                                  >
-                                    <UtensilsCrossed className="h-4 w-4" />
-                                  </Button>
+                                  {accessoriesEnabled && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelectedBooking(firstBooking);
+                                        setOpenAccessoryModal(true);
+                                      }}
+                                      className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
+                                      title="Add Accessories"
+                                    >
+                                      <ShoppingBag className="h-4 w-4" />
+                                    </Button>
+                                  )}
+                                  {foodEnabled && (
+                                    <Button
+                                      size="sm"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        setSelectedBooking(firstBooking);
+                                        setOpenFoodModal(true);
+                                      }}
+                                      className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                      title="Add Food"
+                                    >
+                                      <UtensilsCrossed className="h-4 w-4" />
+                                    </Button>
+                                  )}
                                 </>
                               )}
                               {/* Still reachable once a session is checked out and owes money. */}
@@ -1708,7 +1754,7 @@ export default function AdminBookingsPage() {
                               <Button
                                 size="sm"
                                 variant="ghost"
-                                onClick={() => setSelectedBooking(firstBooking)}
+                                onClick={() => handleOpenBookingDetails(firstBooking)}
                                 className="h-8 w-8 p-0 text-muted-content hover:text-white"
                                 title="View Details"
                               >
@@ -1776,6 +1822,8 @@ export default function AdminBookingsPage() {
                                 deviceAmount={Math.max(0, (liveEstimate?.deviceSubtotal ?? Number(booking.device_subtotal || 0)) - (Number(booking.subscription_discount || 0) + Number(booking.promo_discount || 0) + Number(booking.happy_hour_discount || 0) + Number(booking.hour_pass_discount || 0)))}
                                 foodAmount={Number(booking.food_subtotal || 0)}
                                 accessoriesAmount={Number(booking.accessories_subtotal || 0)}
+                                showFood={foodEnabled}
+                                showAccessories={accessoriesEnabled}
                               />
                             </td>
                             <td className="py-3 px-4">
@@ -1811,6 +1859,18 @@ export default function AdminBookingsPage() {
                                       : <UserCheck className="h-4 w-4" />}
                                   </Button>
                                 )}
+                                {canRescheduleAdvanceBooking(booking) && (
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    onClick={() => setRescheduleTarget(booking)}
+                                    disabled={isPending || busyBookingAction?.bookingId === booking.id}
+                                    className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                    title="Reschedule Time"
+                                  >
+                                    <CalendarClock className="h-4 w-4" />
+                                  </Button>
+                                )}
                                 {canCancelBooking(booking) && (
                                   <Button
                                     size="sm"
@@ -1843,34 +1903,39 @@ export default function AdminBookingsPage() {
                                 {booking.status !== "cancelled" &&
                                   booking.payment_status !== "paid" &&
                                   booking.payment_status !== "refunded" &&
+                                  (foodEnabled || accessoriesEnabled) &&
                                   (booking.status === "confirmed" ||
                                     booking.status === "checked_in" ||
                                     booking.status === "completed") && (
                                   <>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setSelectedBooking(booking);
-                                        setOpenAccessoryModal(true);
-                                      }}
-                                      className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
-                                      title="Add Accessories"
-                                    >
-                                      <ShoppingBag className="h-4 w-4" />
-                                    </Button>
-                                    <Button
-                                      size="sm"
-                                      variant="ghost"
-                                      onClick={() => {
-                                        setSelectedBooking(booking);
-                                        setOpenFoodModal(true);
-                                      }}
-                                      className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
-                                      title="Add Food"
-                                    >
-                                      <UtensilsCrossed className="h-4 w-4" />
-                                    </Button>
+                                    {accessoriesEnabled && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          setSelectedBooking(booking);
+                                          setOpenAccessoryModal(true);
+                                        }}
+                                        className="h-8 w-8 p-0 text-violet-400 hover:text-violet-300 hover:bg-violet-500/10"
+                                        title="Add Accessories"
+                                      >
+                                        <ShoppingBag className="h-4 w-4" />
+                                      </Button>
+                                    )}
+                                    {foodEnabled && (
+                                      <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onClick={() => {
+                                          setSelectedBooking(booking);
+                                          setOpenFoodModal(true);
+                                        }}
+                                        className="h-8 w-8 p-0 text-primary hover:text-primary-hover hover:bg-primary/10"
+                                        title="Add Food"
+                                      >
+                                        <UtensilsCrossed className="h-4 w-4" />
+                                      </Button>
+                                    )}
                                   </>
                                 )}
                                 {/* Still reachable once a session is checked out and owes money. */}
@@ -1917,7 +1982,7 @@ export default function AdminBookingsPage() {
                                 <Button
                                   size="sm"
                                   variant="ghost"
-                                  onClick={() => setSelectedBooking(booking)}
+                                  onClick={() => handleOpenBookingDetails(booking)}
                                   className="h-8 w-8 p-0 text-muted-content hover:text-white"
                                   title="View Details"
                                 >
@@ -1945,8 +2010,12 @@ export default function AdminBookingsPage() {
         onUpdate={() => {
           refreshAll();
         }}
+        onCheckoutComplete={() => setActiveStatusFilter("completed")}
         openFoodModalDirectly={openFoodModal}
         openAccessoryModalDirectly={openAccessoryModal}
+        foodEnabled={foodEnabled}
+        accessoriesEnabled={accessoriesEnabled}
+        walletEnabled={walletEnabled}
         openSharedParticipantBilling={participantBillingBookingId === selectedBooking?.id}
         onPendingPayment={async (bookingId, balanceDue, bookingNumber) => {
           // Show the pending payment modal (from checkout attempt)
@@ -2195,6 +2264,7 @@ export default function AdminBookingsPage() {
       <CheckoutModal
         bookingId={checkoutBookingId}
         isOpen={openCheckoutModal}
+        walletEnabled={walletEnabled}
         onClose={() => {
           setOpenCheckoutModal(false);
           setCheckoutBookingId(null);
@@ -2218,6 +2288,15 @@ export default function AdminBookingsPage() {
         open={freeSlotsOpen}
         onClose={() => setFreeSlotsOpen(false)}
         onBookWalkIn={() => router.push("/admin/bookings/walk-in")}
+      />
+
+      <RescheduleBookingDialog
+        booking={rescheduleTarget}
+        open={Boolean(rescheduleTarget)}
+        onOpenChange={(next) => {
+          if (!next) setRescheduleTarget(null);
+        }}
+        onRescheduled={() => refreshAll()}
       />
     </div>
   );
