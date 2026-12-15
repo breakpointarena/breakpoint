@@ -1569,7 +1569,9 @@ export default function WalkInBookingPage() {
                                 className="h-11 rounded-xl border-zinc-800 bg-[#151619] font-mono text-sm tracking-wider text-white focus-visible:ring-primary"
                               />
                             </div>
-                            <CustomerSuggestions state={phoneSuggestions} typedPhone={customerPhone} />
+                            {!phoneSuggestions.suggestions[0] && !(customerName && phoneComplete) && (
+                              <CustomerSuggestions state={phoneSuggestions} typedPhone={customerPhone} />
+                            )}
                           </form>
                         </div>
 
@@ -1993,14 +1995,14 @@ export default function WalkInBookingPage() {
                         <Clock className="h-5 w-5 text-zinc-200" />Started At
                       </Label>
                       <div className="space-y-3 rounded-xl border border-zinc-800 bg-[#151619] p-4">
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
+                      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
                         <TimeOfDayField
                           name="walkInStartedAt"
                           label="Session start"
                           defaultValue={manualStart}
                           onChange={setManualStart}
                         />
-                        <div className="space-y-2">
+                        <div className="min-w-0 space-y-2">
                           <Label htmlFor="walk-in-start-date" className="block text-xs font-bold text-secondary-content">
                             Started date
                           </Label>
@@ -2013,7 +2015,7 @@ export default function WalkInBookingPage() {
                             value={manualStartDate}
                             onChange={(event) => setManualStartDate(event.target.value)}
                             onClick={(event) => event.currentTarget.showPicker?.()}
-                            className="cursor-pointer border-zinc-800 bg-[var(--surface)] text-white accent-primary hover:border-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/50"
+                            className="w-full min-w-0 cursor-pointer border-zinc-800 bg-[var(--surface)] text-white accent-primary hover:border-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/50"
                             style={{ colorScheme: "dark" }}
                           />
                         </div>
