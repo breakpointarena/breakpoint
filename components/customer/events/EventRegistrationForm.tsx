@@ -12,6 +12,7 @@ import OTPVerification from '@/components/auth/OTPVerification'
 import { checkActiveSessionAction, resendOTPAction, sendOTPAction, verifyOTPAction } from '@/app/(customer)/booking/otp-actions'
 import { createEventRegistrationOrder, confirmEventRegistrationPayment } from '@/app/(customer)/events/payment-actions'
 import { openRazorpayCheckout, RazorpayDismissedError, RazorpayFailedError } from '@/lib/razorpay/checkout'
+import { BRAND } from '@/lib/brand'
 
 interface Props {
   event: {
@@ -115,7 +116,7 @@ export function EventRegistrationForm({ event }: Props) {
         keyId: order.keyId,
         orderId: order.orderId,
         amount: order.amount,
-        name: 'Breakpoint Arena',
+        name: BRAND.name,
         description: `${event.title} registration`,
         prefill: { name, email: email || undefined, contact: verifiedPhone },
         notes: { registration: order.registrationCode || '' },

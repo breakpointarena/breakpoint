@@ -11,6 +11,7 @@ import { BreakpointLoader } from '@/components/shared/BreakpointLoader'
 import { toast } from 'sonner'
 import { arenaToday, daysBetweenDates, formatDateForDB, formatDateForDisplay, handleDobInput, isValidDateDDMMYYYY, isValidDob, DOB_ERROR } from '@/lib/utils/dates'
 import { allFilled, isPlausibleEmail } from '@/lib/utils/forms'
+import { BRAND } from '@/lib/brand'
 
 // Import server actions
 import { getPublicSubscriptionPlan } from '@/app/(customer)/subscription/actions'
@@ -334,7 +335,7 @@ export default function PlanDetailsPage() {
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: 'Break Point Arena',
+        name: BRAND.name,
         description: order.summary?.planType === 'hour_pack'
           ? `${order.summary.hoursIncluded} play hours · valid ${order.summary.durationMonths} month(s)`
           : `${order.summary?.planName || 'Membership'} · ${order.summary?.durationMonths || 1} month(s)`,

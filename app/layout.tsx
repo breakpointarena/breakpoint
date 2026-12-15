@@ -5,6 +5,7 @@ import StoreProvider from '@/lib/redux/StoreProvider'
 import QueryProvider from '@/lib/providers/QueryProvider'
 import { Toaster } from '@/components/ui/toaster'
 import { WebVitalsReporter } from '@/components/shared/WebVitalsReporter'
+import { BRAND } from '@/lib/brand'
 
 const inter = Inter({
   subsets: ['latin'],
@@ -12,23 +13,28 @@ const inter = Inter({
 })
 
 export const metadata: Metadata = {
-  title: 'Break Point Arena - Gaming Café',
-  description: 'Book your gaming slot at Break Point Arena',
+  title: `${BRAND.name} - ${BRAND.tagline}`,
+  description: BRAND.description,
   manifest: '/manifest.json',
   appleWebApp: {
     capable: true,
-    title: 'BreakPoint',
+    title: BRAND.shortName,
     statusBarStyle: 'black-translucent',
   },
-  icons: {
-    icon: [
-      { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
-      { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
-    ],
-    apple: [
-      { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
-    ],
-  },
+  icons: BRAND.faviconUrl
+    ? {
+        icon: [{ url: BRAND.faviconUrl }],
+        apple: [{ url: BRAND.faviconUrl }],
+      }
+    : {
+        icon: [
+          { url: '/favicon-16x16.png', sizes: '16x16', type: 'image/png' },
+          { url: '/favicon-32x32.png', sizes: '32x32', type: 'image/png' },
+        ],
+        apple: [
+          { url: '/apple-touch-icon.png', sizes: '180x180', type: 'image/png' },
+        ],
+      },
 }
 
 export const viewport: Viewport = {

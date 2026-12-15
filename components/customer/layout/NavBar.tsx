@@ -9,6 +9,7 @@ import { usePathname } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { CustomerSessionMenu } from '@/components/customer/layout/CustomerSessionMenu';
 import { InstallAppButton } from '@/components/customer/layout/InstallAppButton';
+import { BRAND } from '@/lib/brand';
 
 const navLinks = [
   { label: "Home", path: "/" },
@@ -183,15 +184,15 @@ export default function Navbar() {
             className="flex-shrink-0"
           >
             <Image
-              src="/bp_logo.png"
-              alt="Breakpoint Arena Logo"
+              src={BRAND.logoUrl}
+              alt={`${BRAND.name} Logo`}
               width={40}
               height={40}
               className="w-10 h-10 object-contain rounded-md"
               priority
             />
           </motion.div>
-          <span className="text-lg font-bold uppercase tracking-wide text-white 2xl:text-2xl">Break point Arena</span>
+          <span className="text-lg font-bold uppercase tracking-wide text-white 2xl:text-2xl">{BRAND.name}</span>
         </Link>
 
         {/* Desktop Links */}

@@ -5,6 +5,7 @@ import { ArrowLeft, CalendarDays, Clock3, Gamepad2, MapPin, Trophy, Users } from
 import { Card } from '@/components/ui/card'
 import { EventRegistrationForm } from '@/components/customer/events/EventRegistrationForm'
 import { getPublishedEventBySlug } from '@/lib/events/data'
+import { BRAND } from '@/lib/brand'
 
 export const dynamic = 'force-dynamic'
 
@@ -42,7 +43,7 @@ export default async function EventDetailPage({ params }: { params: Promise<{ sl
             <div className="absolute -right-12 -top-12 h-56 w-56 rounded-full bg-primary/10 blur-3xl" />
             <div className="relative flex items-center gap-2 text-xs font-black uppercase tracking-widest text-primary">{event.event_type === 'tournament' ? <Trophy className="h-4 w-4" /> : <Gamepad2 className="h-4 w-4" />}{typeLabel}</div>
             <h1 className="relative mt-4 text-3xl font-black tracking-tight text-white sm:text-5xl">{event.title}</h1>
-            <p className="relative mt-4 max-w-2xl whitespace-pre-line text-sm leading-7 text-secondary-content sm:text-base">{event.description || 'Join us for an event at Breakpoint Arena.'}</p>
+            <p className="relative mt-4 max-w-2xl whitespace-pre-line text-sm leading-7 text-secondary-content sm:text-base">{event.description || `Join us for an event at ${BRAND.name}.`}</p>
             {(event.first_place_prize_description || event.second_place_prize_description || event.third_place_prize_description || event.public_prize_description) && (
               <div className="relative mt-5 rounded-xl border border-primary/20 bg-black/20 p-4">
                 <h2 className="flex items-center gap-2 text-sm font-black text-primary"><Trophy className="h-4 w-4" />Prizes</h2>

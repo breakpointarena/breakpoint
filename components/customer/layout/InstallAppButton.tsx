@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
+import { BRAND } from "@/lib/brand";
 import {
   Dialog,
   DialogContent,
@@ -82,7 +83,7 @@ export function InstallAppButton() {
       <Dialog open={showInstructions} onOpenChange={setShowInstructions}>
         <DialogContent className="z-[200] border-zinc-800 bg-[#111] text-white sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg font-black uppercase">Add Break Point Arena to your phone</DialogTitle>
+            <DialogTitle className="text-lg font-black uppercase">Add {BRAND.name} to your phone</DialogTitle>
             <DialogDescription className="text-sm leading-relaxed text-zinc-400">
               {isIOS
                 ? "In Safari, tap the Share button, choose Add to Home Screen, then tap Add."

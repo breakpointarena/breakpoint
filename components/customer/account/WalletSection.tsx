@@ -1,4 +1,4 @@
-﻿'use client'
+'use client'
 
 import { useCallback, useEffect, useState } from 'react'
 import { Breadcrumb } from '@/components/ui/breadcrumb'
@@ -8,6 +8,7 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { openRazorpayCheckout, RazorpayDismissedError, RazorpayFailedError } from '@/lib/razorpay/checkout'
 import { toast } from 'sonner'
+import { BRAND } from '@/lib/brand'
 import {
   confirmWalletTopUpPayment,
   createWalletTopUpPaymentOrder,
@@ -108,7 +109,7 @@ export function WalletSection({
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: 'Break Point Arena',
+        name: BRAND.name,
         description: `Wallet top-up: ${order.offerName}`,
         prefill: { name },
       })

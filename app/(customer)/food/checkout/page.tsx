@@ -13,6 +13,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { BRAND } from "@/lib/brand";
 import { Label } from "@/components/ui/label";
 import {
   addFoodOrderToBooking,
@@ -385,7 +386,7 @@ export default function FoodCheckoutPage() {
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: "Break Point Arena",
+        name: BRAND.name,
         description: `Food & Drinks (${cartItems.length} item${cartItems.length > 1 ? "s" : ""})`,
         prefill: {
           name: targetName,

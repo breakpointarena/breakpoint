@@ -13,6 +13,7 @@ import { ShieldCheck, Phone, ChevronRight, User, Mail, CheckCircle2, QrCode, Cak
 import { toast } from "sonner";
 import { checkCustomerExists, releaseSlotHold as releaseSlotHoldOnServer } from "../actions";
 import { createDeviceBookingPaymentOrder, confirmDeviceBookingPayment } from "../payment-actions";
+import { BRAND } from "@/lib/brand";
 import {
   openRazorpayCheckout,
   loadRazorpayCheckout,
@@ -567,7 +568,7 @@ export default function CustomerDetailsPage() {
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: "Break Point Arena",
+        name: BRAND.name,
         description: `${deviceTypeName || "Gaming Session"} • ${selectedSlot || ""}`.trim(),
         prefill: {
           name: customerName || existingCustomerData?.name || "",
