@@ -103,8 +103,9 @@ export function BookingsGrid({
         return group.bookings.map((booking) => {
           const deviceSlot = booking.booking_device_slots?.[0];
           const foodItems = booking.booking_food_items || [];
-          const isFoodOnly = !deviceSlot && foodItems.length > 0;
-          const hasDevice = !!deviceSlot;
+          const hasDeviceSubtotal = Number(booking.device_subtotal || 0) > 0;
+          const isFoodOnly = !deviceSlot && !hasDeviceSubtotal && !booking.walk_in_device_type_name && foodItems.length > 0;
+          const hasDevice = !!deviceSlot || hasDeviceSubtotal;
           // An open-ended walk-in: no station until check-in, no price until checkout.
           const isSession = booking.billed_on_actual_time === true;
           const awaitingCheckIn = isSession && booking.status === "confirmed";
@@ -180,8 +181,9 @@ export function BookingsGrid({
             : deviceSlot?.duration_hours
               ? `${Number(deviceSlot.duration_hours)}h`
               : "N/A";
-          const deviceLabel = deviceSlot?.device_type || booking.walk_in_device_type_name || (isFoodOnly ? "Food order" : "N/A");
+          const deviceLabel = deviceSlot?.device_type || booking.walk_in_device_type_name || (isFoodOnly ? "Food order" : "Table session");
           const playType = booking.shared_play_enabled ? "Shared" : "Classic Play";
+          const playerCount = Number(deviceSlot?.player_count || booking.walk_in_player_count || 1);
           const showCheckIn = awaitingCheckIn || (!isFoodOnly && !isSession && booking.status === "confirmed");
           const showCheckOut = isPlaying || (!isFoodOnly && !isSession && booking.status === "checked_in");
           const showReschedule = Boolean(onReschedule && canRescheduleAdvanceBooking(booking));
@@ -250,7 +252,7 @@ export function BookingsGrid({
                         )}
                       </div>
                       <p className="truncate text-xs text-slate-400">
-                        {[stationNumber ? null : stationLabel, playType, `${Number(deviceSlot?.player_count || 1)} ${Number(deviceSlot?.player_count || 1) === 1 ? "player" : "players"}`].filter(Boolean).join(" · ")}
+                        {[stationNumber ? null : stationLabel, playType, `${playerCount} ${playerCount === 1 ? "player" : "players"}`].filter(Boolean).join(" · ")}
                       </p>
                     </div>
                   </div>

@@ -1313,6 +1313,74 @@ export async function checkOutBooking(bookingId: string) {
   }
 }
 
+/**
+ * Close a checked-in Shared Play advance booking without immediate payment,
+ * finalizing participant bills for later settlement.
+ */
+export async function checkOutAdvanceSharedPlayPayLater(
+  bookingId: string,
+  statedEnd?: { date: string; clock: string }
+) {
+  await requireStaff();
+
+  try {
+    const activeCheck = await ensureNoActiveSharedPlayPlayers(bookingId);
+    if (!activeCheck.ok) return { success: false as const, error: activeCheck.error };
+
+    const { data: booking, error: bookingError } = await supabaseAdmin
+      .from("bookings")
+      .select("id, status, billed_on_actual_time, shared_play_enabled, checked_in_at")
+      .eq("id", bookingId)
+      .maybeSingle();
+    if (bookingError) throw bookingError;
+    if (!booking || booking.status !== "checked_in" || booking.shared_play_enabled !== true || booking.billed_on_actual_time === true) {
+      return { success: false as const, error: "This booking is not an active Shared Play advance session." };
+    }
+
+    let checkoutDate = new Date();
+    if (statedEnd) {
+      const resolved = resolveCheckoutTime({ ...statedEnd, checkedInAt: booking.checked_in_at, allowFuture: true });
+      if (!resolved.ok) return { success: false as const, error: resolved.error };
+      checkoutDate = new Date(`${resolved.date}T${resolved.clock}+05:30`);
+    }
+
+    const checkoutIso = checkoutDate.toISOString();
+    await closeOpenSharedPlayParticipants(bookingId, checkoutDate);
+    await saveSharedPlayShares(bookingId, checkoutDate);
+    await creditRemainingSharedPlayPrepaidSurplus(bookingId, checkoutDate);
+
+    const { data: updated, error: updateError } = await supabaseAdmin
+      .from("bookings")
+      .update({
+        status: "completed",
+        completed_at: checkoutIso,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", bookingId)
+      .eq("status", "checked_in")
+      .select("total_amount")
+      .maybeSingle();
+    if (updateError) throw updateError;
+    if (!updated) {
+      return { success: false as const, error: "This booking changed while you were working on it. Refresh and try again." };
+    }
+
+    const durationLabel = booking.checked_in_at
+      ? formatPlayedDuration(Math.max(0, Math.ceil((checkoutDate.getTime() - new Date(booking.checked_in_at).getTime()) / 60_000)))
+      : "";
+
+    revalidatePath("/admin/bookings");
+    return {
+      success: true as const,
+      totalAmount: Number(updated.total_amount || 0),
+      durationLabel,
+    };
+  } catch (err: any) {
+    console.error("Check out advance shared-play pay-later error:", err);
+    return { success: false as const, error: err?.message || "Could not check out this Shared Play booking." };
+  }
+}
+
 /** Close a fixed online booking at the checkout time staff selected. */
 export async function checkOutOnlineBookingAtTime(
   bookingId: string,
