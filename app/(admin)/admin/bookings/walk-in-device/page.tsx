@@ -2015,8 +2015,8 @@ export default function WalkInBookingPage() {
                             value={manualStartDate}
                             onChange={(event) => setManualStartDate(event.target.value)}
                             onClick={(event) => event.currentTarget.showPicker?.()}
-                            className="w-full min-w-0 cursor-pointer border-zinc-800 bg-[var(--surface)] text-white accent-primary hover:border-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/50"
-                            style={{ colorScheme: "dark" }}
+                            className="box-border w-full min-w-0 max-w-full cursor-pointer border-zinc-800 bg-[var(--surface)] text-white accent-primary hover:border-primary focus-visible:border-primary focus-visible:ring-1 focus-visible:ring-primary/50"
+                            style={{ colorScheme: "dark", width: "100%", maxWidth: "100%", minWidth: 0, boxSizing: "border-box" }}
                           />
                         </div>
                       </div>
