@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { BRAND } from "@/lib/brand";
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from "@/lib/payments/online-config";
 import { Label } from "@/components/ui/label";
 import {
   addFoodOrderToBooking,
@@ -850,17 +851,24 @@ export default function FoodCheckoutPage() {
           </div>
 
           <div className="space-y-2">
+            {!isOnTab && !ONLINE_PAYMENTS_ENABLED && (
+              <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-medium">
+                {ONLINE_PAYMENTS_DISABLED_MESSAGE} You can still add orders to an active booking tab above.
+              </div>
+            )}
             <Button
               variant="gradient"
               onClick={handleConfirmAndPay}
-              disabled={isSubmitting}
+              disabled={isSubmitting || (!isOnTab && !ONLINE_PAYMENTS_ENABLED)}
               className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
             >
               {isSubmitting
                 ? <Loader2 className="h-4 w-4 animate-spin text-black" />
                 : isOnTab
                   ? `ADD ₹${formatCurrency(effectiveTotal)} TO TAB`
-                  : `PAY ₹${formatCurrency(effectiveTotal)}`} <CheckCircle2 className="h-4 w-4" />
+                  : !ONLINE_PAYMENTS_ENABLED
+                    ? "ONLINE PAYMENT DISABLED"
+                    : `PAY ₹${formatCurrency(effectiveTotal)}`} <CheckCircle2 className="h-4 w-4" />
             </Button>
             <Button
               type="button"

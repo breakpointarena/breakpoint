@@ -111,7 +111,7 @@ function LoginForm() {
             </div>
 
             <div>
-              <CardTitle className="text-3xl font-black text-transparent bg-gradient-to-r from-white via-amber-100 to-white bg-clip-text mb-2">
+              <CardTitle className="text-3xl font-black text-white mb-2">
                 Admin Portal
               </CardTitle>
               <CardDescription className="text-muted-content">
@@ -200,10 +200,10 @@ function LoginForm() {
 
         {/* Brand Name Text */}
         <div className="mt-8 text-center">
-          <p className="text-muted-content text-sm font-bold tracking-wider uppercase">
+          <p className="text-zinc-200 text-sm font-bold tracking-wider uppercase">
             {BRAND.name}
           </p>
-          <p className="text-zinc-700 text-xs mt-1">
+          <p className="text-zinc-400 text-xs mt-1">
             Admin Dashboard v1.0
           </p>
         </div>

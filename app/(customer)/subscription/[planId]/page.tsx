@@ -12,6 +12,7 @@ import { toast } from 'sonner'
 import { arenaToday, daysBetweenDates, formatDateForDB, formatDateForDisplay, handleDobInput, isValidDateDDMMYYYY, isValidDob, DOB_ERROR } from '@/lib/utils/dates'
 import { allFilled, isPlausibleEmail } from '@/lib/utils/forms'
 import { BRAND } from '@/lib/brand'
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from '@/lib/payments/online-config'
 
 // Import server actions
 import { getPublicSubscriptionPlan } from '@/app/(customer)/subscription/actions'
@@ -807,8 +808,24 @@ export default function PlanDetailsPage() {
             </div>
 
             <div className="space-y-2">
-              <Button variant="gradient" onClick={handleActivatePlan} disabled={isActivating} className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5">
-                {isActivating ? <Loader2 className="h-4 w-4 animate-spin" /> : plan.plan_type === 'hour_pack' ? 'BUY HOUR PACK' : 'ACTIVATE PLAN'} <CheckCircle2 className="h-4 w-4" />
+              {!ONLINE_PAYMENTS_ENABLED && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-medium">
+                  {ONLINE_PAYMENTS_DISABLED_MESSAGE}
+                </div>
+              )}
+              <Button
+                variant="gradient"
+                onClick={handleActivatePlan}
+                disabled={isActivating || !ONLINE_PAYMENTS_ENABLED}
+                className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
+              >
+                {isActivating
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : !ONLINE_PAYMENTS_ENABLED
+                    ? 'ONLINE PAYMENT DISABLED'
+                    : plan.plan_type === 'hour_pack'
+                      ? 'BUY HOUR PACK'
+                      : 'ACTIVATE PLAN'} <CheckCircle2 className="h-4 w-4" />
               </Button>
               <Button type="button" onClick={() => customerExists ? setStep('phone') : setStep('details')} variant="ghost" className="w-full border border-zinc-900 text-zinc-400 hover:text-zinc-300 font-bold uppercase text-sm h-11 rounded-xl">
                 ← BACK

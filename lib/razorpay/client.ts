@@ -17,6 +17,9 @@ const keySecret = process.env.RAZORPAY_KEY_SECRET
  * recognisable and can be reported as what it is: unconfigured.
  */
 export function isRazorpayConfigured(): boolean {
+  if (process.env.NEXT_PUBLIC_ONLINE_PAYMENTS_ENABLED?.trim().toLowerCase() === 'false') {
+    return false
+  }
   if (!keyId || !keySecret) return false
   if (!/^rzp_(test|live)_/.test(keyId)) return false
   if (keySecret.startsWith('your-')) return false
@@ -25,6 +28,9 @@ export function isRazorpayConfigured(): boolean {
 
 /** Explains *why* Razorpay is unusable, for logs - never shown to a customer. */
 export function describeRazorpayConfig(): string {
+  if (process.env.NEXT_PUBLIC_ONLINE_PAYMENTS_ENABLED?.trim().toLowerCase() === 'false') {
+    return 'NEXT_PUBLIC_ONLINE_PAYMENTS_ENABLED is set to false'
+  }
   if (!keyId) return 'NEXT_PUBLIC_RAZORPAY_KEY_ID is not set'
   if (!keySecret) return 'RAZORPAY_KEY_SECRET is not set'
   if (!/^rzp_(test|live)_/.test(keyId)) {

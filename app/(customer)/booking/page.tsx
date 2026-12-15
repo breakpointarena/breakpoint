@@ -11,6 +11,7 @@ import { Users, Sparkles } from 'lucide-react';
 import { getDeviceTypesWithAvailability } from "./actions";
 import Link from "next/link";
 import { hourlyRateForPlayerCount } from "@/lib/payments/money";
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from "@/lib/payments/online-config";
 
 export default function GamingStationPage() {
   const router = useRouter();
@@ -104,6 +105,12 @@ export default function GamingStationPage() {
           </div>
         </div>
       </div>
+
+      {!ONLINE_PAYMENTS_ENABLED && (
+        <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-200 font-medium">
+          {ONLINE_PAYMENTS_DISABLED_MESSAGE} You can still view station rates and availability below.
+        </div>
+      )}
 
       <div className="flex items-center justify-between border-b border-zinc-900 pb-4">
         <div className="flex flex-wrap gap-2">
