@@ -980,7 +980,6 @@ async function purgeBranchDataFromDb(accountId: string) {
     'subscription_plans',
     'shared_play_payment_events',
     'shared_play_change_history',
-    'shared_play_sit_out_schedules',
     'shared_play_periods',
     'shared_play_participants',
     'booking_payment_events',
@@ -997,7 +996,6 @@ async function purgeBranchDataFromDb(accountId: string) {
     'event_registration_payments',
     'event_registrations',
     'events',
-    'device_type_offers',
     'devices',
     'device_types',
     'promo_codes',
@@ -1012,7 +1010,12 @@ async function purgeBranchDataFromDb(accountId: string) {
 
   for (const tbl of orderedTables) {
     const { error } = await supabaseAdmin.from(tbl).delete().eq('account_id', accountId)
-    if (error && error.code !== '42P01') {
+    const isMissingTable =
+      error &&
+      (error.code === '42P01' ||
+        error.code === 'PGRST205' ||
+        /Could not find the table|does not exist/i.test(error.message || ''))
+    if (error && !isMissingTable) {
       throw new Error(`Failed clearing ${tbl}: ${error.message}`)
     }
   }
