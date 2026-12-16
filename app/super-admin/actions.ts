@@ -572,6 +572,10 @@ export async function updateTenantStatusAction(input: {
 export async function updateTenantPackageAction(input: {
   tenantId: string
   allowedModules: Partial<PackageModules>
+  name?: string
+  tagline?: string
+  supportPhone?: string
+  supportEmail?: string
 }) {
   await requireSuperAdmin()
 
@@ -579,17 +583,55 @@ export async function updateTenantPackageAction(input: {
   const packageTier = inferPackageTier(allowedModules)
   const nowIso = new Date().toISOString()
 
+  const tenantUpdates: Record<string, unknown> = {
+    package_tier: packageTier,
+    allowed_modules: allowedModules,
+    updated_at: nowIso,
+  }
+  const cleanName = input.name?.trim()
+  if (cleanName) {
+    tenantUpdates.name = cleanName
+    tenantUpdates.short_name = cleanName
+  }
+  if (input.tagline !== undefined) {
+    tenantUpdates.tagline = input.tagline.trim() || 'Gaming Café'
+  }
+  if (input.supportPhone !== undefined) {
+    tenantUpdates.support_phone = input.supportPhone.trim()
+  }
+  if (input.supportEmail !== undefined) {
+    tenantUpdates.support_email = input.supportEmail.trim()
+  }
+
+  const { data: currentTenant } = await supabaseAdmin
+    .from('tenants')
+    .select('name, tagline')
+    .eq('id', input.tenantId)
+    .maybeSingle()
+
   const { error } = await supabaseAdmin
     .from('tenants')
-    .update({
-      package_tier: packageTier,
-      allowed_modules: allowedModules,
-      updated_at: nowIso,
-    })
+    .update(tenantUpdates)
     .eq('id', input.tenantId)
 
   if (error) {
     return { success: false as const, error: error.message }
+  }
+
+  if (cleanName && currentTenant?.name && cleanName !== currentTenant.name) {
+    await supabaseAdmin
+      .from('accounts')
+      .update({ name: cleanName, short_name: cleanName, updated_at: nowIso })
+      .eq('tenant_id', input.tenantId)
+      .eq('name', currentTenant.name)
+  }
+  if (input.tagline !== undefined) {
+    const cleanTagline = input.tagline.trim() || 'Gaming Café'
+    await supabaseAdmin
+      .from('accounts')
+      .update({ tagline: cleanTagline, updated_at: nowIso })
+      .eq('tenant_id', input.tenantId)
+      .eq('tagline', currentTenant?.tagline || 'Gaming Café')
   }
 
   const { data: branches } = await supabaseAdmin

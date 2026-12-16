@@ -163,9 +163,34 @@ export function SuperAdminConsole({
   }))
   const [createOnlinePayments, setCreateOnlinePayments] = useState(false)
 
-  // Package editor state per tenant
+  // Tenant + package editor state per tenant
   const [packageOpenTenantId, setPackageOpenTenantId] = useState<string | null>(null)
-  const [packageDrafts, setPackageDrafts] = useState<Record<string, PackageModules>>({})
+  const [tenantEditDrafts, setTenantEditDrafts] = useState<
+    Record<
+      string,
+      {
+        name: string
+        tagline: string
+        supportPhone: string
+        supportEmail: string
+        modules: PackageModules
+      }
+    >
+  >({})
+
+  function toggleEditTenant(tenant: SuperAdminTenantItem) {
+    setTenantEditDrafts((prev) => ({
+      ...prev,
+      [tenant.id]: prev[tenant.id] || {
+        name: tenant.name,
+        tagline: tenant.tagline || '',
+        supportPhone: tenant.support_phone || '',
+        supportEmail: tenant.support_email || '',
+        modules: { ...tenant.allowed_modules },
+      },
+    }))
+    setPackageOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))
+  }
 
   // Add Branch state
   const [branchName, setBranchName] = useState('')
@@ -582,15 +607,9 @@ export function SuperAdminConsole({
                     <Button
                       size="sm"
                       variant="outline"
-                      onClick={() => {
-                        setPackageDrafts((prev) => ({
-                          ...prev,
-                          [tenant.id]: prev[tenant.id] || { ...tenant.allowed_modules },
-                        }))
-                        setPackageOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))
-                      }}
+                      onClick={() => toggleEditTenant(tenant)}
                     >
-                      <SlidersHorizontal className="h-3.5 w-3.5 mr-1 text-amber-400" /> Package
+                      <SlidersHorizontal className="h-3.5 w-3.5 mr-1 text-amber-400" /> Edit
                     </Button>
                     <Button
                       size="sm"
@@ -626,15 +645,23 @@ export function SuperAdminConsole({
                   </div>
                 </div>
 
-                {packageOpenTenantId === tenant.id && (
-                  <div className="space-y-3 rounded-xl border border-amber-500/25 bg-black/35 p-4">
+                {packageOpenTenantId === tenant.id && (() => {
+                  const draft = tenantEditDrafts[tenant.id] || {
+                    name: tenant.name,
+                    tagline: tenant.tagline || '',
+                    supportPhone: tenant.support_phone || '',
+                    supportEmail: tenant.support_email || '',
+                    modules: { ...tenant.allowed_modules },
+                  }
+                  return (
+                  <div className="space-y-4 rounded-xl border border-amber-500/25 bg-black/35 p-4">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div>
                         <div className="text-sm font-bold text-white">
-                          Package &amp; Allowed Modules — {tenant.name}
+                          Edit Tenant &amp; Module Controls — {tenant.name}
                         </div>
                         <p className="text-xs text-zinc-400">
-                          Modules unchecked here are hidden from this club&apos;s sidebar, customer site, and Admin Settings.
+                          Update club details and control which modules appear in this tenant&apos;s Admin Panel, Settings, and customer site.
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -652,37 +679,96 @@ export function SuperAdminConsole({
                           disabled={busyId === `pkg-${tenant.id}`}
                           className="bg-amber-500 text-black font-bold hover:bg-amber-400"
                           onClick={async () => {
-                            const draft = packageDrafts[tenant.id] || tenant.allowed_modules
                             setBusyId(`pkg-${tenant.id}`)
                             const res = await updateTenantPackageAction({
                               tenantId: tenant.id,
-                              allowedModules: draft,
+                              name: draft.name,
+                              tagline: draft.tagline,
+                              supportPhone: draft.supportPhone,
+                              supportEmail: draft.supportEmail,
+                              allowedModules: draft.modules,
                             })
                             setBusyId(null)
                             if (res.success) {
-                              toast.success(`Updated ${tenant.name} package (${res.packageTier})`)
+                              toast.success(`Saved ${draft.name || tenant.name} (${res.packageTier})`)
                               setPackageOpenTenantId(null)
                               router.refresh()
                             } else {
-                              toast.error('Failed to update package', { description: res.error })
+                              toast.error('Failed to update tenant', { description: res.error })
                             }
                           }}
                         >
-                          {busyId === `pkg-${tenant.id}` ? 'Saving...' : 'Save Package'}
+                          {busyId === `pkg-${tenant.id}` ? 'Saving...' : 'Save Changes'}
                         </Button>
                       </div>
                     </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Club Name</Label>
+                        <Input
+                          value={draft.name}
+                          onChange={(e) =>
+                            setTenantEditDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...draft, name: e.target.value },
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Tagline</Label>
+                        <Input
+                          value={draft.tagline}
+                          onChange={(e) =>
+                            setTenantEditDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...draft, tagline: e.target.value },
+                            }))
+                          }
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Support Phone (Lock Screen)</Label>
+                        <Input
+                          value={draft.supportPhone}
+                          onChange={(e) =>
+                            setTenantEditDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...draft, supportPhone: e.target.value },
+                            }))
+                          }
+                          placeholder="+91 98765 43210"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Support Email</Label>
+                        <Input
+                          type="email"
+                          value={draft.supportEmail}
+                          onChange={(e) =>
+                            setTenantEditDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...draft, supportEmail: e.target.value },
+                            }))
+                          }
+                          placeholder="support@club.com"
+                        />
+                      </div>
+                    </div>
+
                     <PackageModulesPicker
-                      modules={packageDrafts[tenant.id] || tenant.allowed_modules}
+                      modules={draft.modules}
                       onChange={(next) =>
-                        setPackageDrafts((prev) => ({
+                        setTenantEditDrafts((prev) => ({
                           ...prev,
-                          [tenant.id]: next,
+                          [tenant.id]: { ...draft, modules: next },
                         }))
                       }
                     />
                   </div>
-                )}
+                  )
+                })()}
 
                 {branchParentId === tenant.id && (
                   <form
