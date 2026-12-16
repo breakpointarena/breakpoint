@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import { Download } from "lucide-react";
-import { BRAND } from "@/lib/brand";
 import {
   Dialog,
   DialogContent,
@@ -10,6 +9,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useBrand } from "@/components/shared/BrandProvider";
 
 interface InstallPromptEvent extends Event {
   prompt: () => Promise<void>;
@@ -17,6 +17,7 @@ interface InstallPromptEvent extends Event {
 }
 
 export function InstallAppButton({ compactOnMobile = false }: { compactOnMobile?: boolean }) {
+  const brand = useBrand();
   const [installPrompt, setInstallPrompt] = useState<InstallPromptEvent | null>(null);
   const [isIOS, setIsIOS] = useState(false);
   const [isStandalone, setIsStandalone] = useState(false);
@@ -83,7 +84,7 @@ export function InstallAppButton({ compactOnMobile = false }: { compactOnMobile?
       <Dialog open={showInstructions} onOpenChange={setShowInstructions}>
         <DialogContent className="z-[200] border-zinc-800 bg-[#111] text-white sm:max-w-md">
           <DialogHeader>
-            <DialogTitle className="text-lg font-black uppercase">Add {BRAND.name} to your phone</DialogTitle>
+            <DialogTitle className="text-lg font-black uppercase">Add {brand.name} to your phone</DialogTitle>
             <DialogDescription className="text-sm leading-relaxed text-zinc-400">
               {isIOS
                 ? "In Safari, tap the Share button, choose Add to Home Screen, then tap Add."

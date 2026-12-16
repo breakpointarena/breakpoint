@@ -14,10 +14,10 @@ import { toast } from "sonner";
 import { signOutAdmin } from "@/lib/auth/admin-signout";
 import { supabase } from "@/lib/supabase/client";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
-import { BRAND } from "@/lib/brand";
 import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
-import { InstallAppButton } from "@/components/customer/layout/InstallAppButton";
+import { useBrand } from "@/components/shared/BrandProvider";
+import { ShieldCheck } from "lucide-react";
 
 const navItems = [
   { name: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard },
@@ -45,6 +45,7 @@ interface SidebarProps {
 }
 
 export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
+  const brand = useBrand();
   const pathname = usePathname();
   const router = useRouter();
   const [userRole, setUserRole] = useState<UserRole>(null);
@@ -68,9 +69,11 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
 
   // Filter nav items based on role and feature flags
   const filteredNavItems = navItems.filter(item => {
-    if (item.href === "/admin/reports" || item.href === "/admin/settings") return userRole === "admin";
+    if (item.href === "/admin/reports" || item.href === "/admin/settings") {
+      return userRole === "admin" || userRole === "super_admin";
+    }
     if (item.href === "/admin/expenses/add") {
-      return (userRole === "staff" || userRole === "admin") && arenaSettings.expensesEnabled;
+      return (userRole === "staff" || userRole === "admin" || userRole === "super_admin") && arenaSettings.expensesEnabled;
     }
     if (item.href === "/admin/food") return arenaSettings.foodEnabled;
     if (item.href === "/admin/snooker-shop") return arenaSettings.accessoriesEnabled;
@@ -147,8 +150,8 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
           {isOpen ? (
             <div className="flex items-center gap-3 min-w-0 hover:scale-[1.02] transition-transform duration-300 cursor-pointer animate-in fade-in duration-300">
               <Image
-                src={BRAND.logoUrl}
-                alt={BRAND.name}
+                src={brand.logoUrl}
+                alt={brand.name}
                 width={40}
                 height={40}
                 className="w-10 h-10 flex-shrink-0 object-contain rounded-md"
@@ -156,15 +159,15 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
               />
               <div className="min-w-0">
                 <h1 className="text-base font-black tracking-tight text-primary drop-shadow-[0_0_10px_rgba(184,134,11,0.3)] truncate leading-tight">
-                  {BRAND.name}
+                  {brand.name}
                 </h1>
                 <p className="text-xs text-[#a1a1aa] mt-0.5 font-medium truncate">Admin Panel</p>
               </div>
             </div>
           ) : (
             <Image
-              src={BRAND.logoUrl}
-              alt={BRAND.shortName}
+              src={brand.logoUrl}
+              alt={brand.shortName}
               width={32}
               height={32}
               className="w-8 h-8 flex-shrink-0 object-contain rounded-md animate-in fade-in duration-300"
@@ -234,11 +237,16 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
         </nav>
 
         {/* LOGOUT AREA PANEL */}
-        <div className="p-3 border-t border-[#27272a] shrink-0 overflow-hidden">
-          {isOpen && (
-            <div className="mb-3">
-              <InstallAppButton compactOnMobile />
-            </div>
+        <div className="p-3 border-t border-[#27272a] shrink-0 overflow-hidden space-y-1.5">
+          {userRole === "super_admin" && (
+            <Link
+              href="/super-admin"
+              className={`flex items-center gap-3 py-2.5 rounded-xl text-amber-300 hover:bg-amber-500/10 transition-all duration-200 ${isOpen ? "px-4 w-full" : "justify-center px-0 h-10 w-10 mx-auto"}`}
+              title={!isOpen ? "Super Admin" : undefined}
+            >
+              <ShieldCheck className="h-5 w-5 flex-shrink-0" />
+              {isOpen && <span className="text-sm font-semibold truncate">Super Admin</span>}
+            </Link>
           )}
           <button
             onClick={handleLogout}

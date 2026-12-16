@@ -5,7 +5,7 @@ import { motion, AnimatePresence, Variants } from 'framer-motion';
 import { Gamepad2, ChevronLeft, ChevronRight, Menu } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import Navbar from '@/components/customer/layout/NavBar';
-import { BRAND } from '@/lib/brand';
+import { useBrand } from '@/components/shared/BrandProvider';
 
 interface SlideData {
   id: number;
@@ -20,7 +20,7 @@ const slides: SlideData[] = [
   {
     id: 1,
     video: "/hero_video.mp4",
-    title: `WELCOME TO ${BRAND.name.toUpperCase()}`,
+    title: "WELCOME TO BREAK POINT ARENA",
     subtitle: "Experience the ultimate gaming destination with cutting-edge technology and unmatched performance.",
     price: "9.99"
   },
@@ -73,11 +73,13 @@ const fadeUp: Variants = {
 };
 
 export default function HeroCarousel() {
+  const brand = useBrand();
   const router = useRouter();
   const [[page, direction], setPage] = useState([0, 0]);
 
   // Wrap around index safely using modulo
   const currentIndex = ((page % slides.length) + slides.length) % slides.length;
+  const currentTitle = currentIndex === 0 ? `WELCOME TO ${brand.name.toUpperCase()}` : slides[currentIndex].title;
 
   const paginate = (newDirection: number) => {
     setPage([page + newDirection, newDirection]);
@@ -167,7 +169,7 @@ export default function HeroCarousel() {
                 className="font-Oxanium text-5xl lg:text-6xl tracking-wide bg-gradient-to-b from-white via-[#f0f0f0] to-[#a0a0a0] text-transparent bg-clip-text mb-4 leading-tight"
                 style={{ textShadow: "0 10px 30px rgba(0,0,0,0.5)" }}
               >
-                {slides[currentIndex].title}
+                {currentTitle}
               </motion.h1>
 
               <motion.p
@@ -203,7 +205,7 @@ export default function HeroCarousel() {
                 className="font-Oxanium text-2xl sm:text-3xl tracking-wide bg-gradient-to-b from-white via-[#f0f0f0] to-[#a0a0a0] text-transparent bg-clip-text mb-2 leading-tight"
                 style={{ textShadow: "0 10px 30px rgba(0,0,0,0.5)" }}
               >
-                {slides[currentIndex].title}
+                {currentTitle}
               </motion.h1>
 
               <motion.p

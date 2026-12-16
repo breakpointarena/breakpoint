@@ -6,7 +6,8 @@ import { requireVerifiedPhone } from '@/lib/auth/customer-session'
 import { createPaymentOrder } from '@/lib/payments/orders'
 import type { EventRegistrationQuote } from '@/lib/payments/quote'
 import { verifyAndFulfilPayment, type CheckoutResponse } from '@/lib/payments/verify'
-import { getRazorpayKeyId, isRazorpayConfigured, describeRazorpayConfig } from '@/lib/razorpay/client'
+import { getRazorpayKeyId, describeRazorpayConfig } from '@/lib/razorpay/client'
+import { isOnlinePaymentAllowedForCurrentAccount } from '@/lib/tenant/resolve'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { getArenaSettings } from '@/lib/settings/server'
 
@@ -66,7 +67,7 @@ export async function createEventRegistrationOrder(input: RegistrationInput): Pr
     if (event.registration_mode === 'team' && participantNames.length !== Number(event.team_size)) {
       return { success: false, error: `Enter all ${event.team_size} participant names.` }
     }
-    if (Number(event.entry_fee) > 0 && !isRazorpayConfigured()) {
+    if (Number(event.entry_fee) > 0 && !(await isOnlinePaymentAllowedForCurrentAccount())) {
       console.error(`Razorpay unusable: ${describeRazorpayConfig()}`)
       return { success: false, error: 'Online payments are unavailable. Please contact the arena.' }
     }

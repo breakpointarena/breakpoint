@@ -4,11 +4,12 @@ import React, { useEffect, useState } from 'react';
 import Image from 'next/image';
 import Link from 'next/link';
 import { Gamepad2, Facebook, Twitter, MessageSquare, Music, Youtube } from 'lucide-react';
-import { BRAND } from '@/lib/brand';
 import { getPublicArenaSettings } from '@/app/(customer)/settings-actions';
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from '@/lib/settings/arenaSettings';
+import { useBrand } from '@/components/shared/BrandProvider';
 
 export default function Footer() {
+  const brand = useBrand();
   const [arenaSettings, setArenaSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
 
   useEffect(() => {
@@ -58,19 +59,19 @@ export default function Footer() {
             {/* Logo */}
             <div className="flex items-center gap-3 mb-6">
               <Image
-                src={BRAND.logoUrl}
-                alt={`${BRAND.name} Logo`}
+                src={brand.logoUrl}
+                alt={`${brand.name} Logo`}
                 width={40}
                 height={40}
                 className="w-10 h-10 object-contain rounded-md"
               />
               <span className="text-2xl font-bold uppercase text-white tracking-wide" style={{ fontFamily: "'Oxanium', sans-serif" }}>
-                {BRAND.name}
+                {brand.name}
               </span>
             </div>
             {/* Description */}
             <p className="text-[#a1a1aa] text-sm leading-relaxed pr-0 lg:pr-8">
-              {BRAND.footerAbout}
+              {brand.footerAbout}
             </p>
           </div>
 
@@ -121,11 +122,11 @@ export default function Footer() {
         {/* Center aligned on mobile, split left/right on tablet/desktop */}
         <div className="pt-8 border-t border-white/10 flex flex-col md:flex-row justify-between items-center gap-4 text-center md:text-left text-sm text-[#a1a1aa]">
           <p>
-            &copy; {currentYear} <span className="text-[#FFC107] hover:underline cursor-pointer">{BRAND.name}</span>. All rights reserved by <span className="text-[#FFC107] hover:underline cursor-pointer">{BRAND.name}</span>
+            &copy; {currentYear} <span className="text-[#FFC107] hover:underline cursor-pointer">{brand.name}</span>. All rights reserved by <span className="text-[#FFC107] hover:underline cursor-pointer">{brand.name}</span>
           </p>
-          {BRAND.showPoweredBy && (
+          {brand.showPoweredBy && (
             <p>
-              Powered By <span className="text-[#FFC107]">{BRAND.name}</span>
+              Powered By <span className="text-[#FFC107]">{brand.name}</span>
             </p>
           )}
           <div className="flex flex-wrap justify-center gap-6">

@@ -7,14 +7,17 @@ import { Button } from '@/components/ui/button'
 import { createEvent, getAdminEvents } from '@/app/(admin)/admin/events/actions'
 import { requireStaff } from '@/lib/auth/require-admin'
 import { EventImageUpload } from '@/components/admin/events/EventImageUpload'
-import { BRAND } from '@/lib/brand'
 import { getArenaSettings } from '@/lib/settings/server'
+import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
 
 export const dynamic = 'force-dynamic'
 
 export default async function AdminEventsPage() {
-  const actor = await requireStaff()
-  const arenaSettings = await getArenaSettings()
+  const [actor, arenaSettings, tenant] = await Promise.all([
+    requireStaff(),
+    getArenaSettings(),
+    resolveCurrentTenantAccount(),
+  ])
   if (!arenaSettings.eventsEnabled) {
     return (
       <div className="mx-auto w-full max-w-7xl p-4 sm:p-6 lg:p-8">
@@ -55,7 +58,7 @@ export default async function AdminEventsPage() {
             <summary className="cursor-pointer list-none text-sm font-bold text-primary">More options <span className="ml-1 text-xs font-normal text-secondary-content">(venue, registration, team settings, prizes, image)</span></summary>
             <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
           <div className="space-y-2"><Label>Ends (optional)</Label><Input name="ends_at" type="datetime-local" /></div>
-          <div className="space-y-2"><Label>Venue</Label><Input name="venue" defaultValue={BRAND.name} /></div>
+          <div className="space-y-2"><Label>Venue</Label><Input name="venue" defaultValue={tenant.name} /></div>
           <div className="space-y-2"><Label>Registration opens (optional)</Label><Input name="registration_opens_at" type="datetime-local" /></div>
           <div className="space-y-2"><Label>Registration closes (optional)</Label><Input name="registration_closes_at" type="datetime-local" /></div>
           <div className="space-y-2"><Label>Capacity (blank = unlimited)</Label><Input name="capacity" type="number" min="1" step="1" /></div>

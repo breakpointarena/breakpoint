@@ -13,8 +13,6 @@ import { ShieldCheck, Phone, ChevronRight, User, Mail, CheckCircle2, QrCode, Cak
 import { toast } from "sonner";
 import { checkCustomerExists, releaseSlotHold as releaseSlotHoldOnServer } from "../actions";
 import { createDeviceBookingPaymentOrder, confirmDeviceBookingPayment } from "../payment-actions";
-import { BRAND } from "@/lib/brand";
-import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from "@/lib/payments/online-config";
 import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 import {
   openRazorpayCheckout,
@@ -30,10 +28,13 @@ import { formatDateForDB, formatDateForDisplay, handleDobInput, isValidDob, DOB_
 import { allFilled, isPlausibleEmail } from "@/lib/utils/forms";
 import { deviceCharge, extraPlayersCharge, hourlyRateForPlayerCount, perExtraPlayerCharge, round2 } from "@/lib/payments/money";
 import OTPVerification from "@/components/auth/OTPVerification";
+import { useBrand } from "@/components/shared/BrandProvider";
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE } from "@/lib/tenant/types";
 
 type Step = "phone" | "otp" | "details" | "summary" | "success";
 
 export default function CustomerDetailsPage() {
+  const brand = useBrand();
   const router = useRouter();
   const dispatch = useAppDispatch();
   const bookingState = useAppSelector((state) => state.booking);
@@ -583,7 +584,7 @@ export default function CustomerDetailsPage() {
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: BRAND.name,
+        name: brand.name,
         description: `${deviceTypeName || "Gaming Session"} • ${selectedSlot || ""}`.trim(),
         prefill: {
           name: customerName || existingCustomerData?.name || "",
@@ -1052,7 +1053,7 @@ export default function CustomerDetailsPage() {
             </div>
           </div>
           <div className="space-y-2">
-            {!ONLINE_PAYMENTS_ENABLED && effectivePricing.total >= 1 && (
+            {!brand.onlinePaymentsEnabled && effectivePricing.total >= 1 && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-medium">
                 {ONLINE_PAYMENTS_DISABLED_MESSAGE}
               </div>
@@ -1060,10 +1061,10 @@ export default function CustomerDetailsPage() {
             <Button
               variant="gradient"
               onClick={handleConfirmBooking}
-              disabled={isSubmitting || (!ONLINE_PAYMENTS_ENABLED && effectivePricing.total >= 1)}
+              disabled={isSubmitting || (!brand.onlinePaymentsEnabled && effectivePricing.total >= 1)}
               className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
             >
-              {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin text-black" /> : !ONLINE_PAYMENTS_ENABLED && effectivePricing.total >= 1 ? "ONLINE PAYMENT DISABLED" : "PAY & CONFIRM"} <CheckCircle2 className="h-4 w-4" />
+              {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin text-black" /> : !brand.onlinePaymentsEnabled && effectivePricing.total >= 1 ? "ONLINE PAYMENT DISABLED" : "PAY & CONFIRM"} <CheckCircle2 className="h-4 w-4" />
             </Button>
             <Button type="button" onClick={() => customerExists ? setStep("phone") : setStep("details")} variant="ghost" className="w-full border border-zinc-900 text-zinc-400 hover:text-zinc-300 font-bold uppercase text-sm h-11 rounded-xl">
               ← BACK

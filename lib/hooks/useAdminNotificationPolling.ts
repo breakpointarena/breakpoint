@@ -3,6 +3,7 @@
 import { useEffect, useRef } from 'react'
 import { useNotifications } from '@/lib/contexts/NotificationContext'
 import { supabase } from '@/lib/supabase/client'
+import { useBrand } from '@/components/shared/BrandProvider'
 import {
   ENDING_SOON_MINUTES,
   STARTING_SOON_MINUTES,
@@ -160,6 +161,7 @@ export function useAdminNotificationPolling() {
    * announced "Food Added" twice for one order.
    */
   const lastFoodTimeRef = useRef<string | null>(null)
+  const { accountId } = useBrand()
 
   useEffect(() => {
     /**
@@ -189,6 +191,7 @@ export function useAdminNotificationPolling() {
           .select(
             'id, booking_number, customer_name, total_amount, device_subtotal, food_subtotal, created_at, locked_by, status'
           )
+          .eq('account_id', accountId)
           .gt('created_at', windowStart())
           /**
            * Only rows that are actually an order.
@@ -255,6 +258,7 @@ export function useAdminNotificationPolling() {
               locked_by
             )
           `)
+          .eq('account_id', accountId)
           .gt('created_at', lastFoodTimeRef.current)
           .order('created_at', { ascending: false })
 
@@ -335,6 +339,7 @@ export function useAdminNotificationPolling() {
              billed_on_actual_time,
              booking_device_slots(slot_date, slot_start_time, slot_end_time)`
           )
+          .eq('account_id', accountId)
           // `confirmed` covers the ones due to start; `checked_in` the ones
           // being played. A walk-in session sits in `confirmed` too but has no
           // slot until it checks in, so it falls out of the arithmetic itself.
@@ -429,6 +434,7 @@ export function useAdminNotificationPolling() {
         const { data, error } = await supabase
           .from('menu_items')
           .select('id, name, quantity, status, updated_at')
+          .eq('account_id', accountId)
           .lte('quantity', 0)
           // Not `hidden`: an item deliberately off the menu is not news, however
           // little of it there is in the fridge.
@@ -496,5 +502,5 @@ export function useAdminNotificationPolling() {
       clearTimeout(initialTimeout)
       document.removeEventListener("visibilitychange", onVisible)
     }
-  }, [addNotification])
+  }, [addNotification, accountId])
 }

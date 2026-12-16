@@ -13,9 +13,9 @@ import { formatDbTime } from "@/lib/utils/timeSlots";
 import type { DashboardInitialData } from "./DashboardClient";
 import { getDashboardData } from "@/app/(admin)/admin/dashboard/actions";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
-import { BRAND } from "@/lib/brand";
 import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
+import { useBrand } from "@/components/shared/BrandProvider";
 
 const navLinks = [
   ["Dashboard", "/admin/dashboard"], ["Bookings", "/admin/bookings"], ["Timeline", "/admin/timeline"],
@@ -25,6 +25,7 @@ const navLinks = [
 ];
 
 export default function AdminLanding({ initialData }: { initialData: DashboardInitialData }) {
+  const brand = useBrand();
   const router = useRouter();
   const [data, setData] = useState(initialData);
   const [loading, setLoading] = useState(false);
@@ -76,7 +77,7 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
   return <div className="admin-landing min-h-full text-slate-900">
     <header className="sticky top-0 z-30 border-b border-slate-200/80 bg-white/95 backdrop-blur">
       <div className="mx-auto flex h-[60px] max-w-[1720px] items-center gap-4 px-4 lg:px-6">
-        <Link href="/admin/dashboard" className="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight"><Image src={BRAND.logoUrl} alt={BRAND.name} width={36} height={36} className="h-9 w-9 object-contain" priority /><span className="text-[14px]">{BRAND.name}</span></Link>
+        <Link href="/admin/dashboard" className="flex shrink-0 items-center gap-2.5 font-semibold tracking-tight"><Image src={brand.logoUrl} alt={brand.name} width={36} height={36} className="h-9 w-9 object-contain" priority /><span className="text-[14px]">{brand.name}</span></Link>
         <div className="ml-auto flex shrink-0 items-center gap-2 text-slate-600">
           <form onSubmit={searchBookings} role="search" className="relative hidden sm:block"><Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" /><input aria-label="Search bookings by customer, phone, or booking number" value={searchTerm} onChange={(event) => setSearchTerm(event.target.value)} placeholder="Search bookings" className="h-9 w-[190px] rounded-md border border-slate-200 bg-slate-50 pl-9 pr-3 text-[13px] text-slate-800 outline-none transition placeholder:text-slate-400 hover:border-slate-300 focus:border-blue-500 focus:bg-white focus:ring-2 focus:ring-blue-100" /></form>
           <Link href="/admin/bookings" aria-label="Search bookings" className="grid h-9 w-9 place-items-center rounded-md border border-slate-200 bg-white text-slate-600 transition hover:border-slate-300 hover:bg-slate-50 sm:hidden"><Search className="h-4 w-4" /></Link>
@@ -96,7 +97,7 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
       <main className="min-w-0 px-4 pb-8 pt-4 sm:px-5 lg:px-6 lg:pt-5">
         <nav className="mb-4 flex gap-1 overflow-x-auto border-b border-slate-200 pb-2 lg:hidden">{visibleNavLinks.map(([label, href]) => <Link key={href} href={href} className={`whitespace-nowrap rounded-md px-2.5 py-1.5 text-[11px] font-medium ${href === "/admin/dashboard" ? "bg-blue-50 text-blue-700" : "text-slate-500"}`}>{label}</Link>)}</nav>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
-          <div><p className="mb-0.5 text-[10px] font-semibold uppercase tracking-[.13em] text-blue-700">Arena overview</p><h1 className="text-[23px] font-semibold tracking-tight text-slate-900">Good day, Admin</h1><p className="mt-0.5 text-[13px] text-slate-600">Today at {BRAND.name}</p></div>
+          <div><p className="mb-0.5 text-[10px] font-semibold uppercase tracking-[.13em] text-blue-700">Arena overview</p><h1 className="text-[23px] font-semibold tracking-tight text-slate-900">Good day, Admin</h1><p className="mt-0.5 text-[13px] text-slate-600">Today at {brand.name}</p></div>
           <div className="flex items-center gap-2"><button type="button" onClick={refresh} disabled={loading} className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-slate-300 bg-white px-3 text-[13px] font-medium text-slate-700 shadow-sm transition-colors hover:border-slate-400 hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-600 focus-visible:ring-offset-2 disabled:cursor-wait disabled:opacity-60"><RefreshCw className={`h-3.5 w-3.5 text-blue-700 ${loading ? "animate-spin" : ""}`} />Refresh</button><button type="button" onClick={() => router.push("/admin/bookings/walk-in")} className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-blue-800 bg-blue-700 px-3 text-[13px] font-semibold text-white shadow-sm transition-colors hover:border-blue-900 hover:bg-blue-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-blue-700 focus-visible:ring-offset-2"><Plus className="h-3.5 w-3.5" />New walk-in</button></div>
         </div>
 

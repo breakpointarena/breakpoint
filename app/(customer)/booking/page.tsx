@@ -11,9 +11,11 @@ import { Users, Sparkles } from 'lucide-react';
 import { getDeviceTypesWithAvailability } from "./actions";
 import Link from "next/link";
 import { hourlyRateForPlayerCount } from "@/lib/payments/money";
-import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from "@/lib/payments/online-config";
+import { useBrand } from "@/components/shared/BrandProvider";
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE } from "@/lib/tenant/types";
 
 export default function GamingStationPage() {
+  const brand = useBrand();
   const router = useRouter();
   const dispatch = useAppDispatch();
 
@@ -106,7 +108,7 @@ export default function GamingStationPage() {
         </div>
       </div>
 
-      {!ONLINE_PAYMENTS_ENABLED && (
+      {!brand.onlinePaymentsEnabled && (
         <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-200 font-medium">
           {ONLINE_PAYMENTS_DISABLED_MESSAGE} You can still view station rates and availability below.
         </div>
@@ -132,7 +134,7 @@ export default function GamingStationPage() {
       {/* DEVICE TYPES GRID CONTAINER */}
       <div className="max-w-7xl mx-auto w-full grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-10">
         {deviceTypes
-          .filter((type) => !selectedDeviceFilter || selectedDeviceFilter.matches(type))
+          .filter((type) => Number(type.total_devices_count ?? 0) > 0 && (!selectedDeviceFilter || selectedDeviceFilter.matches(type)))
           .map((deviceType) => {
             const isAvail = deviceType.available_devices_count > 0;
             return (

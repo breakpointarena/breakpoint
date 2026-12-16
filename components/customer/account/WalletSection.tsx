@@ -8,8 +8,8 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { openRazorpayCheckout, RazorpayDismissedError, RazorpayFailedError } from '@/lib/razorpay/checkout'
 import { toast } from 'sonner'
-import { BRAND } from '@/lib/brand'
-import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from '@/lib/payments/online-config'
+import { useBrand } from '@/components/shared/BrandProvider'
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE } from '@/lib/tenant/types'
 import {
   confirmWalletTopUpPayment,
   createWalletTopUpPaymentOrder,
@@ -64,6 +64,7 @@ export function WalletSection({
   showBalance = true,
   showHistory = true,
 }: { showBreadcrumb?: boolean; showHeader?: boolean; showBalance?: boolean; showHistory?: boolean } = {}) {
+  const brand = useBrand()
   const [overview, setOverview] = useState<(WalletOverview & { disabled?: boolean }) | null>(null)
   const [customerName, setCustomerName] = useState('')
   const [loading, setLoading] = useState(true)
@@ -117,7 +118,7 @@ export function WalletSection({
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: BRAND.name,
+        name: brand.name,
         description: `Wallet top-up: ${order.offerName}`,
         prefill: { name },
       })
@@ -202,7 +203,7 @@ export function WalletSection({
                 <h2 className="text-xl font-black">Add wallet credit</h2>
                 <p className="mt-1 text-sm text-zinc-400">Paid credit does not expire. Offer bonus expiry is shown before purchase.</p>
               </div>
-              {!ONLINE_PAYMENTS_ENABLED && (
+              {!brand.onlinePaymentsEnabled && (
                 <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3 text-xs sm:text-sm text-amber-200 font-medium">
                   {ONLINE_PAYMENTS_DISABLED_MESSAGE}
                 </div>
@@ -227,7 +228,7 @@ export function WalletSection({
                       )}
                       <Button
                         className="mt-4 w-full"
-                        disabled={!ONLINE_PAYMENTS_ENABLED || purchasingOffer !== null}
+                        disabled={!brand.onlinePaymentsEnabled || purchasingOffer !== null}
                         onClick={() => {
                           setPendingOffer(offer)
                           if (!overview.verified) setShowPurchaseVerification(true)
@@ -235,7 +236,7 @@ export function WalletSection({
                           else void purchase(offer, overview.customerName || customerName)
                         }}
                       >
-                        {!ONLINE_PAYMENTS_ENABLED ? 'Online payment disabled' : purchasingOffer === offer.id ? 'Processing…' : overview.verified ? `Buy for ${formatRupees(offer.price)}` : 'Verify to buy'}
+                        {!brand.onlinePaymentsEnabled ? 'Online payment disabled' : purchasingOffer === offer.id ? 'Processing…' : overview.verified ? `Buy for ${formatRupees(offer.price)}` : 'Verify to buy'}
                       </Button>
                     </article>
                   ))}

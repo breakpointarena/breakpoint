@@ -69,24 +69,27 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
 
   const { error } = await (supabaseAdmin as any)
     .from('arena_settings')
-    .upsert({
-      id: true,
-      booking_hours_restricted: bookingHoursRestricted,
-      shop_open_time: shopOpenTime,
-      shop_close_time: shopCloseTime,
-      daily_booking_hours: dailyBookingHours,
-      food_enabled: foodEnabled,
-      accessories_enabled: accessoriesEnabled,
-      wallet_enabled: walletEnabled,
-      due_payments_enabled: duePaymentsEnabled,
-      expenses_enabled: expensesEnabled,
-      promo_codes_enabled: promoCodesEnabled,
-      happy_hours_enabled: happyHoursEnabled,
-      subscription_enabled: subscriptionEnabled,
-      events_enabled: eventsEnabled,
-      updated_at: new Date().toISOString(),
-      updated_by: actor.userId,
-    })
+    .upsert(
+      {
+        account_id: actor.accountId,
+        booking_hours_restricted: bookingHoursRestricted,
+        shop_open_time: shopOpenTime,
+        shop_close_time: shopCloseTime,
+        daily_booking_hours: dailyBookingHours,
+        food_enabled: foodEnabled,
+        accessories_enabled: accessoriesEnabled,
+        wallet_enabled: walletEnabled,
+        due_payments_enabled: duePaymentsEnabled,
+        expenses_enabled: expensesEnabled,
+        promo_codes_enabled: promoCodesEnabled,
+        happy_hours_enabled: happyHoursEnabled,
+        subscription_enabled: subscriptionEnabled,
+        events_enabled: eventsEnabled,
+        updated_at: new Date().toISOString(),
+        updated_by: actor.userId,
+      },
+      { onConflict: 'account_id' }
+    )
 
   if (error) {
     console.error('Could not save arena settings:', error)

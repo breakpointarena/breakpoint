@@ -11,9 +11,10 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { toast } from 'sonner'
 import { Eye, EyeOff, Lock, Mail, Gamepad2 } from 'lucide-react'
 import { BreakpointLoader } from "@/components/shared/BreakpointLoader";
-import { BRAND } from '@/lib/brand';
+import { useBrand } from "@/components/shared/BrandProvider";
 
 function LoginForm() {
+  const brand = useBrand()
   const router = useRouter()
   const searchParams = useSearchParams()
   /**
@@ -36,9 +37,18 @@ function LoginForm() {
   // middleware. Without this they would sign in "successfully" and land on the
   // login page again with no explanation, looking like a broken redirect loop.
   useEffect(() => {
-    if (searchParams.get('error') === 'not-staff') {
+    const err = searchParams.get('error')
+    if (err === 'not-staff') {
       toast.error('Access Denied', {
         description: 'This account does not have staff access to the admin panel.',
+      })
+    } else if (err === 'wrong-tenant') {
+      toast.error('Wrong Club / Branch', {
+        description: 'Your login belongs to a different branch account.',
+      })
+    } else if (err === 'not-super-admin') {
+      toast.error('Super Admin Required', {
+        description: 'Sign in with a platform super-admin account to open /super-admin.',
       })
     }
   }, [searchParams])
@@ -62,13 +72,22 @@ function LoginForm() {
       }
 
       if (data.session) {
-        const userRole = data.user?.user_metadata?.role || data.user?.app_metadata?.role || 'admin'
-        const roleName = userRole === 'admin' ? 'Admin' : 'Staff'
+        const userRole = data.user?.app_metadata?.role || data.user?.user_metadata?.role || 'admin'
+        const roleName =
+          userRole === 'super_admin'
+            ? 'Super Admin'
+            : userRole === 'admin'
+              ? 'Admin'
+              : 'Staff'
 
         toast.success(`Welcome back, ${roleName}!`, {
-          description: 'Redirecting to dashboard...',
+          description: 'Redirecting...',
         })
-        window.location.assign(redirectTo)
+        const target =
+          userRole === 'super_admin' && !searchParams.get('redirectTo')
+            ? '/super-admin'
+            : redirectTo
+        window.location.assign(target)
       }
     } catch (error) {
       console.error('Login request failed:', error)
@@ -99,8 +118,8 @@ function LoginForm() {
                 <div className="absolute inset-0 bg-gradient-to-r from-primary via-amber-400 to-primary rounded-2xl blur-xl opacity-50 animate-pulse" />
                 <div className="relative bg-gradient-to-br from-zinc-900 to-[var(--background)] p-4 rounded-2xl border border-primary/30">
                   <Image
-                    src={BRAND.logoUrl}
-                    alt={BRAND.name}
+                    src={brand.logoUrl}
+                    alt={brand.name}
                     width={64}
                     height={64}
                     className="w-16 h-16 object-contain rounded-lg"
@@ -132,7 +151,7 @@ function LoginForm() {
                   <Input
                     id="email"
                     type="email"
-                    placeholder={BRAND.adminEmailPlaceholder}
+                    placeholder={brand.adminEmailPlaceholder}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     required
@@ -201,7 +220,7 @@ function LoginForm() {
         {/* Brand Name Text */}
         <div className="mt-8 text-center">
           <p className="text-zinc-200 text-sm font-bold tracking-wider uppercase">
-            {BRAND.name}
+            {brand.name}
           </p>
           <p className="text-zinc-400 text-xs mt-1">
             Admin Dashboard v1.0

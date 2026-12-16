@@ -14,8 +14,17 @@ import 'server-only';
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
+import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve';
+import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw';
 
-export type StaffRole = 'admin' | 'staff';
+export type StaffRole = 'super_admin' | 'admin' | 'staff';
+
+export interface StaffActor {
+  userId: string;
+  role: StaffRole;
+  tenantId: string;
+  accountId: string;
+}
 
 export class AuthorizationError extends Error {
   constructor(message = 'Not authorised to perform this action.') {
@@ -39,10 +48,7 @@ export class AuthorizationError extends Error {
  * action that checks more than once - directly or through a helper - should not
  * pay for it twice.
  */
-const resolveRole = cache(async function resolveRole(): Promise<{
-  userId: string;
-  role: StaffRole;
-} | null> {
+const resolveRole = cache(async function resolveRole(): Promise<StaffActor | null> {
   const cookieStore = await cookies();
 
   const supabase = createServerClient(
@@ -55,11 +61,6 @@ const resolveRole = cache(async function resolveRole(): Promise<{
         },
         /**
          * Server actions can write cookies, so a token refreshed here is kept.
-         *
-         * This matters because the middleware deliberately skips server-action
-         * requests (see proxy.ts) - if the refresh were dropped, an admin whose
-         * access token expired while sitting on a page would start getting
-         * failures from every action until they happened to navigate.
          */
         setAll(cookiesToSet) {
           try {
@@ -68,7 +69,121 @@ const resolveRole = cache(async function resolveRole(): Promise<{
             );
           } catch {
             // Called from a Server Component, where cookies are read-only.
-            // Refresh is then the middleware's job on the next navigation.
+          }
+        },
+      },
+    }
+  );
+
+  const [authResult, tenantCtx] = await Promise.all([
+    supabase.auth.getUser(),
+    resolveCurrentTenantAccount(),
+  ]);
+
+  const {
+    data: { user },
+    error,
+  } = authResult;
+
+  if (error || !user) return null;
+
+  const role = user.app_metadata?.role;
+  if (role === 'super_admin') {
+    return {
+      userId: user.id,
+      role: 'super_admin',
+      tenantId: tenantCtx.tenantId,
+      accountId: tenantCtx.accountId,
+    };
+  }
+
+  if (role !== 'admin' && role !== 'staff') return null;
+
+  // Verify this user belongs to the currently resolved branch account.
+  const metaAccountId = user.app_metadata?.account_id;
+  if (metaAccountId && metaAccountId === tenantCtx.accountId) {
+    return {
+      userId: user.id,
+      role,
+      tenantId: tenantCtx.tenantId,
+      accountId: tenantCtx.accountId,
+    };
+  }
+
+  const { data: membership } = await supabaseAdmin
+    .from('account_memberships')
+    .select('role')
+    .eq('user_id', user.id)
+    .eq('account_id', tenantCtx.accountId)
+    .maybeSingle();
+
+  if (membership) {
+    return {
+      userId: user.id,
+      role: (membership.role === 'admin' ? 'admin' : 'staff') as StaffRole,
+      tenantId: tenantCtx.tenantId,
+      accountId: tenantCtx.accountId,
+    };
+  }
+
+  // Tenant-level admin (multi-branch owner) can manage branches in their tenant.
+  const metaTenantId = user.app_metadata?.tenant_id;
+  if (role === 'admin' && metaTenantId && metaTenantId === tenantCtx.tenantId && !metaAccountId) {
+    return {
+      userId: user.id,
+      role: 'admin',
+      tenantId: tenantCtx.tenantId,
+      accountId: tenantCtx.accountId,
+    };
+  }
+
+  return null;
+});
+
+/** Any staff member (super_admin, admin, or staff) for the active branch account. */
+export async function requireStaff(): Promise<StaffActor> {
+  const actor = await resolveRole();
+
+  if (!actor) {
+    throw new AuthorizationError('You must be signed in as staff to do that.');
+  }
+
+  return actor;
+}
+
+/** Branch administrators (and super_admin) only - used for revenue and owner-level actions. */
+export async function requireAdmin(): Promise<StaffActor> {
+  const actor = await resolveRole();
+
+  if (!actor) {
+    throw new AuthorizationError('You must be signed in as staff to do that.');
+  }
+
+  if (actor.role !== 'admin' && actor.role !== 'super_admin') {
+    throw new AuthorizationError('This action is restricted to administrators.');
+  }
+
+  return actor;
+}
+
+/** Platform super-administrator only (manages tenants, trials, and branches). */
+export async function requireSuperAdmin(): Promise<{ userId: string }> {
+  const cookieStore = await cookies();
+  const supabase = createServerClient(
+    process.env.NEXT_PUBLIC_SUPABASE_URL!,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY!,
+    {
+      cookies: {
+        getAll() {
+          return cookieStore.getAll();
+        },
+        setAll(cookiesToSet) {
+          try {
+            cookiesToSet.forEach(({ name, value, options }) =>
+              cookieStore.set(name, value, options)
+            );
+          } catch {
+            // Read-only inside Server Component render
           }
         },
       },
@@ -80,40 +195,9 @@ const resolveRole = cache(async function resolveRole(): Promise<{
     error,
   } = await supabase.auth.getUser();
 
-  if (error || !user) return null;
-
-  const role = user.app_metadata?.role;
-
-  // No default. An account without an explicit staff role is not staff -
-  // the previous "default to admin for backward compatibility" meant any
-  // authenticated user was an administrator.
-  if (role !== 'admin' && role !== 'staff') return null;
-
-  return { userId: user.id, role };
-});
-
-/** Any staff member (admin or staff). Throws if the caller is neither. */
-export async function requireStaff(): Promise<{ userId: string; role: StaffRole }> {
-  const actor = await resolveRole();
-
-  if (!actor) {
-    throw new AuthorizationError('You must be signed in as staff to do that.');
+  if (error || !user || user.app_metadata?.role !== 'super_admin') {
+    throw new AuthorizationError('Platform super-admin access required.');
   }
 
-  return actor;
-}
-
-/** Administrators only - used for revenue and other owner-level data. */
-export async function requireAdmin(): Promise<{ userId: string; role: StaffRole }> {
-  const actor = await resolveRole();
-
-  if (!actor) {
-    throw new AuthorizationError('You must be signed in as staff to do that.');
-  }
-
-  if (actor.role !== 'admin') {
-    throw new AuthorizationError('This action is restricted to administrators.');
-  }
-
-  return actor;
+  return { userId: user.id };
 }

@@ -21,7 +21,7 @@ import 'client-only'
 import type { User } from '@supabase/supabase-js'
 import { supabase } from '@/lib/supabase/client'
 
-export type UserRole = 'admin' | 'staff' | null
+export type UserRole = 'super_admin' | 'admin' | 'staff' | null
 
 /**
  * The signed-in user, with concurrent callers sharing one request.
@@ -72,7 +72,7 @@ export function getAuthUser(): Promise<User | null> {
 export function roleFromUser(user: User | null): UserRole {
   const role = user?.app_metadata?.role
 
-  if (role === 'admin' || role === 'staff') {
+  if (role === 'super_admin' || role === 'admin' || role === 'staff') {
     return role as UserRole
   }
 
@@ -84,7 +84,7 @@ export async function getUserRole(): Promise<UserRole> {
 }
 
 export function canAccessReports(role: UserRole): boolean {
-  return role === 'admin'
+  return role === 'admin' || role === 'super_admin'
 }
 
 export async function checkReportsAccess(): Promise<boolean> {

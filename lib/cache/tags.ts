@@ -1,4 +1,5 @@
 import { revalidateTag, unstable_cache } from 'next/cache'
+import { resolveActiveAccountId, runWithAccountId } from '@/lib/supabase/server'
 
 export const CACHE_TAGS = {
   subscriptionPlans: 'subscription-plans',
@@ -24,20 +25,22 @@ export function createCachedQuery<TArgs extends any[], TResult>(
   options: { tags: CacheTag[]; revalidate: number }
 ): (...args: TArgs) => Promise<TResult> {
   const cached = unstable_cache(
-    fn as (...args: any[]) => Promise<TResult>,
+    async (accountId: string, ...args: any[]) =>
+      runWithAccountId(accountId, () => fn(...(args as TArgs))),
     keyParts,
     options
   )
   return async (...args: TArgs) => {
+    const accountId = await resolveActiveAccountId()
     try {
-      return await cached(...args)
+      return await cached(accountId, ...args)
     } catch (error) {
       if (
         error instanceof Error &&
         (error.message.includes('incrementalCache') ||
           error.message.includes('staticGenerationAsyncStorage'))
       ) {
-        return await fn(...args)
+        return await runWithAccountId(accountId, () => fn(...args))
       }
       throw error
     }

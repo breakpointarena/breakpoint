@@ -14,8 +14,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { BRAND } from "@/lib/brand";
-import { ONLINE_PAYMENTS_DISABLED_MESSAGE, ONLINE_PAYMENTS_ENABLED } from "@/lib/payments/online-config";
 import { Label } from "@/components/ui/label";
 import {
   addFoodOrderToBooking,
@@ -60,6 +58,8 @@ import { allFilled, isPlausibleEmail } from "@/lib/utils/forms";
 import Link from "next/link";
 import { formatCurrency } from "@/lib/currency";
 import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
+import { useBrand } from "@/components/shared/BrandProvider";
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE } from "@/lib/tenant/types";
 
 /**
  * "otp" proves the customer owns the number before anything is priced.
@@ -71,6 +71,7 @@ import { getPublicArenaSettings } from "@/app/(customer)/settings-actions";
 type Step = "cart" | "phone" | "otp" | "details" | "summary" | "success";
 
 export default function FoodCheckoutPage() {
+  const brand = useBrand();
   const router = useRouter();
   const dispatch = useAppDispatch();
 
@@ -393,7 +394,7 @@ export default function FoodCheckoutPage() {
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: BRAND.name,
+        name: brand.name,
         description: `Food & Drinks (${cartItems.length} item${cartItems.length > 1 ? "s" : ""})`,
         prefill: {
           name: targetName,
@@ -851,7 +852,7 @@ export default function FoodCheckoutPage() {
           </div>
 
           <div className="space-y-2">
-            {!isOnTab && !ONLINE_PAYMENTS_ENABLED && (
+            {!isOnTab && !brand.onlinePaymentsEnabled && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-medium">
                 {ONLINE_PAYMENTS_DISABLED_MESSAGE} You can still add orders to an active booking tab above.
               </div>
@@ -859,14 +860,14 @@ export default function FoodCheckoutPage() {
             <Button
               variant="gradient"
               onClick={handleConfirmAndPay}
-              disabled={isSubmitting || (!isOnTab && !ONLINE_PAYMENTS_ENABLED)}
+              disabled={isSubmitting || (!isOnTab && !brand.onlinePaymentsEnabled)}
               className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
             >
               {isSubmitting
                 ? <Loader2 className="h-4 w-4 animate-spin text-black" />
                 : isOnTab
                   ? `ADD ₹${formatCurrency(effectiveTotal)} TO TAB`
-                  : !ONLINE_PAYMENTS_ENABLED
+                  : !brand.onlinePaymentsEnabled
                     ? "ONLINE PAYMENT DISABLED"
                     : `PAY ₹${formatCurrency(effectiveTotal)}`} <CheckCircle2 className="h-4 w-4" />
             </Button>

@@ -1197,15 +1197,43 @@ export default function WalkInBookingPage() {
                           <RefreshCw className="mr-2 h-4 w-4" /> Refresh
                         </Button>
                       </div>
-                    ) : (
-                      <div className={deviceViewMode === "grid" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" : "space-y-2.5"}>
-                        {[...deviceTypes]
-                          .sort((a, b) => String(a.display_name || a.name || "").localeCompare(
-                            String(b.display_name || b.name || ""),
-                            undefined,
-                            { sensitivity: "base", numeric: true }
-                          ))
-                          .map((deviceType) => {
+                    ) : (() => {
+                      const visibleDeviceTypes = [...deviceTypes]
+                        .filter((deviceType) => {
+                          const totalCount = Number(deviceType.total_devices_count ?? deviceType.available_devices_count ?? 0);
+                          if (totalCount <= 0) return false;
+                          if (mode === "session") {
+                            return Number(deviceType.available_devices_count ?? 0) > 0;
+                          }
+                          return true;
+                        })
+                        .sort((a, b) => String(a.display_name || a.name || "").localeCompare(
+                          String(b.display_name || b.name || ""),
+                          undefined,
+                          { sensitivity: "base", numeric: true }
+                        ));
+
+                      if (visibleDeviceTypes.length === 0) {
+                        return (
+                          <div className="rounded-xl border border-zinc-800 bg-[#151619] p-6 text-center">
+                            <p className="font-bold text-muted-content">
+                              {mode === "session" ? "No available devices right now" : "No configured devices found"}
+                            </p>
+                            <p className="mt-2 text-sm text-muted-content">
+                              {mode === "session"
+                                ? "All configured stations are currently occupied, or add stations in Devices."
+                                : "Add stations in Devices first, then try again."}
+                            </p>
+                            <Button type="button" variant="outline" className="mt-4" onClick={loadDeviceTypes}>
+                              <RefreshCw className="mr-2 h-4 w-4" /> Refresh
+                            </Button>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div className={deviceViewMode === "grid" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" : "space-y-2.5"}>
+                          {visibleDeviceTypes.map((deviceType) => {
                             const bookingNow = mode === "session";
                             const availableCount = bookingNow
                               ? deviceType.available_devices_count || 0
@@ -1227,22 +1255,23 @@ export default function WalkInBookingPage() {
                             );
 
                             if (requiresIndividualStationSelection(deviceType.name)) {
-                              const typeStations = [...(stationsByType[deviceType.id] || [])].sort((a, b) =>
-                                stationDisplayLabel(deviceType.name, deviceType.display_name, a.station_number).localeCompare(
-                                  stationDisplayLabel(deviceType.name, deviceType.display_name, b.station_number),
-                                  undefined,
-                                  { sensitivity: "base", numeric: true }
-                                )
-                              );
+                              const typeStations = [...(stationsByType[deviceType.id] || [])]
+                                .filter((station) => (bookingNow ? !station.isOccupied : true))
+                                .sort((a, b) =>
+                                  stationDisplayLabel(deviceType.name, deviceType.display_name, a.station_number).localeCompare(
+                                    stationDisplayLabel(deviceType.name, deviceType.display_name, b.station_number),
+                                    undefined,
+                                    { sensitivity: "base", numeric: true }
+                                  )
+                                );
+                              if (!loadingWalkInStations && typeStations.length === 0) {
+                                return null;
+                              }
                               return (
                                 <Fragment key={`stations-${deviceType.id}`}>
                                   {loadingWalkInStations ? (
                                     <div className="rounded-xl border border-zinc-800 bg-[#151619] p-4 text-sm text-zinc-400">
                                       Loading {deviceType.display_name} stations…
-                                    </div>
-                                  ) : typeStations.length === 0 ? (
-                                    <div className="rounded-xl border border-zinc-800 bg-[#151619] p-4 text-sm text-zinc-400">
-                                      No {deviceType.display_name} stations are configured.
                                     </div>
                                   ) : typeStations.map((station) => {
                                     const stationCanPick = bookingNow ? !station.isOccupied : true;
@@ -1354,8 +1383,9 @@ export default function WalkInBookingPage() {
                               </button>
                             );
                           })}
-                      </div>
-                    )}
+                        </div>
+                      );
+                    })()}
                   </div>
                 )}
 
