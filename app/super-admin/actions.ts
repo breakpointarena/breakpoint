@@ -158,6 +158,31 @@ export async function uploadTenantLogoAction(formData: FormData) {
   return { success: true as const, url: urlData.publicUrl }
 }
 
+async function syncBranchLogoForTenant(
+  tenantId: string,
+  previousLogoUrl: string | null | undefined,
+  cleanUrl: string,
+  nowIso: string
+) {
+  const branchUpdates = {
+    logo_url: cleanUrl,
+    favicon_url: cleanUrl === '/bp_logo.png' ? null : cleanUrl,
+    updated_at: nowIso,
+  }
+  await supabaseAdmin
+    .from('accounts')
+    .update(branchUpdates)
+    .eq('tenant_id', tenantId)
+    .is('logo_url', null)
+  if (previousLogoUrl) {
+    await supabaseAdmin
+      .from('accounts')
+      .update(branchUpdates)
+      .eq('tenant_id', tenantId)
+      .eq('logo_url', previousLogoUrl)
+  }
+}
+
 export async function updateTenantLogoAction(input: {
   tenantId: string
   logoUrl: string
@@ -192,23 +217,7 @@ export async function updateTenantLogoAction(input: {
     return { success: false as const, error: updateErr.message }
   }
 
-  const branchUpdates = {
-    logo_url: cleanUrl,
-    favicon_url: cleanUrl === '/bp_logo.png' ? null : cleanUrl,
-    updated_at: nowIso,
-  }
-  await supabaseAdmin
-    .from('accounts')
-    .update(branchUpdates)
-    .eq('tenant_id', input.tenantId)
-    .is('logo_url', null)
-  if (current.logo_url) {
-    await supabaseAdmin
-      .from('accounts')
-      .update(branchUpdates)
-      .eq('tenant_id', input.tenantId)
-      .eq('logo_url', current.logo_url)
-  }
+  await syncBranchLogoForTenant(input.tenantId, current.logo_url, cleanUrl, nowIso)
 
   revalidatePath('/super-admin')
   return { success: true as const }
@@ -776,6 +785,7 @@ export async function updateTenantPackageAction(input: {
   allowedModules: Partial<PackageModules>
   name?: string
   tagline?: string
+  logoUrl?: string
   supportPhone?: string
   supportEmail?: string
 }) {
@@ -798,6 +808,11 @@ export async function updateTenantPackageAction(input: {
   if (input.tagline !== undefined) {
     tenantUpdates.tagline = input.tagline.trim() || 'Gaming Café'
   }
+  const cleanLogoUrl = input.logoUrl?.trim()
+  if (cleanLogoUrl) {
+    tenantUpdates.logo_url = cleanLogoUrl
+    tenantUpdates.favicon_url = cleanLogoUrl === '/bp_logo.png' ? null : cleanLogoUrl
+  }
   if (input.supportPhone !== undefined) {
     tenantUpdates.support_phone = input.supportPhone.trim()
   }
@@ -807,7 +822,7 @@ export async function updateTenantPackageAction(input: {
 
   const { data: currentTenant } = await supabaseAdmin
     .from('tenants')
-    .select('name, tagline')
+    .select('name, tagline, logo_url')
     .eq('id', input.tenantId)
     .maybeSingle()
 
@@ -818,6 +833,10 @@ export async function updateTenantPackageAction(input: {
 
   if (error) {
     return { success: false as const, error: error.message }
+  }
+
+  if (cleanLogoUrl && cleanLogoUrl !== currentTenant?.logo_url) {
+    await syncBranchLogoForTenant(input.tenantId, currentTenant?.logo_url, cleanLogoUrl, nowIso)
   }
 
   if (cleanName && currentTenant?.name && cleanName !== currentTenant.name) {

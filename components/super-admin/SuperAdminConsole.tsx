@@ -169,12 +169,15 @@ export function SuperAdminConsole({
 
   // Tenant + package editor state per tenant
   const [packageOpenTenantId, setPackageOpenTenantId] = useState<string | null>(null)
+  const editLogoInputRef = useRef<HTMLInputElement | null>(null)
+  const [editLogoTargetId, setEditLogoTargetId] = useState<string | null>(null)
   const [tenantEditDrafts, setTenantEditDrafts] = useState<
     Record<
       string,
       {
         name: string
         tagline: string
+        logoUrl: string
         supportPhone: string
         supportEmail: string
         modules: PackageModules
@@ -188,6 +191,7 @@ export function SuperAdminConsole({
       [tenant.id]: prev[tenant.id] || {
         name: tenant.name,
         tagline: tenant.tagline || '',
+        logoUrl: tenant.logo_url || '/bp_logo.png',
         supportPhone: tenant.support_phone || '',
         supportEmail: tenant.support_email || '',
         modules: { ...tenant.allowed_modules },
@@ -537,11 +541,41 @@ export function SuperAdminConsole({
             if (url) {
               const res = await updateTenantLogoAction({ tenantId: targetTenantId, logoUrl: url })
               if (res.success) {
+                setTenantEditDrafts((prev) =>
+                  prev[targetTenantId]
+                    ? { ...prev, [targetTenantId]: { ...prev[targetTenantId], logoUrl: url } }
+                    : prev
+                )
                 toast.success('Tenant logo updated')
                 router.refresh()
               } else {
                 toast.error('Failed to update logo', { description: res.error })
               }
+            }
+            setBusyId(null)
+          }}
+        />
+
+        <input
+          ref={editLogoInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            const targetTenantId = editLogoTargetId
+            setEditLogoTargetId(null)
+            if (!file || !targetTenantId) return
+            setBusyId(`edit-logo-${targetTenantId}`)
+            const url = await uploadLogoFile(file)
+            if (url) {
+              setTenantEditDrafts((prev) => {
+                const current = prev[targetTenantId]
+                if (!current) return prev
+                return { ...prev, [targetTenantId]: { ...current, logoUrl: url } }
+              })
+              toast.success('Logo uploaded — click Save Changes to apply')
             }
             setBusyId(null)
           }}
@@ -690,6 +724,7 @@ export function SuperAdminConsole({
                   const draft = tenantEditDrafts[tenant.id] || {
                     name: tenant.name,
                     tagline: tenant.tagline || '',
+                    logoUrl: tenant.logo_url || '/bp_logo.png',
                     supportPhone: tenant.support_phone || '',
                     supportEmail: tenant.support_email || '',
                     modules: { ...tenant.allowed_modules },
@@ -702,7 +737,7 @@ export function SuperAdminConsole({
                           Edit Tenant &amp; Module Controls — {tenant.name}
                         </div>
                         <p className="text-xs text-zinc-400">
-                          Update club details and control which modules appear in this tenant&apos;s Admin Panel, Settings, and customer site.
+                          Update club details, logo, and control which modules appear in this tenant&apos;s Admin Panel, Settings, and customer site.
                         </p>
                       </div>
                       <div className="flex items-center gap-2">
@@ -725,6 +760,7 @@ export function SuperAdminConsole({
                               tenantId: tenant.id,
                               name: draft.name,
                               tagline: draft.tagline,
+                              logoUrl: draft.logoUrl,
                               supportPhone: draft.supportPhone,
                               supportEmail: draft.supportEmail,
                               allowedModules: draft.modules,
@@ -744,7 +780,7 @@ export function SuperAdminConsole({
                       </div>
                     </div>
 
-                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
                       <div className="space-y-1">
                         <Label className="text-xs">Club Name</Label>
                         <Input
@@ -768,6 +804,40 @@ export function SuperAdminConsole({
                             }))
                           }
                         />
+                      </div>
+                      <div className="space-y-1 sm:col-span-2 lg:col-span-1">
+                        <Label className="text-xs">Club Logo (Upload or URL)</Label>
+                        <div className="flex items-center gap-1.5">
+                          <img
+                            src={draft.logoUrl || '/bp_logo.png'}
+                            alt={draft.name || tenant.name}
+                            className="h-9 w-9 shrink-0 rounded-lg object-contain bg-black/50 p-1 border border-white/10"
+                          />
+                          <Input
+                            value={draft.logoUrl}
+                            onChange={(e) =>
+                              setTenantEditDrafts((prev) => ({
+                                ...prev,
+                                [tenant.id]: { ...draft, logoUrl: e.target.value },
+                              }))
+                            }
+                            placeholder="Logo URL"
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={busyId === `edit-logo-${tenant.id}`}
+                            onClick={() => {
+                              setEditLogoTargetId(tenant.id)
+                              editLogoInputRef.current?.click()
+                            }}
+                            className="h-9 px-2.5 shrink-0"
+                            title="Upload logo image"
+                          >
+                            <Upload className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       </div>
                       <div className="space-y-1">
                         <Label className="text-xs">Support Phone (Lock Screen)</Label>
