@@ -1296,8 +1296,8 @@ export default function WalkInBookingPage() {
                                                 return (deviceType.name === "ps5" || deviceType.name === "medium_snooker") && numberedStation ? (
                                                   <>
                                                     {numberedStation[1]}
-                                                    <span className={`rounded-md px-2 py-0.5 leading-none font-black ${numberedStation[2] === "1" ? "bg-primary/20 text-primary" : "bg-amber-200/15 text-amber-200"}`}>
-                                                      #<span className="text-lg">{numberedStation[2]}</span>
+                                                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-xs font-bold leading-none text-white">
+                                                      #{numberedStation[2]}
                                                     </span>
                                                   </>
                                                 ) : stationLabel;
