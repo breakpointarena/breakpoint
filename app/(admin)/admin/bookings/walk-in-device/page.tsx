@@ -1296,7 +1296,7 @@ export default function WalkInBookingPage() {
                                                 return numberedStation ? (
                                                   <>
                                                     {numberedStation[1]}
-                                                    <span className="rounded bg-white/10 px-1.5 py-0.5 text-xs font-bold leading-none text-white">
+                                                    <span className="ml-1.5 text-base font-black leading-none text-amber-400">
                                                       #{numberedStation[2]}
                                                     </span>
                                                   </>
