@@ -5,6 +5,7 @@ import { redirect } from 'next/navigation'
 import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
+import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
 
 function text(form: FormData, key: string): string {
   return String(form.get(key) || '').trim()
@@ -35,7 +36,7 @@ function parsePrizeDescriptions(value: string) {
   return prizes
 }
 
-function eventFields(form: FormData) {
+function eventFields(form: FormData, defaultVenue = 'Break Point Arena') {
   const title = text(form, 'title')
   const startsAt = arenaDateTime(text(form, 'starts_at'))
   const endsRaw = text(form, 'ends_at')
@@ -67,7 +68,7 @@ function eventFields(form: FormData) {
     event_type: text(form, 'event_type') || 'tournament',
     description: text(form, 'description'),
     cover_image_url: text(form, 'cover_image_url') || null,
-    venue: text(form, 'venue') || 'Breakpoint Arena',
+    venue: text(form, 'venue') || defaultVenue,
     starts_at: startsAt,
     ends_at: endsAt,
     registration_opens_at: opensAt,
@@ -90,8 +91,11 @@ function revalidateEvents() {
 }
 
 export async function createEvent(form: FormData) {
-  const actor = await requireStaff()
-  const fields = eventFields(form)
+  const [actor, tenant] = await Promise.all([
+    requireStaff(),
+    resolveCurrentTenantAccount(),
+  ])
+  const fields = eventFields(form, tenant.name)
   const baseSlug = slugify(text(form, 'slug') || fields.title) || `event-${Date.now()}`
   let slug = baseSlug
   let suffix = 2
@@ -117,7 +121,8 @@ export async function updateEvent(form: FormData) {
   await requireStaff()
   const id = text(form, 'event_id')
   if (!id) throw new Error('Event not found.')
-  const fields = eventFields(form)
+  const tenant = await resolveCurrentTenantAccount()
+  const fields = eventFields(form, tenant.name)
   const requestedSlug = slugify(text(form, 'slug') || fields.title)
 
   const { data: collision, error: collisionError } = await supabaseAdmin

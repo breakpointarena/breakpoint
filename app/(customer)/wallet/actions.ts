@@ -1,7 +1,8 @@
 'use server'
 
 import { getVerifiedCustomerPhone } from '@/lib/auth/customer-session'
-import { getRazorpayKeyId, isRazorpayConfigured, describeRazorpayConfig } from '@/lib/razorpay/client'
+import { getRazorpayKeyId, describeRazorpayConfig } from '@/lib/razorpay/client'
+import { isOnlinePaymentAllowedForCurrentAccount } from '@/lib/tenant/resolve'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { createPaymentOrder } from '@/lib/payments/orders'
 import { verifyAndFulfilPayment, type CheckoutResponse } from '@/lib/payments/verify'
@@ -185,7 +186,7 @@ export async function createWalletTopUpPaymentOrder(input: {
       totalAmount: price,
     }
 
-    if (!isRazorpayConfigured()) {
+    if (!(await isOnlinePaymentAllowedForCurrentAccount())) {
       console.error(`Razorpay unusable: ${describeRazorpayConfig()}`)
       return { success: false as const, error: 'Online payments are not available right now.' }
     }

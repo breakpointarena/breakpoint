@@ -1,0 +1,595 @@
+'use client'
+
+import { useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { toast } from 'sonner'
+import {
+  Building2,
+  CreditCard,
+  ExternalLink,
+  GitBranch,
+  Globe,
+  PauseCircle,
+  PlayCircle,
+  Plus,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react'
+import { Button } from '@/components/ui/button'
+import { Card } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
+import { Label } from '@/components/ui/label'
+import {
+  addBranchAccountAction,
+  createTenantWithBranchAction,
+  deleteBranchAccountAction,
+  deleteTenantAction,
+  switchActiveBranchAction,
+  updateBranchAccountAction,
+  updateTenantStatusAction,
+  type SuperAdminTenantItem,
+} from '@/app/super-admin/actions'
+
+export function SuperAdminConsole({
+  initialTenants,
+}: {
+  initialTenants: SuperAdminTenantItem[]
+}) {
+  const router = useRouter()
+  const [showCreateModal, setShowCreateModal] = useState(false)
+  const [branchParentId, setBranchParentId] = useState<string | null>(null)
+  const [busyId, setBusyId] = useState<string | null>(null)
+  const [domainDrafts, setDomainDrafts] = useState<Record<string, string>>({})
+
+  // Create Tenant state
+  const [name, setName] = useState('')
+  const [slug, setSlug] = useState('')
+  const [customDomain, setCustomDomain] = useState('')
+  const [logoUrl, setLogoUrl] = useState('/bp_logo.png')
+  const [tagline, setTagline] = useState('Snooker & Gaming Lounge')
+  const [trialDays, setTrialDays] = useState('90')
+  const [adminEmail, setAdminEmail] = useState('')
+  const [adminPassword, setAdminPassword] = useState('')
+  const [supportName, setSupportName] = useState('BreakPoint Admin Team')
+  const [supportPhone, setSupportPhone] = useState('')
+  const [multiBranchOwner, setMultiBranchOwner] = useState(true)
+
+  // Add Branch state
+  const [branchName, setBranchName] = useState('')
+  const [branchSlug, setBranchSlug] = useState('')
+  const [branchDomain, setBranchDomain] = useState('')
+  const [branchEmail, setBranchEmail] = useState('')
+  const [branchPassword, setBranchPassword] = useState('')
+
+  const totalBranches = initialTenants.reduce((sum, t) => sum + t.accounts.length, 0)
+  const activeCount = initialTenants.filter((t) => t.status === 'active').length
+  const trialCount = initialTenants.filter((t) => t.status === 'trial').length
+
+  async function handleCreateTenant(e: React.FormEvent) {
+    e.preventDefault()
+    setBusyId('create-tenant')
+    const res = await createTenantWithBranchAction({
+      name,
+      slug: slug || name,
+      customDomain,
+      logoUrl,
+      tagline,
+      trialDays: Number(trialDays) || 90,
+      status: 'trial',
+      onlinePaymentsEnabled: false,
+      supportName,
+      supportPhone,
+      adminEmail,
+      adminPassword,
+      multiBranchOwner,
+    })
+    setBusyId(null)
+
+    if (!res.success) {
+      toast.error('Failed to create tenant', { description: res.error })
+      return
+    }
+    toast.success(`Created tenant ${name}`)
+    setShowCreateModal(false)
+    setName('')
+    setSlug('')
+    setCustomDomain('')
+    setAdminEmail('')
+    setAdminPassword('')
+    router.refresh()
+  }
+
+  async function handleAddBranch(e: React.FormEvent) {
+    e.preventDefault()
+    if (!branchParentId) return
+    setBusyId('add-branch')
+    const res = await addBranchAccountAction({
+      tenantId: branchParentId,
+      branchName,
+      branchSlug,
+      customDomain: branchDomain,
+      adminEmail: branchEmail || undefined,
+      adminPassword: branchPassword || undefined,
+    })
+    setBusyId(null)
+
+    if (!res.success) {
+      toast.error('Failed to add branch', { description: res.error })
+      return
+    }
+    toast.success(`Added branch ${branchName}`)
+    setBranchParentId(null)
+    setBranchName('')
+    setBranchSlug('')
+    setBranchDomain('')
+    setBranchEmail('')
+    setBranchPassword('')
+    router.refresh()
+  }
+
+  async function handleTenantAction(
+    tenantId: string,
+    opts: { status?: 'trial' | 'active' | 'suspended'; extendDays?: number }
+  ) {
+    setBusyId(tenantId)
+    const res = await updateTenantStatusAction({ tenantId, ...opts })
+    setBusyId(null)
+    if (!res.success) {
+      toast.error('Update failed', { description: res.error })
+      return
+    }
+    toast.success('Tenant updated')
+    router.refresh()
+  }
+
+  async function handleOpenBranch(slugValue: string) {
+    setBusyId(`switch-${slugValue}`)
+    await switchActiveBranchAction(slugValue)
+    window.location.assign('/admin/dashboard')
+  }
+
+  return (
+    <div className="min-h-screen bg-[#09090b] text-white p-4 sm:p-6 lg:p-8">
+      <div className="max-w-6xl mx-auto space-y-6">
+        <header className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-5">
+          <div>
+            <div className="inline-flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-amber-400">
+              <ShieldCheck className="h-4 w-4" /> Platform Super Admin
+            </div>
+            <h1 className="mt-1 text-2xl sm:text-3xl font-black tracking-tight">
+              Tenants &amp; Branches
+            </h1>
+            <p className="mt-1 text-sm text-zinc-400">
+              Onboard clubs, manage multi-branch accounts, custom domains, 90-day trials, and online payment access.
+            </p>
+          </div>
+          <div className="flex items-center gap-2">
+            <Button variant="outline" onClick={() => router.push('/admin/dashboard')}>
+              Current Admin Panel
+            </Button>
+            <Button
+              onClick={() => setShowCreateModal((v) => !v)}
+              className="bg-amber-500 text-black font-bold hover:bg-amber-400"
+            >
+              <Plus className="h-4 w-4 mr-1.5" /> New Tenant
+            </Button>
+          </div>
+        </header>
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+          <Card className="bg-[#111217] border-white/10 p-4">
+            <div className="text-xs text-zinc-400">Tenants (Clubs)</div>
+            <div className="mt-1 text-2xl font-black">{initialTenants.length}</div>
+          </Card>
+          <Card className="bg-[#111217] border-white/10 p-4">
+            <div className="text-xs text-zinc-400">Branches (Accounts)</div>
+            <div className="mt-1 text-2xl font-black text-amber-400">{totalBranches}</div>
+          </Card>
+          <Card className="bg-[#111217] border-white/10 p-4">
+            <div className="text-xs text-zinc-400">On Trial</div>
+            <div className="mt-1 text-2xl font-black text-sky-400">{trialCount}</div>
+          </Card>
+          <Card className="bg-[#111217] border-white/10 p-4">
+            <div className="text-xs text-zinc-400">Active Paid</div>
+            <div className="mt-1 text-2xl font-black text-emerald-400">{activeCount}</div>
+          </Card>
+        </div>
+
+        {showCreateModal && (
+          <Card className="bg-[#111217] border-amber-500/30 p-5 sm:p-6">
+            <h2 className="text-lg font-bold mb-4">Onboard New Tenant &amp; Primary Branch</h2>
+            <form onSubmit={handleCreateTenant} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              <div className="space-y-1.5">
+                <Label>Club Name *</Label>
+                <Input
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="2KClub"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Subdomain Slug *</Label>
+                <Input
+                  value={slug}
+                  onChange={(e) => setSlug(e.target.value)}
+                  placeholder="2kclub"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Custom Domain (Optional)</Label>
+                <Input
+                  value={customDomain}
+                  onChange={(e) => setCustomDomain(e.target.value)}
+                  placeholder="app.2kclub.in"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Logo URL</Label>
+                <Input value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="/2kclub-logo.png" />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Tagline</Label>
+                <Input value={tagline} onChange={(e) => setTagline(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Trial Duration (Days)</Label>
+                <Input type="number" min={1} value={trialDays} onChange={(e) => setTrialDays(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Owner Admin Email *</Label>
+                <Input
+                  type="email"
+                  value={adminEmail}
+                  onChange={(e) => setAdminEmail(e.target.value)}
+                  placeholder="admin@2kclub.in"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Owner Admin Password *</Label>
+                <Input
+                  type="password"
+                  value={adminPassword}
+                  onChange={(e) => setAdminPassword(e.target.value)}
+                  placeholder="Min 6 characters"
+                  required
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Support Phone (Lock Screen)</Label>
+                <Input
+                  value={supportPhone}
+                  onChange={(e) => setSupportPhone(e.target.value)}
+                  placeholder="+91 98765 43210"
+                />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3 flex items-center justify-between pt-2">
+                <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={multiBranchOwner}
+                    onChange={(e) => setMultiBranchOwner(e.target.checked)}
+                  />
+                  Allow this admin user to manage future branches under the same tenant
+                </label>
+                <div className="flex gap-2">
+                  <Button type="button" variant="ghost" onClick={() => setShowCreateModal(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="submit"
+                    disabled={busyId === 'create-tenant'}
+                    className="bg-amber-500 text-black font-bold hover:bg-amber-400"
+                  >
+                    {busyId === 'create-tenant' ? 'Creating...' : 'Create Tenant'}
+                  </Button>
+                </div>
+              </div>
+            </form>
+          </Card>
+        )}
+
+        <div className="space-y-4">
+          {initialTenants.map((tenant) => {
+            const daysLeft = Math.max(
+              0,
+              Math.ceil((Date.parse(tenant.trial_ends_at) - Date.now()) / 86_400_000)
+            )
+            return (
+              <Card key={tenant.id} className="bg-[#111217] border-white/10 p-5 space-y-4">
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div className="flex items-center gap-3">
+                    <img
+                      src={tenant.logo_url || '/bp_logo.png'}
+                      alt={tenant.name}
+                      className="h-11 w-11 rounded-xl object-contain bg-black/40 p-1.5 border border-white/10"
+                    />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <Building2 className="h-4 w-4 text-amber-400" />
+                        <h3 className="text-lg font-bold">{tenant.name}</h3>
+                        <span
+                          className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase ${
+                            tenant.status === 'active'
+                              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                              : tenant.status === 'suspended'
+                                ? 'bg-red-500/15 text-red-300 border border-red-500/30'
+                                : 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
+                          }`}
+                        >
+                          {tenant.status === 'trial' ? `TRIAL · ${daysLeft}d left` : tenant.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        Tenant slug: <span className="font-mono text-zinc-300">{tenant.slug}</span> · Ends{' '}
+                        {new Date(tenant.trial_ends_at).toLocaleDateString('en-IN')}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyId === tenant.id}
+                      onClick={() => handleTenantAction(tenant.id, { extendDays: 90 })}
+                    >
+                      +90d Trial
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      disabled={busyId === tenant.id}
+                      onClick={() => handleTenantAction(tenant.id, { status: 'active' })}
+                    >
+                      <PlayCircle className="h-3.5 w-3.5 mr-1 text-emerald-400" /> Activate
+                    </Button>
+                    {tenant.status !== 'suspended' ? (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === tenant.id}
+                        onClick={() => handleTenantAction(tenant.id, { status: 'suspended' })}
+                      >
+                        <PauseCircle className="h-3.5 w-3.5 mr-1 text-red-400" /> Pause
+                      </Button>
+                    ) : (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === tenant.id}
+                        onClick={() => handleTenantAction(tenant.id, { status: 'trial' })}
+                      >
+                        Resume
+                      </Button>
+                    )}
+                    <Button
+                      size="sm"
+                      onClick={() =>
+                        setBranchParentId((prev) => (prev === tenant.id ? null : tenant.id))
+                      }
+                      className="bg-white/10 hover:bg-white/15 text-white"
+                    >
+                      <GitBranch className="h-3.5 w-3.5 mr-1" /> Add Branch
+                    </Button>
+                    {tenant.slug !== 'breakpoint' && (
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        disabled={busyId === tenant.id}
+                        className="border-red-500/30 text-red-400 hover:bg-red-500/10"
+                        onClick={async () => {
+                          if (!window.confirm(`Delete tenant "${tenant.name}" and ALL of its branches, bookings, customers, and logins from the database? This cannot be undone.`)) return
+                          setBusyId(tenant.id)
+                          const res = await deleteTenantAction(tenant.id)
+                          setBusyId(null)
+                          if (res.success) {
+                            toast.success(`Deleted tenant ${tenant.name}`)
+                            router.refresh()
+                          } else {
+                            toast.error(res.error)
+                          }
+                        }}
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </Button>
+                    )}
+                  </div>
+                </div>
+
+                {branchParentId === tenant.id && (
+                  <form
+                    onSubmit={handleAddBranch}
+                    className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5 rounded-xl border border-amber-500/25 bg-black/30 p-4"
+                  >
+                    <Input
+                      placeholder="Branch Name (e.g. 2KClub OMR)"
+                      value={branchName}
+                      onChange={(e) => setBranchName(e.target.value)}
+                      required
+                    />
+                    <Input
+                      placeholder="Branch Slug (e.g. 2kclub-omr)"
+                      value={branchSlug}
+                      onChange={(e) => setBranchSlug(e.target.value)}
+                      required
+                    />
+                    <Input
+                      placeholder="Custom Domain (optional)"
+                      value={branchDomain}
+                      onChange={(e) => setBranchDomain(e.target.value)}
+                    />
+                    <Input
+                      type="email"
+                      placeholder="Branch Admin Email (opt.)"
+                      value={branchEmail}
+                      onChange={(e) => setBranchEmail(e.target.value)}
+                    />
+                    <div className="flex gap-2">
+                      <Input
+                        type="password"
+                        placeholder="Password"
+                        value={branchPassword}
+                        onChange={(e) => setBranchPassword(e.target.value)}
+                      />
+                      <Button
+                        type="submit"
+                        disabled={busyId === 'add-branch'}
+                        className="bg-amber-500 text-black font-bold shrink-0"
+                      >
+                        Save
+                      </Button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="space-y-2 pt-2 border-t border-white/10">
+                  <div className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                    Branches (Accounts · {tenant.accounts.length})
+                  </div>
+                  <div className="grid gap-2.5">
+                    {tenant.accounts.map((acc) => {
+                      const domainValue = domainDrafts[acc.id] ?? acc.custom_domain ?? ''
+                      return (
+                        <div
+                          key={acc.id}
+                          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/35 px-3.5 py-2.5"
+                        >
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2">
+                              <span className="font-semibold text-sm text-white">{acc.name}</span>
+                              <span className="text-[11px] font-mono text-zinc-400">
+                                ({acc.slug})
+                              </span>
+                              {acc.is_default && (
+                                <span className="rounded bg-white/10 px-1.5 py-0.5 text-[10px] text-zinc-300">
+                                  DEFAULT
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="flex items-center gap-1">
+                              <Globe className="h-3.5 w-3.5 text-zinc-400" />
+                              <Input
+                                value={domainValue}
+                                onChange={(e) =>
+                                  setDomainDrafts((prev) => ({ ...prev, [acc.id]: e.target.value }))
+                                }
+                                placeholder="custom domain"
+                                className="h-8 w-44 text-xs bg-black/40 border-white/10"
+                              />
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 text-xs"
+                                onClick={async () => {
+                                  const res = await updateBranchAccountAction({
+                                    accountId: acc.id,
+                                    customDomain: domainValue,
+                                  })
+                                  if (res.success) {
+                                    toast.success('Domain saved')
+                                    router.refresh()
+                                  } else {
+                                    toast.error(res.error)
+                                  }
+                                }}
+                              >
+                                Save
+                              </Button>
+                            </div>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-8 text-xs"
+                              onClick={async () => {
+                                const res = await updateBranchAccountAction({
+                                  accountId: acc.id,
+                                  onlinePaymentsEnabled: !acc.online_payments_enabled,
+                                })
+                                if (res.success) {
+                                  toast.success(
+                                    !acc.online_payments_enabled
+                                      ? 'Online payments enabled'
+                                      : 'Online payments disabled'
+                                  )
+                                  router.refresh()
+                                } else {
+                                  toast.error(res.error)
+                                }
+                              }}
+                            >
+                              <CreditCard className="h-3.5 w-3.5 mr-1" />
+                              {acc.online_payments_enabled ? 'Pay: ON' : 'Pay: OFF'}
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              className="h-8 text-xs"
+                              onClick={async () => {
+                                const nextStatus = acc.status === 'active' ? 'suspended' : 'active'
+                                const res = await updateBranchAccountAction({
+                                  accountId: acc.id,
+                                  status: nextStatus,
+                                })
+                                if (res.success) {
+                                  toast.success(
+                                    nextStatus === 'suspended' ? 'Branch paused' : 'Branch resumed'
+                                  )
+                                  router.refresh()
+                                } else {
+                                  toast.error(res.error)
+                                }
+                              }}
+                            >
+                              {acc.status === 'suspended' ? 'Resume' : 'Pause'}
+                            </Button>
+
+                            <Button
+                              size="sm"
+                              className="h-8 text-xs bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 border border-amber-500/30"
+                              onClick={() => handleOpenBranch(acc.slug)}
+                            >
+                              Open Branch <ExternalLink className="h-3 w-3 ml-1" />
+                            </Button>
+
+                            {!acc.is_default && tenant.accounts.length > 1 && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="h-8 px-2 border-red-500/30 text-red-400 hover:bg-red-500/10"
+                                title="Delete branch"
+                                onClick={async () => {
+                                  if (!window.confirm(`Delete branch "${acc.name}" and all of its database records? This cannot be undone.`)) return
+                                  const res = await deleteBranchAccountAction(acc.id)
+                                  if (res.success) {
+                                    toast.success(`Deleted branch ${acc.name}`)
+                                    router.refresh()
+                                  } else {
+                                    toast.error(res.error)
+                                  }
+                                }}
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </Button>
+                            )}
+                          </div>
+                        </div>
+                      )
+                    })}
+                  </div>
+                </div>
+              </Card>
+            )
+          })}
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server'
 import crypto from 'crypto'
 import { settleWebhookPayment } from '@/lib/payments/verify'
+import { rawSupabaseAdmin } from '@/lib/supabase/raw'
+import { runWithAccountId } from '@/lib/supabase/server'
 
 /**
  * Razorpay webhook - the safety net for the customer payment flows.
@@ -73,7 +75,17 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const result = await settleWebhookPayment(orderId, paymentId)
+    const { data: orderRow } = await rawSupabaseAdmin
+      .from('payment_orders')
+      .select('account_id')
+      .eq('razorpay_order_id', orderId)
+      .maybeSingle()
+
+    const result = orderRow?.account_id
+      ? await runWithAccountId(orderRow.account_id, () =>
+          settleWebhookPayment(orderId, paymentId)
+        )
+      : await settleWebhookPayment(orderId, paymentId)
 
     if (!result.success) {
       console.error(`Webhook fulfilment failed for order ${orderId}: ${result.error}`)

@@ -293,21 +293,21 @@ export function CheckInSessionDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!submitting) onOpenChange(next); }}>
-      <DialogContent className="bg-[var(--background)] border-green-500/30 max-w-md max-h-[90vh] overflow-y-auto text-white">
-        <DialogHeader>
-          <DialogTitle className="text-xl font-black uppercase text-white flex items-center gap-2">
+      <DialogContent className="bg-[var(--background)] border-green-500/30 w-[calc(100vw-1.5rem)] max-w-lg max-h-[88dvh] flex flex-col gap-0 p-0 overflow-hidden text-white">
+        <DialogHeader className="px-5 pt-5 pb-3.5 pr-11 border-b border-zinc-800/80 shrink-0 text-left">
+          <DialogTitle className="text-lg font-black uppercase text-white flex items-center gap-2">
             <LogIn className="h-5 w-5 text-green-400" />
             Check In
           </DialogTitle>
-          <DialogDescription className="text-sm text-secondary-content">
+          <DialogDescription className="text-xs sm:text-sm text-secondary-content">
             Confirm or set the check-in time. Play time is calculated from this time onward.
           </DialogDescription>
         </DialogHeader>
 
         {target && (
-          <div className="space-y-4">
+          <div className="flex-1 min-h-0 overflow-y-auto px-5 py-4 space-y-3.5">
             {/* Booking summary */}
-            <div className="bg-[var(--surface)] border border-[#27272a] rounded-lg p-3.5 space-y-1">
+            <div className="bg-[var(--surface)] border border-[#27272a] rounded-lg p-3 space-y-1">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-sm font-black text-primary font-mono">
                   {target.booking_number}
@@ -326,10 +326,10 @@ export function CheckInSessionDialog({
             </div>
 
             {canChooseSharedPlay && (
-              <div className="space-y-2 rounded-lg border border-[#27272a] bg-[var(--surface)] p-3.5">
+              <div className="space-y-2 rounded-lg border border-[#27272a] bg-[var(--surface)] p-3">
                 <div>
                   <Label className="text-label text-muted-content">Choose play mode</Label>
-                  <p className="mt-1 text-[11px] text-secondary-content">
+                  <p className="mt-0.5 text-[11px] text-secondary-content">
                     Choose how this session will be tracked and billed.
                   </p>
                 </div>
@@ -338,17 +338,17 @@ export function CheckInSessionDialog({
                     {
                       value: "standard" as const,
                       title: "Classic Play",
-                      description: "One booking bill based on the player count."
+                      description: "One bill based on player count."
                     },
                     {
                       value: "shared" as const,
-                      title: "Shared play",
-                      description: "Track participants’ play time and individual charges."
+                      title: "Shared Play",
+                      description: "Individual player time & charges."
                     },
                     {
                       value: "loser_pays" as const,
                       title: "Loser Pays",
-                      description: "Frame-based play where losers pay the frame charge."
+                      description: "Losers pay the frame charge."
                     }
                   ].map((mode) => {
                     const selected = playMode === mode.value;
@@ -358,16 +358,16 @@ export function CheckInSessionDialog({
                         type="button"
                         aria-pressed={selected}
                         onClick={() => setPlayMode(mode.value)}
-                        className={`rounded-xl border p-3 text-left transition-colors ${
+                        className={`rounded-xl border p-2.5 text-left transition-colors ${
                           selected
                             ? "border-primary bg-primary/10"
                             : "border-zinc-800 bg-[var(--background)] hover:border-primary/60"
                         }`}
                       >
-                        <span className={`block text-sm font-black ${selected ? "text-primary" : "text-white"}`}>
+                        <span className={`block text-xs font-black ${selected ? "text-primary" : "text-white"}`}>
                           {mode.title}
                         </span>
-                        <span className="mt-1 block text-xs text-secondary-content">{mode.description}</span>
+                        <span className="mt-1 block text-[11px] leading-snug text-secondary-content">{mode.description}</span>
                       </button>
                     );
                   })}
@@ -541,7 +541,7 @@ export function CheckInSessionDialog({
           </div>
         )}
 
-        <DialogFooter className="flex gap-2 pt-2">
+        <DialogFooter className="flex flex-row gap-2 px-5 py-3.5 border-t border-zinc-800/80 bg-[var(--background)] shrink-0">
           <Button
             type="button"
             onClick={() => onOpenChange(false)}

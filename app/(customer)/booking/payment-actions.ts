@@ -1,6 +1,7 @@
 'use server'
 
-import { getRazorpayKeyId, isRazorpayConfigured, describeRazorpayConfig } from '@/lib/razorpay/client'
+import { getRazorpayKeyId, describeRazorpayConfig } from '@/lib/razorpay/client'
+import { isOnlinePaymentAllowedForCurrentAccount } from '@/lib/tenant/resolve'
 import { quoteDeviceBooking, type DeviceBookingInput, type DeviceBookingQuote } from '@/lib/payments/quote'
 import { createPaymentOrder } from '@/lib/payments/orders'
 import { fulfilDeviceBooking } from '@/lib/payments/fulfil'
@@ -92,7 +93,7 @@ export async function createDeviceBookingPaymentOrder(
       }
     }
 
-    if (!isRazorpayConfigured()) {
+    if (!(await isOnlinePaymentAllowedForCurrentAccount())) {
       // Loud, because the customer-facing message deliberately says nothing
       // about configuration - without this the cause is invisible.
       console.error(`Razorpay unusable: ${describeRazorpayConfig()}`)

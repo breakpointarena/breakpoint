@@ -16,7 +16,6 @@ const fetchCachedArenaSettings = createCachedQuery(
       .select(
         'booking_hours_restricted, shop_open_time, shop_close_time, daily_booking_hours, food_enabled, accessories_enabled, wallet_enabled, due_payments_enabled, expenses_enabled, promo_codes_enabled, happy_hours_enabled, subscription_enabled, events_enabled'
       )
-      .eq('id', true)
       .maybeSingle()
 
     if (error || !data) {

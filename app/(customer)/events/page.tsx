@@ -3,6 +3,7 @@ import { CalendarDays, Gamepad2, MapPin, Trophy, Users } from 'lucide-react'
 import { Card } from '@/components/ui/card'
 import { getPublishedEvents } from '@/lib/events/data'
 import { getArenaSettings } from '@/lib/settings/server'
+import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
 
 export const dynamic = 'force-dynamic'
 
@@ -18,7 +19,11 @@ function eventTypeLabel(value: string) {
 }
 
 export default async function EventsPage() {
-  const arenaSettings = await getArenaSettings()
+  const [arenaSettings, tenant, events] = await Promise.all([
+    getArenaSettings(),
+    resolveCurrentTenantAccount(),
+    getPublishedEvents(),
+  ])
   if (!arenaSettings.eventsEnabled) {
     return (
       <div className="mx-auto max-w-md py-16 px-4">
@@ -38,13 +43,11 @@ export default async function EventsPage() {
     )
   }
 
-  const events = await getPublishedEvents()
-
   return (
     <div className="w-full space-y-8 pt-0 md:pt-8">
       <section className="relative overflow-hidden rounded-3xl border border-primary/20 bg-gradient-to-br from-[#231a07] via-[#111114] to-[#09090b] px-6 py-8 sm:px-10 sm:py-10">
         <div className="absolute -right-12 -top-12 h-56 w-56 rounded-full bg-primary/10 blur-3xl" />
-        <p className="relative text-xs font-black uppercase tracking-[0.28em] text-primary">Breakpoint Arena · Events</p>
+        <p className="relative text-xs font-black uppercase tracking-[0.28em] text-primary">{tenant.name} · Events</p>
         <h1 className="relative mt-3 max-w-3xl text-4xl font-black tracking-tight text-white sm:text-5xl">Play for the moment.</h1>
         <p className="relative mt-4 max-w-2xl text-sm leading-6 text-secondary-content sm:text-base">Join tournaments and special gaming events at the arena. Find your event and save your place.</p>
       </section>
@@ -78,7 +81,7 @@ export default async function EventsPage() {
                 </div>
                 <div className="flex flex-1 flex-col p-5">
                   <h3 className="text-xl font-black text-white">{event.title}</h3>
-                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-secondary-content">{event.description || 'Join us for an event at Breakpoint Arena.'}</p>
+                  <p className="mt-2 line-clamp-2 text-sm leading-6 text-secondary-content">{event.description || `Join us for an event at ${tenant.name}.`}</p>
                   <div className="mt-4 space-y-2 text-xs text-secondary-content">
                     <p className="flex items-center gap-2"><CalendarDays className="h-4 w-4 text-primary" />{eventDate(event.starts_at)}</p>
                     <p className="flex items-center gap-2"><MapPin className="h-4 w-4 text-primary" />{event.venue}</p>

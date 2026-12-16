@@ -8,8 +8,8 @@ import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useAppSelector } from '@/lib/redux/hooks';
 import { CustomerSessionMenu } from '@/components/customer/layout/CustomerSessionMenu';
-import { InstallAppButton } from '@/components/customer/layout/InstallAppButton';
 import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from '@/lib/settings/arenaSettings';
+import { useBrand } from '@/components/shared/BrandProvider';
 
 const navLinks = [
   { label: "Home", path: "/" },
@@ -45,6 +45,7 @@ const linkItemVariants: Variants = {
 };
 
 export default function Navbar() {
+  const brand = useBrand();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
   const [scrolled, setScrolled] = useState(false);
   const [isFetching, setIsFetching] = useState(false);
@@ -211,15 +212,15 @@ export default function Navbar() {
             className="flex-shrink-0"
           >
             <Image
-              src="/bp_logo.png"
-              alt="Breakpoint Arena Logo"
+              src={brand.logoUrl}
+              alt={`${brand.name} Logo`}
               width={40}
               height={40}
               className="w-10 h-10 object-contain rounded-md"
               priority
             />
           </motion.div>
-          <span className="text-lg font-bold uppercase tracking-wide text-white 2xl:text-2xl">Break point Arena</span>
+          <span className="text-lg font-bold uppercase tracking-wide text-white 2xl:text-2xl">{brand.name}</span>
         </Link>
 
         {/* Desktop Links */}
@@ -304,10 +305,6 @@ export default function Navbar() {
                 );
               })}
             </div>
-
-            <motion.div variants={linkItemVariants} className="w-full max-w-xs mt-6">
-              <InstallAppButton />
-            </motion.div>
 
             {/* Mobile CTA Button */}
             <motion.div variants={linkItemVariants} className="w-full max-w-xs mt-8">

@@ -1,0 +1,657 @@
+'use server'
+
+import { cookies } from 'next/headers'
+import { revalidatePath } from 'next/cache'
+import { requireSuperAdmin } from '@/lib/auth/require-admin'
+import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw'
+import { TENANT_DEV_COOKIE, type AccountStatus, type TenantStatus } from '@/lib/tenant/types'
+
+export interface SuperAdminBranchItem {
+  id: string
+  tenant_id: string
+  slug: string
+  custom_domain: string | null
+  name: string
+  short_name: string | null
+  tagline: string | null
+  logo_url: string | null
+  status: AccountStatus
+  online_payments_enabled: boolean
+  is_default: boolean
+  created_at: string
+}
+
+export interface SuperAdminTenantItem {
+  id: string
+  slug: string
+  name: string
+  short_name: string
+  tagline: string
+  logo_url: string
+  status: TenantStatus
+  trial_ends_at: string
+  support_name: string
+  support_phone: string
+  support_email: string
+  created_at: string
+  accounts: SuperAdminBranchItem[]
+}
+
+function sanitizeSlug(raw: string): string {
+  return raw
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+}
+
+function sanitizeDomain(raw: string | null | undefined): string | null {
+  const clean = (raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .replace(/\/.*$/, '')
+    .replace(/:\d+$/, '')
+  return clean || null
+}
+
+export async function getSuperAdminOverviewAction() {
+  await requireSuperAdmin()
+
+  const { data: tenants, error } = await supabaseAdmin
+    .from('tenants')
+    .select(
+      'id, slug, name, short_name, tagline, logo_url, status, trial_ends_at, support_name, support_phone, support_email, created_at, accounts(id, tenant_id, slug, custom_domain, name, short_name, tagline, logo_url, status, online_payments_enabled, is_default, created_at)'
+    )
+    .order('created_at', { ascending: true })
+
+  if (error) {
+    return { success: false as const, error: error.message }
+  }
+
+  return {
+    success: true as const,
+    tenants: (tenants || []) as SuperAdminTenantItem[],
+  }
+}
+
+export async function createTenantWithBranchAction(input: {
+  name: string
+  slug: string
+  branchName?: string
+  branchSlug?: string
+  customDomain?: string
+  tagline?: string
+  logoUrl?: string
+  trialDays?: number
+  status?: TenantStatus
+  onlinePaymentsEnabled?: boolean
+  supportName?: string
+  supportPhone?: string
+  supportEmail?: string
+  adminEmail: string
+  adminPassword: string
+  multiBranchOwner?: boolean
+}) {
+  await requireSuperAdmin()
+
+  const name = input.name.trim()
+  const slug = sanitizeSlug(input.slug || name)
+  const branchSlug = sanitizeSlug(input.branchSlug || slug)
+  const branchName = (input.branchName || name).trim()
+  const customDomain = sanitizeDomain(input.customDomain)
+  const adminEmail = input.adminEmail.trim().toLowerCase()
+  const adminPassword = input.adminPassword.trim()
+
+  if (!name || !slug || !branchSlug) {
+    return { success: false as const, error: 'Club name and URL slug are required.' }
+  }
+  if (!adminEmail || adminPassword.length < 6) {
+    return {
+      success: false as const,
+      error: 'Valid admin email and password (min 6 chars) are required.',
+    }
+  }
+
+  const trialDays = Number.isFinite(input.trialDays) && (input.trialDays ?? 0) > 0
+    ? Number(input.trialDays)
+    : 90
+  const trialEndsAt = new Date(Date.now() + trialDays * 86_400_000).toISOString()
+
+  const { data: tenant, error: tenantErr } = await supabaseAdmin
+    .from('tenants')
+    .insert({
+      slug,
+      name,
+      short_name: name,
+      tagline: input.tagline?.trim() || 'Gaming Café',
+      logo_url: input.logoUrl?.trim() || '/bp_logo.png',
+      status: input.status || 'trial',
+      trial_ends_at: trialEndsAt,
+      support_name: input.supportName?.trim() || 'Platform Admin',
+      support_phone: input.supportPhone?.trim() || '',
+      support_email: input.supportEmail?.trim() || '',
+    })
+    .select('id')
+    .single()
+
+  if (tenantErr || !tenant) {
+    if (tenantErr?.code === '23505') {
+      return {
+        success: false as const,
+        error: `Subdomain slug "${slug}" is already in use. Pick a different slug or click "Add Branch" on that club.`,
+      }
+    }
+    return { success: false as const, error: tenantErr?.message || 'Failed to create tenant.' }
+  }
+
+  const { data: account, error: accErr } = await supabaseAdmin
+    .from('accounts')
+    .insert({
+      tenant_id: tenant.id,
+      slug: branchSlug,
+      custom_domain: customDomain,
+      name: branchName,
+      short_name: name,
+      tagline: input.tagline?.trim() || 'Gaming Café',
+      logo_url: input.logoUrl?.trim() || '/bp_logo.png',
+      status: 'active',
+      online_payments_enabled: Boolean(input.onlinePaymentsEnabled),
+      is_default: false,
+    })
+    .select('id')
+    .single()
+
+  if (accErr || !account) {
+    await supabaseAdmin.from('tenants').delete().eq('id', tenant.id)
+    return { success: false as const, error: accErr?.message || 'Failed to create branch account.' }
+  }
+
+  // Create default arena_settings row + starter device_types catalog for this branch account
+  await supabaseAdmin.from('arena_settings').insert({
+    account_id: account.id,
+  })
+  await seedStarterDeviceTypesForAccount(account.id)
+
+  // Create or attach the club's Admin user in Supabase Auth
+  const appMeta: Record<string, unknown> = {
+    role: 'admin',
+    tenant_id: tenant.id,
+  }
+  if (!input.multiBranchOwner) {
+    appMeta.account_id = account.id
+  }
+
+  const userResult = await createOrAttachBranchAdminUser({
+    email: adminEmail,
+    password: adminPassword,
+    displayName: `${name} Admin`,
+    appMeta,
+    tenantId: tenant.id,
+  })
+
+  if (!userResult.success) {
+    await cleanupEmptyBranchData(account.id)
+    await supabaseAdmin.from('accounts').delete().eq('id', account.id)
+    await supabaseAdmin.from('tenants').delete().eq('id', tenant.id)
+    return { success: false as const, error: userResult.error }
+  }
+
+  await supabaseAdmin.from('account_memberships').upsert(
+    {
+      user_id: userResult.userId,
+      tenant_id: tenant.id,
+      account_id: account.id,
+      role: 'admin',
+    },
+    { onConflict: 'user_id,account_id' }
+  )
+
+  revalidatePath('/super-admin')
+  return { success: true as const, tenantId: tenant.id, accountId: account.id }
+}
+
+async function createOrAttachBranchAdminUser(params: {
+  email: string
+  password: string
+  displayName: string
+  appMeta: Record<string, unknown>
+  tenantId: string
+}): Promise<{ success: true; userId: string } | { success: false; error: string }> {
+  const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 })
+  const existing = listData?.users?.find(
+    (u) => u.email?.toLowerCase() === params.email.toLowerCase()
+  )
+
+  if (existing) {
+    const existingRole = existing.app_metadata?.role
+    if (existingRole === 'super_admin') {
+      return { success: false, error: `${params.email} belongs to Platform Super Admin.` }
+    }
+
+    // Check if this user is still attached to an existing tenant in DB
+    const oldTenantId = existing.app_metadata?.tenant_id as string | undefined
+    if (oldTenantId && oldTenantId !== params.tenantId) {
+      const { data: oldTenant } = await supabaseAdmin
+        .from('tenants')
+        .select('id')
+        .eq('id', oldTenantId)
+        .maybeSingle()
+      if (oldTenant) {
+        return {
+          success: false,
+          error: `${params.email} is already registered to another active club.`,
+        }
+      }
+    }
+
+    const { error: updErr } = await supabaseAdmin.auth.admin.updateUserById(existing.id, {
+      password: params.password,
+      email_confirm: true,
+      app_metadata: params.appMeta,
+      user_metadata: { role: 'admin', name: params.displayName },
+    })
+    if (updErr) return { success: false, error: updErr.message }
+    return { success: true, userId: existing.id }
+  }
+
+  const { data: createdUser, error: userErr } = await supabaseAdmin.auth.admin.createUser({
+    email: params.email,
+    password: params.password,
+    email_confirm: true,
+    app_metadata: params.appMeta,
+    user_metadata: { role: 'admin', name: params.displayName },
+  })
+
+  if (userErr || !createdUser.user) {
+    return { success: false, error: userErr?.message || 'Could not create admin user.' }
+  }
+  return { success: true, userId: createdUser.user.id }
+}
+
+export async function addBranchAccountAction(input: {
+  tenantId: string
+  branchName: string
+  branchSlug: string
+  customDomain?: string
+  logoUrl?: string
+  onlinePaymentsEnabled?: boolean
+  adminEmail?: string
+  adminPassword?: string
+}) {
+  await requireSuperAdmin()
+
+  const branchName = input.branchName.trim()
+  const branchSlug = sanitizeSlug(input.branchSlug)
+  const customDomain = sanitizeDomain(input.customDomain)
+
+  if (!input.tenantId || !branchName || !branchSlug) {
+    return { success: false as const, error: 'Branch name and URL slug are required.' }
+  }
+
+  const { data: account, error: accErr } = await supabaseAdmin
+    .from('accounts')
+    .insert({
+      tenant_id: input.tenantId,
+      slug: branchSlug,
+      custom_domain: customDomain,
+      name: branchName,
+      logo_url: input.logoUrl?.trim() || null,
+      status: 'active',
+      online_payments_enabled: Boolean(input.onlinePaymentsEnabled),
+      is_default: false,
+    })
+    .select('id')
+    .single()
+
+  if (accErr || !account) {
+    return { success: false as const, error: accErr?.message || 'Failed to add branch.' }
+  }
+
+  await supabaseAdmin.from('arena_settings').insert({
+    account_id: account.id,
+  })
+  await seedStarterDeviceTypesForAccount(account.id)
+
+  if (input.adminEmail?.trim() && input.adminPassword?.trim()) {
+    const email = input.adminEmail.trim().toLowerCase()
+    const userResult = await createOrAttachBranchAdminUser({
+      email,
+      password: input.adminPassword.trim(),
+      displayName: `${branchName} Admin`,
+      appMeta: {
+        role: 'admin',
+        tenant_id: input.tenantId,
+        account_id: account.id,
+      },
+      tenantId: input.tenantId,
+    })
+    if (!userResult.success) {
+      await cleanupEmptyBranchData(account.id)
+      await supabaseAdmin.from('accounts').delete().eq('id', account.id)
+      return { success: false as const, error: userResult.error }
+    }
+    await supabaseAdmin.from('account_memberships').upsert(
+      {
+        user_id: userResult.userId,
+        tenant_id: input.tenantId,
+        account_id: account.id,
+        role: 'admin',
+      },
+      { onConflict: 'user_id,account_id' }
+    )
+  }
+
+  revalidatePath('/super-admin')
+  return { success: true as const, accountId: account.id }
+}
+
+export async function updateTenantStatusAction(input: {
+  tenantId: string
+  status?: TenantStatus
+  extendDays?: number
+}) {
+  await requireSuperAdmin()
+
+  const { data: current, error: fetchErr } = await supabaseAdmin
+    .from('tenants')
+    .select('id, status, trial_ends_at')
+    .eq('id', input.tenantId)
+    .single()
+
+  if (fetchErr || !current) {
+    return { success: false as const, error: 'Tenant not found.' }
+  }
+
+  const updates: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  }
+
+  if (input.status) {
+    updates.status = input.status
+  }
+
+  if (input.extendDays && input.extendDays > 0) {
+    const currentEndMs = Date.parse(current.trial_ends_at)
+    const baseMs = Number.isFinite(currentEndMs) && currentEndMs > Date.now() ? currentEndMs : Date.now()
+    updates.trial_ends_at = new Date(baseMs + input.extendDays * 86_400_000).toISOString()
+    if (!input.status && current.status === 'suspended') {
+      updates.status = 'trial'
+    }
+  }
+
+  const { error } = await supabaseAdmin
+    .from('tenants')
+    .update(updates)
+    .eq('id', input.tenantId)
+
+  if (error) return { success: false as const, error: error.message }
+
+  revalidatePath('/super-admin')
+  return { success: true as const }
+}
+
+export async function updateBranchAccountAction(input: {
+  accountId: string
+  customDomain?: string | null
+  onlinePaymentsEnabled?: boolean
+  status?: AccountStatus
+}) {
+  await requireSuperAdmin()
+
+  const updates: Record<string, unknown> = {
+    updated_at: new Date().toISOString(),
+  }
+
+  if (input.customDomain !== undefined) {
+    updates.custom_domain = sanitizeDomain(input.customDomain)
+  }
+  if (input.onlinePaymentsEnabled !== undefined) {
+    updates.online_payments_enabled = input.onlinePaymentsEnabled
+  }
+  if (input.status !== undefined) {
+    updates.status = input.status
+  }
+
+  const { error } = await supabaseAdmin
+    .from('accounts')
+    .update(updates)
+    .eq('id', input.accountId)
+
+  if (error) return { success: false as const, error: error.message }
+
+  revalidatePath('/super-admin')
+  return { success: true as const }
+}
+
+export async function switchActiveBranchAction(accountSlug: string) {
+  await requireSuperAdmin()
+  const cookieStore = await cookies()
+  cookieStore.set(TENANT_DEV_COOKIE, accountSlug.trim().toLowerCase(), {
+    path: '/',
+    sameSite: 'lax',
+  })
+  return { success: true as const }
+}
+
+async function seedStarterDeviceTypesForAccount(targetAccountId: string) {
+  const { data: defaultAccount } = await supabaseAdmin
+    .from('accounts')
+    .select('id')
+    .eq('is_default', true)
+    .order('created_at', { ascending: true })
+    .limit(1)
+    .maybeSingle()
+
+  if (!defaultAccount?.id || defaultAccount.id === targetAccountId) return
+
+  const { data: templates } = await supabaseAdmin
+    .from('device_types')
+    .select(
+      'name, display_name, description, regular_hourly_rate, single_player_hourly_rate, included_players, max_players, extra_player_charge, display_order, is_active'
+    )
+    .eq('account_id', defaultAccount.id)
+    .order('display_order', { ascending: true })
+
+  if (!templates?.length) return
+
+  await supabaseAdmin.from('device_types').upsert(
+    templates.map((t: any) => ({
+      account_id: targetAccountId,
+      name: t.name,
+      display_name: t.display_name,
+      description: t.description,
+      regular_hourly_rate: t.regular_hourly_rate,
+      single_player_hourly_rate: t.single_player_hourly_rate,
+      included_players: t.included_players,
+      max_players: t.max_players,
+      extra_player_charge: t.extra_player_charge,
+      display_order: t.display_order,
+      is_active: t.is_active,
+    })),
+    { onConflict: 'account_id,name' }
+  )
+}
+
+async function purgeBranchDataFromDb(accountId: string) {
+  // Delete in dependency-safe leaf -> parent order so RESTRICT FKs never block cleanup.
+  const orderedTables = [
+    'wallet_spend_allocations',
+    'wallet_reservations',
+    'wallet_credit_lots',
+    'wallet_transactions',
+    'customer_wallets',
+    'wallet_offers',
+    'hour_pass_uses',
+    'customer_subscriptions',
+    'subscriptions',
+    'subscription_plans',
+    'shared_play_payment_events',
+    'shared_play_change_history',
+    'shared_play_sit_out_schedules',
+    'shared_play_periods',
+    'shared_play_participants',
+    'booking_payment_events',
+    'booking_accessory_items',
+    'booking_line_items',
+    'booking_food_items',
+    'booking_device_slots',
+    'payment_orders',
+    'bookings',
+    'payment_groups',
+    'accessory_sales',
+    'snooker_accessories',
+    'menu_items',
+    'event_registration_payments',
+    'event_registrations',
+    'events',
+    'device_type_offers',
+    'devices',
+    'device_types',
+    'promo_codes',
+    'happy_hour_rules',
+    'expenses',
+    'customers',
+    'otp_sessions',
+    'booking_number_counters',
+    'arena_settings',
+    'account_memberships',
+  ]
+
+  for (const tbl of orderedTables) {
+    const { error } = await supabaseAdmin.from(tbl).delete().eq('account_id', accountId)
+    if (error && error.code !== '42P01') {
+      throw new Error(`Failed clearing ${tbl}: ${error.message}`)
+    }
+  }
+}
+
+async function cleanupEmptyBranchData(accountId: string) {
+  await purgeBranchDataFromDb(accountId)
+}
+
+async function deleteScopedAuthUsers(opts: { accountId?: string; tenantId?: string }) {
+  const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 })
+  for (const user of listData?.users || []) {
+    const role = user.app_metadata?.role
+    if (role === 'super_admin') continue
+
+    const userAccountId = user.app_metadata?.account_id as string | undefined
+    const userTenantId = user.app_metadata?.tenant_id as string | undefined
+    const matchesTarget =
+      (opts.tenantId && userTenantId === opts.tenantId) ||
+      (opts.accountId && userAccountId === opts.accountId)
+
+    if (!matchesTarget) continue
+
+    // Only delete the auth user if they have no remaining memberships in any other branch.
+    const { count: remaining } = await supabaseAdmin
+      .from('account_memberships')
+      .select('id', { count: 'exact', head: true })
+      .eq('user_id', user.id)
+
+    if ((remaining ?? 0) === 0) {
+      await supabaseAdmin.auth.admin.deleteUser(user.id)
+    }
+  }
+}
+
+export async function deleteBranchAccountAction(accountId: string) {
+  await requireSuperAdmin()
+
+  const { data: acc, error: fetchErr } = await supabaseAdmin
+    .from('accounts')
+    .select('id, tenant_id, slug, is_default')
+    .eq('id', accountId)
+    .single()
+
+  if (fetchErr || !acc) {
+    return { success: false as const, error: 'Branch account not found.' }
+  }
+  if (acc.is_default) {
+    return { success: false as const, error: 'Default Break Point Arena branch cannot be deleted.' }
+  }
+
+  const { count: siblingCount } = await supabaseAdmin
+    .from('accounts')
+    .select('id', { count: 'exact', head: true })
+    .eq('tenant_id', acc.tenant_id)
+  if ((siblingCount ?? 0) <= 1) {
+    return {
+      success: false as const,
+      error: 'A tenant must keep at least 1 branch. Use Delete Tenant if removing the whole club.',
+    }
+  }
+
+  try {
+    await purgeBranchDataFromDb(accountId)
+    const { error: delErr } = await supabaseAdmin.from('accounts').delete().eq('id', accountId)
+    if (delErr) {
+      return { success: false as const, error: delErr.message }
+    }
+    await deleteScopedAuthUsers({ accountId })
+  } catch (err) {
+    return {
+      success: false as const,
+      error: err instanceof Error ? err.message : 'Failed to delete branch from database.',
+    }
+  }
+
+  const cookieStore = await cookies()
+  if (cookieStore.get(TENANT_DEV_COOKIE)?.value === acc.slug) {
+    cookieStore.delete(TENANT_DEV_COOKIE)
+  }
+
+  revalidatePath('/super-admin')
+  return { success: true as const }
+}
+
+export async function deleteTenantAction(tenantId: string) {
+  await requireSuperAdmin()
+
+  const { data: tenant, error: fetchErr } = await supabaseAdmin
+    .from('tenants')
+    .select('id, slug, accounts(id, slug, is_default)')
+    .eq('id', tenantId)
+    .single()
+
+  if (fetchErr || !tenant) {
+    return { success: false as const, error: 'Tenant not found.' }
+  }
+  if (tenant.slug === 'breakpoint' || (tenant.accounts || []).some((a: any) => a.is_default)) {
+    return { success: false as const, error: 'Default Break Point Arena tenant cannot be deleted.' }
+  }
+
+  const branches = (tenant.accounts || []) as Array<{ id: string; slug: string }>
+
+  try {
+    for (const branch of branches) {
+      await purgeBranchDataFromDb(branch.id)
+      const { error: accDelErr } = await supabaseAdmin.from('accounts').delete().eq('id', branch.id)
+      if (accDelErr) {
+        return { success: false as const, error: accDelErr.message }
+      }
+    }
+
+    const { error: delErr } = await supabaseAdmin.from('tenants').delete().eq('id', tenantId)
+    if (delErr) {
+      return { success: false as const, error: delErr.message }
+    }
+
+    await deleteScopedAuthUsers({ tenantId })
+
+    const cookieStore = await cookies()
+    const activeSlug = cookieStore.get(TENANT_DEV_COOKIE)?.value
+    if (activeSlug && branches.some((b) => b.slug === activeSlug)) {
+      cookieStore.delete(TENANT_DEV_COOKIE)
+    }
+  } catch (err) {
+    return {
+      success: false as const,
+      error: err instanceof Error ? err.message : 'Failed to delete tenant from database.',
+    }
+  }
+
+  revalidatePath('/super-admin')
+  return { success: true as const }
+}

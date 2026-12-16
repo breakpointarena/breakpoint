@@ -33,6 +33,8 @@ import {
 } from '@/app/(customer)/booking/otp-actions'
 import OTPVerification from '@/components/auth/OTPVerification'
 import { getPublicArenaSettings } from '@/app/(customer)/settings-actions'
+import { useBrand } from '@/components/shared/BrandProvider'
+import { ONLINE_PAYMENTS_DISABLED_MESSAGE } from '@/lib/tenant/types'
 
 type Step = 'phone' | 'otp' | 'details' | 'summary' | 'processing' | 'already-member'
 
@@ -45,6 +47,7 @@ interface ExistingMembership {
 }
 
 export default function PlanDetailsPage() {
+  const brand = useBrand()
   const router = useRouter()
   const params = useParams()
 
@@ -343,7 +346,7 @@ export default function PlanDetailsPage() {
         keyId: order.keyId!,
         orderId: order.orderId!,
         amount: order.amount!,
-        name: 'Break Point Arena',
+        name: brand.name,
         description: order.summary?.planType === 'hour_pack'
           ? `${order.summary.hoursIncluded} play hours · valid ${order.summary.durationMonths} month(s)`
           : `${order.summary?.planName || 'Membership'} · ${order.summary?.durationMonths || 1} month(s)`,
@@ -806,8 +809,24 @@ export default function PlanDetailsPage() {
             </div>
 
             <div className="space-y-2">
-              <Button variant="gradient" onClick={handleActivatePlan} disabled={isActivating} className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5">
-                {isActivating ? <Loader2 className="h-4 w-4 animate-spin" /> : plan.plan_type === 'hour_pack' ? 'BUY HOUR PACK' : 'ACTIVATE PLAN'} <CheckCircle2 className="h-4 w-4" />
+              {!brand.onlinePaymentsEnabled && (
+                <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200 font-medium">
+                  {ONLINE_PAYMENTS_DISABLED_MESSAGE}
+                </div>
+              )}
+              <Button
+                variant="gradient"
+                onClick={handleActivatePlan}
+                disabled={isActivating || !brand.onlinePaymentsEnabled}
+                className="w-full text-black font-black uppercase text-sm h-12 rounded-xl flex items-center justify-center gap-1.5 disabled:opacity-50 disabled:pointer-events-none"
+              >
+                {isActivating
+                  ? <Loader2 className="h-4 w-4 animate-spin" />
+                  : !brand.onlinePaymentsEnabled
+                    ? 'ONLINE PAYMENT DISABLED'
+                    : plan.plan_type === 'hour_pack'
+                      ? 'BUY HOUR PACK'
+                      : 'ACTIVATE PLAN'} <CheckCircle2 className="h-4 w-4" />
               </Button>
               <Button type="button" onClick={() => customerExists ? setStep('phone') : setStep('details')} variant="ghost" className="w-full border border-zinc-900 text-zinc-400 hover:text-zinc-300 font-bold uppercase text-sm h-11 rounded-xl">
                 ← BACK
