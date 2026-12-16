@@ -158,7 +158,7 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
                 loading="eager"
               />
               <div className="min-w-0">
-                <h1 className="text-base font-black tracking-tight text-primary drop-shadow-[0_0_10px_rgba(184,134,11,0.3)] truncate leading-tight">
+                <h1 className="text-sm font-black tracking-tight text-primary drop-shadow-[0_0_10px_rgba(184,134,11,0.3)] line-clamp-2 break-words leading-tight">
                   {brand.name}
                 </h1>
                 <p className="text-xs text-[#a1a1aa] mt-0.5 font-medium truncate">Admin Panel</p>

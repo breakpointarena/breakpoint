@@ -1226,7 +1226,7 @@ export default function WalkInBookingPage() {
                       }
 
                       return (
-                        <div className={deviceViewMode === "grid" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3" : "space-y-2.5"}>
+                        <div className={deviceViewMode === "grid" ? "grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3" : "space-y-2.5"}>
                           {visibleDeviceTypes.map((deviceType) => {
                             const bookingNow = mode === "session";
                             const availableCount = bookingNow
@@ -1289,20 +1289,26 @@ export default function WalkInBookingPage() {
                                         {renderThumbnail()}
                                         <div className="min-w-0 flex-1">
                                           <div className="flex items-start justify-between gap-2">
-                                            <p className="truncate text-sm font-black text-white">
+                                            <div className="min-w-0 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
                                               {(() => {
                                                 const stationLabel = stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number);
                                                 const numberedStation = stationLabel.match(/^(.*?\s)(\d+)$/);
                                                 return numberedStation ? (
                                                   <>
-                                                    {numberedStation[1]}
-                                                    <span className="ml-1.5 text-base font-black leading-none text-amber-400">
-                                                      #{numberedStation[2]}
+                                                    <span className="text-sm font-semibold leading-snug text-slate-100">
+                                                      {numberedStation[1].trim()}
+                                                    </span>
+                                                    <span className="shrink-0 text-base font-black leading-none text-amber-400">
+                                                      #{Number(numberedStation[2])}
                                                     </span>
                                                   </>
-                                                ) : stationLabel;
+                                                ) : (
+                                                  <span className="text-sm font-semibold leading-snug text-slate-100">
+                                                    {stationLabel}
+                                                  </span>
+                                                );
                                               })()}
-                                            </p>
+                                            </div>
                                             <span className={`grid h-5 w-5 shrink-0 place-items-center rounded-full border ${
                                               isSelected ? "border-primary bg-primary text-black" : "border-zinc-600"
                                             }`}>
@@ -1804,7 +1810,19 @@ export default function WalkInBookingPage() {
                           </div>
                           <div className="min-w-0">
                             <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-400">Selected Device</p>
-                            <p className="truncate text-sm font-black text-white">{activeTitle}</p>
+                            {(() => {
+                              const numberedActive = activeTitle?.match(/^(.*?\s)(\d+)$/);
+                              return numberedActive ? (
+                                <p className="flex flex-wrap items-baseline gap-x-2 text-sm font-semibold text-slate-100">
+                                  <span>{numberedActive[1].trim()}</span>
+                                  <span className="text-base font-black leading-none text-amber-400">
+                                    #{Number(numberedActive[2])}
+                                  </span>
+                                </p>
+                              ) : (
+                                <p className="text-sm font-semibold text-slate-100">{activeTitle}</p>
+                              );
+                            })()}
                           </div>
                           <div className="hidden items-center gap-3 border-l border-zinc-800 pl-3 text-xs text-zinc-400 sm:flex">
                             <span>{activeDevice.included_players} Included · Max {activeDevice.max_players}</span>
