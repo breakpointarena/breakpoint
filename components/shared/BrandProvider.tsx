@@ -1,6 +1,7 @@
 'use client'
 
 import { createContext, useContext, type ReactNode } from 'react'
+import { ALL_PACKAGE_MODULES_ENABLED } from '@/lib/tenant/packages'
 import type { ResolvedTenantContext } from '@/lib/tenant/types'
 
 const DEFAULT_BRAND_CONTEXT: ResolvedTenantContext = {
@@ -32,6 +33,8 @@ const DEFAULT_BRAND_CONTEXT: ResolvedTenantContext = {
   supportName: 'Platform Admin',
   supportPhone: '',
   supportEmail: '',
+  packageTier: 'full',
+  allowedModules: ALL_PACKAGE_MODULES_ENABLED,
 }
 
 const BrandContext = createContext<ResolvedTenantContext>(DEFAULT_BRAND_CONTEXT)

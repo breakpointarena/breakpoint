@@ -1,3 +1,5 @@
+import type { PackageModules } from '@/lib/tenant/packages'
+
 export const MINUTES_PER_DAY = 24 * 60
 
 export type DayOfWeekKey = '0' | '1' | '2' | '3' | '4' | '5' | '6'
@@ -32,6 +34,7 @@ export interface ArenaSettings {
   shopCloseTime: string
   /** Per-day schedule indexed by JS weekday ('0'=Sun .. '6'=Sat) */
   dailyBookingHours: DailyBookingHours
+  reportsEnabled: boolean
   foodEnabled: boolean
   accessoriesEnabled: boolean
   walletEnabled: boolean
@@ -64,6 +67,7 @@ export const DEFAULT_ARENA_SETTINGS: ArenaSettings = {
   shopOpenTime: '14:00',
   shopCloseTime: '02:00',
   dailyBookingHours: buildUniformDailyHours('14:00', '02:00', true),
+  reportsEnabled: true,
   foodEnabled: true,
   accessoriesEnabled: true,
   walletEnabled: true,
@@ -77,6 +81,26 @@ export const DEFAULT_ARENA_SETTINGS: ArenaSettings = {
 
 export function isValidHalfHourClock(value: string): boolean {
   return /^([01]\d|2[0-3]):(00|30)$/.test(String(value || '').trim())
+}
+
+/** Clamps branch-level module switches to the tenant package's allowed ceiling. */
+export function clampArenaSettingsToPackage(
+  settings: ArenaSettings,
+  allowedModules: PackageModules
+): ArenaSettings {
+  return {
+    ...settings,
+    reportsEnabled: Boolean(settings.reportsEnabled && allowedModules.reportsEnabled),
+    foodEnabled: Boolean(settings.foodEnabled && allowedModules.foodEnabled),
+    accessoriesEnabled: Boolean(settings.accessoriesEnabled && allowedModules.accessoriesEnabled),
+    walletEnabled: Boolean(settings.walletEnabled && allowedModules.walletEnabled),
+    duePaymentsEnabled: Boolean(settings.duePaymentsEnabled && allowedModules.duePaymentsEnabled),
+    expensesEnabled: Boolean(settings.expensesEnabled && allowedModules.expensesEnabled),
+    promoCodesEnabled: Boolean(settings.promoCodesEnabled && allowedModules.promoCodesEnabled),
+    happyHoursEnabled: Boolean(settings.happyHoursEnabled && allowedModules.happyHoursEnabled),
+    subscriptionEnabled: Boolean(settings.subscriptionEnabled && allowedModules.subscriptionEnabled),
+    eventsEnabled: Boolean(settings.eventsEnabled && allowedModules.eventsEnabled),
+  }
 }
 
 export function isValidClockTime(value: string): boolean {

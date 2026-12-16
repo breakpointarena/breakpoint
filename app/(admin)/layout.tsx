@@ -1,7 +1,9 @@
 "use client";
 
-import { useState } from "react";
-import { usePathname } from "next/navigation";
+import { useEffect, useState } from "react";
+import { usePathname, useRouter } from "next/navigation";
+import { useBrand } from "@/components/shared/BrandProvider";
+import { getModuleRequiredForAdminPath } from "@/lib/tenant/packages";
 import { Sidebar } from "@/components/admin/layout/SideBar";
 import { Topbar } from "@/components/admin/layout/TopBar";
 import { SessionMonitor } from "@/components/admin/auth/SessionMonitor";
@@ -18,7 +20,17 @@ export default function AdminLayout({
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const pathname = usePathname();
+  const router = useRouter();
+  const brand = useBrand();
   const isLoginPage = pathname === "/admin/login";
+  const requiredModule = isLoginPage ? null : getModuleRequiredForAdminPath(pathname);
+  const isBlockedModule = Boolean(requiredModule && !brand.allowedModules[requiredModule]);
+
+  useEffect(() => {
+    if (isBlockedModule) {
+      router.replace("/admin/dashboard");
+    }
+  }, [isBlockedModule, router]);
 
   return (
     <NotificationProvider>
@@ -55,7 +67,7 @@ export default function AdminLayout({
 
         {/* Page Content */}
         <main className="flex-1 overflow-y-auto bg-transparent">
-          {children}
+          {isBlockedModule ? null : children}
         </main>
 
       </div>

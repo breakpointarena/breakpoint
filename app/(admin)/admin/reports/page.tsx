@@ -137,7 +137,13 @@ export default function AdminReportsPage() {
     const loadSettings = () => {
       getArenaSettingsAction()
         .then((res) => {
-          if (res.success) setArenaSettings(res.settings);
+          if (res.success) {
+            setArenaSettings(res.settings);
+            if (!res.settings.reportsEnabled) {
+              setHasAccess(false);
+              router.replace("/admin/dashboard");
+            }
+          }
         })
         .catch(() => {});
     };

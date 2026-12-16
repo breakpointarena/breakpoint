@@ -1,3 +1,5 @@
+import type { PackageModules, PackageTier } from './packages'
+
 export type TenantStatus = 'trial' | 'active' | 'suspended'
 export type AccountStatus = 'active' | 'suspended'
 
@@ -33,6 +35,8 @@ export interface ResolvedTenantContext {
   supportName: string
   supportPhone: string
   supportEmail: string
+  packageTier: PackageTier
+  allowedModules: PackageModules
 }
 
 export const TENANT_DEV_COOKIE = 'bpa_account_slug'

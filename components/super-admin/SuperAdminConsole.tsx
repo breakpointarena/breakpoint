@@ -13,6 +13,7 @@ import {
   PlayCircle,
   Plus,
   ShieldCheck,
+  SlidersHorizontal,
   Trash2,
   Upload,
 } from 'lucide-react'
@@ -28,10 +29,93 @@ import {
   switchActiveBranchAction,
   updateBranchAccountAction,
   updateTenantLogoAction,
+  updateTenantPackageAction,
   updateTenantStatusAction,
   uploadTenantLogoAction,
   type SuperAdminTenantItem,
 } from '@/app/super-admin/actions'
+import {
+  countEnabledModules,
+  inferPackageTier,
+  PACKAGE_MODULES_META,
+  PACKAGE_PRESETS,
+  type PackageModules,
+} from '@/lib/tenant/packages'
+
+function PackageModulesPicker({
+  modules,
+  onChange,
+}: {
+  modules: PackageModules
+  onChange: (next: PackageModules) => void
+}) {
+  const activeTier = inferPackageTier(modules)
+  return (
+    <div className="space-y-3 rounded-xl border border-white/10 bg-black/30 p-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['starter', 'medium', 'full'] as const).map((tier) => {
+            const preset = PACKAGE_PRESETS[tier]
+            const isSelected = activeTier === tier
+            return (
+              <button
+                key={tier}
+                type="button"
+                onClick={() => onChange({ ...preset.modules })}
+                className={`rounded-lg px-3 py-1.5 text-xs font-bold border transition ${
+                  isSelected
+                    ? 'border-amber-400 bg-amber-500/20 text-amber-300'
+                    : 'border-white/10 bg-white/5 text-zinc-300 hover:bg-white/10'
+                }`}
+              >
+                {preset.label}
+              </button>
+            )
+          })}
+          {activeTier === 'custom' && (
+            <span className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-2.5 py-1 text-xs font-bold text-sky-300">
+              Custom
+            </span>
+          )}
+        </div>
+        <span className="text-[11px] text-zinc-400">
+          {activeTier === 'custom'
+            ? `${countEnabledModules(modules)} of ${PACKAGE_MODULES_META.length} modules enabled`
+            : PACKAGE_PRESETS[activeTier].summary}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        {PACKAGE_MODULES_META.map((meta) => {
+          const checked = modules[meta.key]
+          return (
+            <label
+              key={meta.key}
+              className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs font-medium cursor-pointer transition ${
+                checked
+                  ? 'border-amber-500/40 bg-amber-500/10 text-white'
+                  : 'border-white/10 bg-black/25 text-zinc-400 hover:border-white/20'
+              }`}
+            >
+              <input
+                type="checkbox"
+                checked={checked}
+                onChange={(e) =>
+                  onChange({
+                    ...modules,
+                    [meta.key]: e.target.checked,
+                  })
+                }
+                className="accent-amber-500"
+              />
+              <span className="truncate">{meta.label}</span>
+            </label>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
 
 export function SuperAdminConsole({
   initialTenants,
@@ -74,6 +158,14 @@ export function SuperAdminConsole({
   const [supportName, setSupportName] = useState('BreakPoint Admin Team')
   const [supportPhone, setSupportPhone] = useState('')
   const [multiBranchOwner, setMultiBranchOwner] = useState(true)
+  const [createModules, setCreateModules] = useState<PackageModules>(() => ({
+    ...PACKAGE_PRESETS.starter.modules,
+  }))
+  const [createOnlinePayments, setCreateOnlinePayments] = useState(false)
+
+  // Package editor state per tenant
+  const [packageOpenTenantId, setPackageOpenTenantId] = useState<string | null>(null)
+  const [packageDrafts, setPackageDrafts] = useState<Record<string, PackageModules>>({})
 
   // Add Branch state
   const [branchName, setBranchName] = useState('')
@@ -97,7 +189,9 @@ export function SuperAdminConsole({
       tagline,
       trialDays: Number(trialDays) || 90,
       status: 'trial',
-      onlinePaymentsEnabled: false,
+      onlinePaymentsEnabled: createOnlinePayments,
+      packageTier: inferPackageTier(createModules),
+      allowedModules: createModules,
       supportName,
       supportPhone,
       adminEmail,
@@ -116,6 +210,8 @@ export function SuperAdminConsole({
     setSlug('')
     setCustomDomain('')
     setLogoUrl('/bp_logo.png')
+    setCreateModules({ ...PACKAGE_PRESETS.starter.modules })
+    setCreateOnlinePayments(false)
     setAdminEmail('')
     setAdminPassword('')
     router.refresh()
@@ -326,15 +422,29 @@ export function SuperAdminConsole({
                   placeholder="+91 98765 43210"
                 />
               </div>
-              <div className="sm:col-span-2 lg:col-span-3 flex items-center justify-between pt-2">
-                <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={multiBranchOwner}
-                    onChange={(e) => setMultiBranchOwner(e.target.checked)}
-                  />
-                  Allow this admin user to manage future branches under the same tenant
-                </label>
+              <div className="sm:col-span-2 lg:col-span-3 space-y-2 pt-1">
+                <Label>Package &amp; Enabled Modules</Label>
+                <PackageModulesPicker modules={createModules} onChange={setCreateModules} />
+              </div>
+              <div className="sm:col-span-2 lg:col-span-3 flex flex-wrap items-center justify-between gap-3 pt-2">
+                <div className="flex flex-wrap items-center gap-4">
+                  <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={multiBranchOwner}
+                      onChange={(e) => setMultiBranchOwner(e.target.checked)}
+                    />
+                    Allow this admin user to manage future branches under the same tenant
+                  </label>
+                  <label className="flex items-center gap-2 text-xs text-zinc-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={createOnlinePayments}
+                      onChange={(e) => setCreateOnlinePayments(e.target.checked)}
+                    />
+                    Enable Online Payments (Razorpay)
+                  </label>
+                </div>
                 <div className="flex gap-2">
                   <Button type="button" variant="ghost" onClick={() => setShowCreateModal(false)}>
                     Cancel
@@ -422,6 +532,9 @@ export function SuperAdminConsole({
                         >
                           {tenant.status === 'trial' ? `TRIAL · ${daysLeft}d left` : tenant.status}
                         </span>
+                        <span className="rounded-full px-2.5 py-0.5 text-[11px] font-bold uppercase bg-white/10 text-zinc-200 border border-white/15">
+                          {tenant.package_tier} · {countEnabledModules(tenant.allowed_modules)}/{PACKAGE_MODULES_META.length}
+                        </span>
                       </div>
                       <p className="text-xs text-zinc-400 mt-0.5">
                         Tenant slug: <span className="font-mono text-zinc-300">{tenant.slug}</span> · Ends{' '}
@@ -468,6 +581,19 @@ export function SuperAdminConsole({
                     )}
                     <Button
                       size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setPackageDrafts((prev) => ({
+                          ...prev,
+                          [tenant.id]: prev[tenant.id] || { ...tenant.allowed_modules },
+                        }))
+                        setPackageOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))
+                      }}
+                    >
+                      <SlidersHorizontal className="h-3.5 w-3.5 mr-1 text-amber-400" /> Package
+                    </Button>
+                    <Button
+                      size="sm"
                       onClick={() =>
                         setBranchParentId((prev) => (prev === tenant.id ? null : tenant.id))
                       }
@@ -499,6 +625,64 @@ export function SuperAdminConsole({
                     )}
                   </div>
                 </div>
+
+                {packageOpenTenantId === tenant.id && (
+                  <div className="space-y-3 rounded-xl border border-amber-500/25 bg-black/35 p-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="text-sm font-bold text-white">
+                          Package &amp; Allowed Modules — {tenant.name}
+                        </div>
+                        <p className="text-xs text-zinc-400">
+                          Modules unchecked here are hidden from this club&apos;s sidebar, customer site, and Admin Settings.
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setPackageOpenTenantId(null)}
+                        >
+                          Cancel
+                        </Button>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busyId === `pkg-${tenant.id}`}
+                          className="bg-amber-500 text-black font-bold hover:bg-amber-400"
+                          onClick={async () => {
+                            const draft = packageDrafts[tenant.id] || tenant.allowed_modules
+                            setBusyId(`pkg-${tenant.id}`)
+                            const res = await updateTenantPackageAction({
+                              tenantId: tenant.id,
+                              allowedModules: draft,
+                            })
+                            setBusyId(null)
+                            if (res.success) {
+                              toast.success(`Updated ${tenant.name} package (${res.packageTier})`)
+                              setPackageOpenTenantId(null)
+                              router.refresh()
+                            } else {
+                              toast.error('Failed to update package', { description: res.error })
+                            }
+                          }}
+                        >
+                          {busyId === `pkg-${tenant.id}` ? 'Saving...' : 'Save Package'}
+                        </Button>
+                      </div>
+                    </div>
+                    <PackageModulesPicker
+                      modules={packageDrafts[tenant.id] || tenant.allowed_modules}
+                      onChange={(next) =>
+                        setPackageDrafts((prev) => ({
+                          ...prev,
+                          [tenant.id]: next,
+                        }))
+                      }
+                    />
+                  </div>
+                )}
 
                 {branchParentId === tenant.id && (
                   <form

@@ -4,7 +4,19 @@ import { createHash } from 'node:crypto'
 import { cookies } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { requireSuperAdmin } from '@/lib/auth/require-admin'
+import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw'
+import { runWithAccountId } from '@/lib/supabase/server'
+import {
+  ALL_PACKAGE_MODULES_ENABLED,
+  inferPackageTier,
+  normalizePackageModules,
+  normalizePackageTier,
+  PACKAGE_MODULES_META,
+  PACKAGE_PRESETS,
+  type PackageModules,
+  type PackageTier,
+} from '@/lib/tenant/packages'
 import { TENANT_DEV_COOKIE, type AccountStatus, type TenantStatus } from '@/lib/tenant/types'
 
 const TENANT_LOGO_BUCKET = 'tenant-logos'
@@ -45,8 +57,18 @@ export interface SuperAdminTenantItem {
   support_name: string
   support_phone: string
   support_email: string
+  package_tier: PackageTier
+  allowed_modules: PackageModules
   created_at: string
   accounts: SuperAdminBranchItem[]
+}
+
+function arenaSettingsModuleColumns(modules: PackageModules): Record<string, boolean> {
+  const row: Record<string, boolean> = {}
+  for (const meta of PACKAGE_MODULES_META) {
+    row[meta.dbColumn] = Boolean(modules[meta.key])
+  }
+  return row
 }
 
 function sanitizeSlug(raw: string): string {
@@ -187,7 +209,7 @@ export async function getSuperAdminOverviewAction() {
   const { data: tenants, error } = await supabaseAdmin
     .from('tenants')
     .select(
-      'id, slug, name, short_name, tagline, logo_url, status, trial_ends_at, support_name, support_phone, support_email, created_at, accounts(id, tenant_id, slug, custom_domain, name, short_name, tagline, logo_url, status, online_payments_enabled, is_default, created_at)'
+      'id, slug, name, short_name, tagline, logo_url, status, trial_ends_at, support_name, support_phone, support_email, package_tier, allowed_modules, created_at, accounts(id, tenant_id, slug, custom_domain, name, short_name, tagline, logo_url, status, online_payments_enabled, is_default, created_at)'
     )
     .order('created_at', { ascending: true })
 
@@ -195,9 +217,15 @@ export async function getSuperAdminOverviewAction() {
     return { success: false as const, error: error.message }
   }
 
+  const normalized = ((tenants || []) as any[]).map((tenant) => ({
+    ...tenant,
+    package_tier: normalizePackageTier(tenant.package_tier),
+    allowed_modules: normalizePackageModules(tenant.allowed_modules, ALL_PACKAGE_MODULES_ENABLED),
+  })) as SuperAdminTenantItem[]
+
   return {
     success: true as const,
-    tenants: (tenants || []) as SuperAdminTenantItem[],
+    tenants: normalized,
   }
 }
 
@@ -212,6 +240,8 @@ export async function createTenantWithBranchAction(input: {
   trialDays?: number
   status?: TenantStatus
   onlinePaymentsEnabled?: boolean
+  packageTier?: PackageTier
+  allowedModules?: Partial<PackageModules>
   supportName?: string
   supportPhone?: string
   supportEmail?: string
@@ -244,6 +274,13 @@ export async function createTenantWithBranchAction(input: {
     : 90
   const trialEndsAt = new Date(Date.now() + trialDays * 86_400_000).toISOString()
 
+  const baseModules =
+    input.packageTier && input.packageTier !== 'custom'
+      ? PACKAGE_PRESETS[input.packageTier].modules
+      : PACKAGE_PRESETS.starter.modules
+  const allowedModules = normalizePackageModules(input.allowedModules, baseModules)
+  const packageTier = inferPackageTier(allowedModules)
+
   const { data: tenant, error: tenantErr } = await supabaseAdmin
     .from('tenants')
     .insert({
@@ -257,6 +294,8 @@ export async function createTenantWithBranchAction(input: {
       support_name: input.supportName?.trim() || 'Platform Admin',
       support_phone: input.supportPhone?.trim() || '',
       support_email: input.supportEmail?.trim() || '',
+      package_tier: packageTier,
+      allowed_modules: allowedModules,
     })
     .select('id')
     .single()
@@ -296,6 +335,7 @@ export async function createTenantWithBranchAction(input: {
   // Create default arena_settings row + starter device_types catalog for this branch account
   await supabaseAdmin.from('arena_settings').insert({
     account_id: account.id,
+    ...arenaSettingsModuleColumns(allowedModules),
   })
   await seedStarterDeviceTypesForAccount(account.id)
 
@@ -434,8 +474,20 @@ export async function addBranchAccountAction(input: {
     return { success: false as const, error: accErr?.message || 'Failed to add branch.' }
   }
 
+  const { data: parentTenant } = await supabaseAdmin
+    .from('tenants')
+    .select('allowed_modules')
+    .eq('id', input.tenantId)
+    .maybeSingle()
+
+  const parentModules = normalizePackageModules(
+    parentTenant?.allowed_modules,
+    ALL_PACKAGE_MODULES_ENABLED
+  )
+
   await supabaseAdmin.from('arena_settings').insert({
     account_id: account.id,
+    ...arenaSettingsModuleColumns(parentModules),
   })
   await seedStarterDeviceTypesForAccount(account.id)
 
@@ -515,6 +567,57 @@ export async function updateTenantStatusAction(input: {
 
   revalidatePath('/super-admin')
   return { success: true as const }
+}
+
+export async function updateTenantPackageAction(input: {
+  tenantId: string
+  allowedModules: Partial<PackageModules>
+}) {
+  await requireSuperAdmin()
+
+  const allowedModules = normalizePackageModules(input.allowedModules, ALL_PACKAGE_MODULES_ENABLED)
+  const packageTier = inferPackageTier(allowedModules)
+  const nowIso = new Date().toISOString()
+
+  const { error } = await supabaseAdmin
+    .from('tenants')
+    .update({
+      package_tier: packageTier,
+      allowed_modules: allowedModules,
+      updated_at: nowIso,
+    })
+    .eq('id', input.tenantId)
+
+  if (error) {
+    return { success: false as const, error: error.message }
+  }
+
+  const { data: branches } = await supabaseAdmin
+    .from('accounts')
+    .select('id')
+    .eq('tenant_id', input.tenantId)
+
+  const moduleColumns = arenaSettingsModuleColumns(allowedModules)
+  for (const branch of branches || []) {
+    await supabaseAdmin
+      .from('arena_settings')
+      .upsert(
+        {
+          account_id: branch.id,
+          ...moduleColumns,
+          updated_at: nowIso,
+        },
+        { onConflict: 'account_id' }
+      )
+    await runWithAccountId(branch.id, async () => {
+      invalidateCacheTag(CACHE_TAGS.arenaSettings)
+    })
+  }
+
+  revalidatePath('/super-admin')
+  revalidatePath('/admin/settings')
+  revalidatePath('/admin/dashboard')
+  return { success: true as const, packageTier, allowedModules }
 }
 
 export async function updateBranchAccountAction(input: {

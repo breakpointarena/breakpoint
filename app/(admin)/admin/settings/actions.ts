@@ -4,6 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
 import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 import {
+  clampArenaSettingsToPackage,
   DAY_NAMES,
   ORDERED_DAY_KEYS,
   isValidClockTime,
@@ -12,6 +13,7 @@ import {
 } from '@/lib/settings/arenaSettings'
 import { getArenaSettings } from '@/lib/settings/server'
 import { supabaseAdmin } from '@/lib/supabase/server'
+import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
 
 export async function getArenaSettingsAction() {
   const actor = await requireStaff()
@@ -25,25 +27,33 @@ export async function getArenaSettingsAction() {
 
 export async function updateArenaSettingsAction(input: ArenaSettings) {
   const actor = await requireAdmin()
+  const tenant = await resolveCurrentTenantAccount()
 
   const fallbackOpen = String(input?.shopOpenTime || '14:00').trim()
   const fallbackClose = String(input?.shopCloseTime || '02:00').trim()
   const bookingHoursRestricted = Boolean(input?.bookingHoursRestricted)
-  const foodEnabled = Boolean(input?.foodEnabled)
-  const accessoriesEnabled = Boolean(input?.accessoriesEnabled)
-  const walletEnabled = input?.walletEnabled !== false
-  const duePaymentsEnabled = input?.duePaymentsEnabled !== false
-  const expensesEnabled = input?.expensesEnabled !== false
-  const promoCodesEnabled = input?.promoCodesEnabled !== false
-  const happyHoursEnabled = input?.happyHoursEnabled !== false
-  const subscriptionEnabled = input?.subscriptionEnabled !== false
-  const eventsEnabled = input?.eventsEnabled !== false
-
-  const dailyBookingHours = normalizeDailyBookingHours(
-    input?.dailyBookingHours,
-    fallbackOpen,
-    fallbackClose
-  )
+  const rawSettings: ArenaSettings = {
+    bookingHoursRestricted,
+    shopOpenTime: fallbackOpen,
+    shopCloseTime: fallbackClose,
+    dailyBookingHours: normalizeDailyBookingHours(
+      input?.dailyBookingHours,
+      fallbackOpen,
+      fallbackClose
+    ),
+    reportsEnabled: input?.reportsEnabled !== false,
+    foodEnabled: Boolean(input?.foodEnabled),
+    accessoriesEnabled: Boolean(input?.accessoriesEnabled),
+    walletEnabled: input?.walletEnabled !== false,
+    duePaymentsEnabled: input?.duePaymentsEnabled !== false,
+    expensesEnabled: input?.expensesEnabled !== false,
+    promoCodesEnabled: input?.promoCodesEnabled !== false,
+    happyHoursEnabled: input?.happyHoursEnabled !== false,
+    subscriptionEnabled: input?.subscriptionEnabled !== false,
+    eventsEnabled: input?.eventsEnabled !== false,
+  }
+  const clamped = clampArenaSettingsToPackage(rawSettings, tenant.allowedModules)
+  const dailyBookingHours = clamped.dailyBookingHours
 
   for (const key of ORDERED_DAY_KEYS) {
     const day = dailyBookingHours[key]
@@ -76,15 +86,16 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
         shop_open_time: shopOpenTime,
         shop_close_time: shopCloseTime,
         daily_booking_hours: dailyBookingHours,
-        food_enabled: foodEnabled,
-        accessories_enabled: accessoriesEnabled,
-        wallet_enabled: walletEnabled,
-        due_payments_enabled: duePaymentsEnabled,
-        expenses_enabled: expensesEnabled,
-        promo_codes_enabled: promoCodesEnabled,
-        happy_hours_enabled: happyHoursEnabled,
-        subscription_enabled: subscriptionEnabled,
-        events_enabled: eventsEnabled,
+        reports_enabled: clamped.reportsEnabled,
+        food_enabled: clamped.foodEnabled,
+        accessories_enabled: clamped.accessoriesEnabled,
+        wallet_enabled: clamped.walletEnabled,
+        due_payments_enabled: clamped.duePaymentsEnabled,
+        expenses_enabled: clamped.expensesEnabled,
+        promo_codes_enabled: clamped.promoCodesEnabled,
+        happy_hours_enabled: clamped.happyHoursEnabled,
+        subscription_enabled: clamped.subscriptionEnabled,
+        events_enabled: clamped.eventsEnabled,
         updated_at: new Date().toISOString(),
         updated_by: actor.userId,
       },
@@ -119,22 +130,14 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
   revalidatePath('/admin/expenses/add')
   revalidatePath('/admin/reports')
 
+  const persistedSettings: ArenaSettings = {
+    ...clamped,
+    shopOpenTime,
+    shopCloseTime,
+  }
+
   return {
     success: true as const,
-    settings: {
-      bookingHoursRestricted,
-      shopOpenTime,
-      shopCloseTime,
-      dailyBookingHours,
-      foodEnabled,
-      accessoriesEnabled,
-      walletEnabled,
-      duePaymentsEnabled,
-      expensesEnabled,
-      promoCodesEnabled,
-      happyHoursEnabled,
-      subscriptionEnabled,
-      eventsEnabled,
-    } satisfies ArenaSettings,
+    settings: persistedSettings,
   }
 }

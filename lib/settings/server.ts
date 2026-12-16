@@ -2,7 +2,9 @@ import 'server-only'
 
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { CACHE_TAGS, createCachedQuery } from '@/lib/cache/tags'
+import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
 import {
+  clampArenaSettingsToPackage,
   DEFAULT_ARENA_SETTINGS,
   isValidClockTime,
   normalizeDailyBookingHours,
@@ -14,7 +16,7 @@ const fetchCachedArenaSettings = createCachedQuery(
     const { data, error } = await (supabaseAdmin as any)
       .from('arena_settings')
       .select(
-        'booking_hours_restricted, shop_open_time, shop_close_time, daily_booking_hours, food_enabled, accessories_enabled, wallet_enabled, due_payments_enabled, expenses_enabled, promo_codes_enabled, happy_hours_enabled, subscription_enabled, events_enabled'
+        'booking_hours_restricted, shop_open_time, shop_close_time, daily_booking_hours, reports_enabled, food_enabled, accessories_enabled, wallet_enabled, due_payments_enabled, expenses_enabled, promo_codes_enabled, happy_hours_enabled, subscription_enabled, events_enabled'
       )
       .maybeSingle()
 
@@ -41,6 +43,7 @@ const fetchCachedArenaSettings = createCachedQuery(
         shopOpenTime,
         shopCloseTime
       ),
+      reportsEnabled: data.reports_enabled !== false,
       foodEnabled: data.food_enabled !== false,
       accessoriesEnabled: data.accessories_enabled !== false,
       walletEnabled: data.wallet_enabled !== false,
@@ -57,9 +60,9 @@ const fetchCachedArenaSettings = createCachedQuery(
 )
 
 export async function getArenaSettings(): Promise<ArenaSettings> {
-  try {
-    return await fetchCachedArenaSettings()
-  } catch {
-    return DEFAULT_ARENA_SETTINGS
-  }
+  const [settings, tenant] = await Promise.all([
+    fetchCachedArenaSettings().catch(() => DEFAULT_ARENA_SETTINGS),
+    resolveCurrentTenantAccount().catch(() => null),
+  ])
+  return tenant ? clampArenaSettingsToPackage(settings, tenant.allowedModules) : settings
 }

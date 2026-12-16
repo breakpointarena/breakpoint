@@ -2,6 +2,12 @@ import { NextResponse } from 'next/server'
 import type { NextRequest } from 'next/server'
 import { createServerClient } from '@supabase/ssr'
 import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw'
+import {
+  ALL_PACKAGE_MODULES_ENABLED,
+  getModuleRequiredForAdminPath,
+  normalizePackageModules,
+  type PackageModules,
+} from '@/lib/tenant/packages'
 import { TENANT_DEV_COOKIE } from '@/lib/tenant/types'
 
 function normalizeHost(rawHost: string | null): string {
@@ -26,28 +32,39 @@ function extractSubdomainSlug(hostname: string): string | null {
 async function resolveAccountForMiddleware(
   request: NextRequest,
   overrideSlug?: string | null
-): Promise<{ id: string; tenant_id: string } | null> {
+): Promise<{ id: string; tenant_id: string; allowedModules: PackageModules } | null> {
   const host = normalizeHost(
     request.headers.get('x-forwarded-host') || request.headers.get('host')
   )
+  const ACCOUNT_COLS = 'id, tenant_id, tenants!inner(allowed_modules)'
+
+  const mapRow = (row: any) => {
+    if (!row) return null
+    const tenantRec = Array.isArray(row.tenants) ? row.tenants[0] : row.tenants
+    return {
+      id: row.id as string,
+      tenant_id: row.tenant_id as string,
+      allowedModules: normalizePackageModules(tenantRec?.allowed_modules, ALL_PACKAGE_MODULES_ENABLED),
+    }
+  }
 
   if (host && host !== 'localhost' && !host.endsWith('.vercel.app')) {
     const { data: byDomain } = await supabaseAdmin
       .from('accounts')
-      .select('id, tenant_id')
+      .select(ACCOUNT_COLS)
       .ilike('custom_domain', host)
       .maybeSingle()
-    if (byDomain) return byDomain
+    if (byDomain) return mapRow(byDomain)
   }
 
   const subSlug = extractSubdomainSlug(host)
   if (subSlug) {
     const { data: bySub } = await supabaseAdmin
       .from('accounts')
-      .select('id, tenant_id')
+      .select(ACCOUNT_COLS)
       .eq('slug', subSlug)
       .maybeSingle()
-    if (bySub) return bySub
+    if (bySub) return mapRow(bySub)
   }
 
   const slugFromCookie =
@@ -56,20 +73,20 @@ async function resolveAccountForMiddleware(
   if (slugFromCookie) {
     const { data: byCookie } = await supabaseAdmin
       .from('accounts')
-      .select('id, tenant_id')
+      .select(ACCOUNT_COLS)
       .eq('slug', slugFromCookie)
       .maybeSingle()
-    if (byCookie) return byCookie
+    if (byCookie) return mapRow(byCookie)
   }
 
   const { data: defaultAcc } = await supabaseAdmin
     .from('accounts')
-    .select('id, tenant_id')
+    .select(ACCOUNT_COLS)
     .eq('is_default', true)
     .order('created_at', { ascending: true })
     .limit(1)
     .maybeSingle()
-  return defaultAcc || null
+  return mapRow(defaultAcc)
 }
 
 export async function proxy(request: NextRequest) {
@@ -151,36 +168,39 @@ export async function proxy(request: NextRequest) {
       return NextResponse.redirect(loginUrl)
     }
 
-    if (!isSuperAdmin && user) {
-      const activeAccount = await resolveAccountForMiddleware(
-        request,
-        requestedTenantSlug && requestedTenantSlug !== 'default' ? requestedTenantSlug : null
-      )
+    const activeAccount = await resolveAccountForMiddleware(
+      request,
+      requestedTenantSlug && requestedTenantSlug !== 'default' ? requestedTenantSlug : null
+    )
 
-      if (activeAccount) {
-        const metaAccountId = user.app_metadata?.account_id
-        const metaTenantId = user.app_metadata?.tenant_id
-        let allowed =
-          metaAccountId === activeAccount.id ||
-          (role === 'admin' && !metaAccountId && metaTenantId === activeAccount.tenant_id)
+    if (!isSuperAdmin && user && activeAccount) {
+      const metaAccountId = user.app_metadata?.account_id
+      const metaTenantId = user.app_metadata?.tenant_id
+      let allowed =
+        metaAccountId === activeAccount.id ||
+        (role === 'admin' && !metaAccountId && metaTenantId === activeAccount.tenant_id)
 
-        if (!allowed) {
-          const { data: membership } = await supabaseAdmin
-            .from('account_memberships')
-            .select('id')
-            .eq('user_id', user.id)
-            .eq('account_id', activeAccount.id)
-            .maybeSingle()
-          allowed = Boolean(membership)
-        }
-
-        if (!allowed) {
-          const loginUrl = new URL('/admin/login', request.url)
-          loginUrl.searchParams.set('redirectTo', pathname)
-          loginUrl.searchParams.set('error', 'wrong-tenant')
-          return NextResponse.redirect(loginUrl)
-        }
+      if (!allowed) {
+        const { data: membership } = await supabaseAdmin
+          .from('account_memberships')
+          .select('id')
+          .eq('user_id', user.id)
+          .eq('account_id', activeAccount.id)
+          .maybeSingle()
+        allowed = Boolean(membership)
       }
+
+      if (!allowed) {
+        const loginUrl = new URL('/admin/login', request.url)
+        loginUrl.searchParams.set('redirectTo', pathname)
+        loginUrl.searchParams.set('error', 'wrong-tenant')
+        return NextResponse.redirect(loginUrl)
+      }
+    }
+
+    const requiredModule = getModuleRequiredForAdminPath(pathname)
+    if (requiredModule && activeAccount && !activeAccount.allowedModules[requiredModule]) {
+      return NextResponse.redirect(new URL('/admin/dashboard', request.url))
     }
   }
 

@@ -5,6 +5,13 @@ import { cookies, headers } from 'next/headers'
 import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw'
 import { isRazorpayConfigured } from '@/lib/razorpay/client'
 import {
+  ALL_PACKAGE_MODULES_ENABLED,
+  normalizePackageModules,
+  normalizePackageTier,
+  type PackageModules,
+  type PackageTier,
+} from './packages'
+import {
   TENANT_DEV_COOKIE,
   type AccountStatus,
   type ResolvedTenantContext,
@@ -24,6 +31,8 @@ interface TenantRow {
   support_name: string
   support_phone: string
   support_email: string
+  package_tier?: PackageTier | null
+  allowed_modules?: Partial<PackageModules> | null
 }
 
 interface AccountRow {
@@ -133,13 +142,15 @@ function mapAccountToContext(account: AccountRow): ResolvedTenantContext {
     supportName: tenant.support_name || 'Platform Admin',
     supportPhone: tenant.support_phone || '',
     supportEmail: tenant.support_email || '',
+    packageTier: normalizePackageTier(tenant.package_tier),
+    allowedModules: normalizePackageModules(tenant.allowed_modules, ALL_PACKAGE_MODULES_ENABLED),
   }
 }
 
 const ACCOUNT_SELECT = `
   id, tenant_id, slug, custom_domain, name, short_name, tagline, logo_url, favicon_url,
   timezone, status, online_payments_enabled, razorpay_key_id, is_default,
-  tenants!inner(id, slug, name, short_name, tagline, logo_url, favicon_url, status, trial_ends_at, support_name, support_phone, support_email)
+  tenants!inner(id, slug, name, short_name, tagline, logo_url, favicon_url, status, trial_ends_at, support_name, support_phone, support_email, package_tier, allowed_modules)
 `
 
 export async function getAccountById(accountId: string): Promise<ResolvedTenantContext | null> {

@@ -15,7 +15,7 @@ import { signOutAdmin } from "@/lib/auth/admin-signout";
 import { supabase } from "@/lib/supabase/client";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
 import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
-import { DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
+import { clampArenaSettingsToPackage, DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
 import { useBrand } from "@/components/shared/BrandProvider";
 import { ShieldCheck } from "lucide-react";
 
@@ -67,22 +67,26 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
     return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
   }, []);
 
-  // Filter nav items based on role and feature flags
+  // Filter nav items based on role, package entitlements, and branch feature flags
+  const effectiveSettings = clampArenaSettingsToPackage(arenaSettings, brand.allowedModules);
   const filteredNavItems = navItems.filter(item => {
-    if (item.href === "/admin/reports" || item.href === "/admin/settings") {
+    if (item.href === "/admin/settings") {
       return userRole === "admin" || userRole === "super_admin";
     }
-    if (item.href === "/admin/expenses/add") {
-      return (userRole === "staff" || userRole === "admin" || userRole === "super_admin") && arenaSettings.expensesEnabled;
+    if (item.href === "/admin/reports") {
+      return (userRole === "admin" || userRole === "super_admin") && effectiveSettings.reportsEnabled;
     }
-    if (item.href === "/admin/food") return arenaSettings.foodEnabled;
-    if (item.href === "/admin/snooker-shop") return arenaSettings.accessoriesEnabled;
-    if (item.href === "/admin/wallet-credits") return arenaSettings.walletEnabled;
-    if (item.href === "/admin/due-payments") return arenaSettings.duePaymentsEnabled;
-    if (item.href === "/admin/promo-code") return arenaSettings.promoCodesEnabled;
-    if (item.href === "/admin/happy-hours") return arenaSettings.happyHoursEnabled;
-    if (item.href === "/admin/subscription") return arenaSettings.subscriptionEnabled;
-    if (item.href === "/admin/events") return arenaSettings.eventsEnabled;
+    if (item.href === "/admin/expenses/add") {
+      return (userRole === "staff" || userRole === "admin" || userRole === "super_admin") && effectiveSettings.expensesEnabled;
+    }
+    if (item.href === "/admin/food") return effectiveSettings.foodEnabled;
+    if (item.href === "/admin/snooker-shop") return effectiveSettings.accessoriesEnabled;
+    if (item.href === "/admin/wallet-credits") return effectiveSettings.walletEnabled;
+    if (item.href === "/admin/due-payments") return effectiveSettings.duePaymentsEnabled;
+    if (item.href === "/admin/promo-code") return effectiveSettings.promoCodesEnabled;
+    if (item.href === "/admin/happy-hours") return effectiveSettings.happyHoursEnabled;
+    if (item.href === "/admin/subscription") return effectiveSettings.subscriptionEnabled;
+    if (item.href === "/admin/events") return effectiveSettings.eventsEnabled;
     return true;
   });
 

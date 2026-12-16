@@ -23,6 +23,7 @@ import {
 import { getArenaSettingsAction, updateArenaSettingsAction } from "./actions";
 import {
   ArrowLeft,
+  BarChart3,
   ChevronRight,
   Clock,
   CopyCheck,
@@ -42,6 +43,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useBrand } from "@/components/shared/BrandProvider";
 
 const HALF_HOUR_OPTIONS = Array.from({ length: 48 }, (_, index) => {
   const totalMinutes = index * 30;
@@ -55,6 +57,7 @@ const HALF_HOUR_OPTIONS = Array.from({ length: 48 }, (_, index) => {
 });
 
 type ToggleKey =
+  | "reportsEnabled"
   | "foodEnabled"
   | "accessoriesEnabled"
   | "walletEnabled"
@@ -110,6 +113,16 @@ const SETTINGS_SECTIONS: Array<{
     title: "Store & Revenue Modules",
     subtitle: "Enable or disable menus, accessory sales, financial tracking, and billing controls",
     items: [
+      {
+        kind: "toggle",
+        key: "reportsEnabled",
+        id: "reports-enabled",
+        title: "Reports & Analytics",
+        description: "Controls revenue breakdowns, station reports, and monthly analytics for admins",
+        icon: BarChart3,
+        iconColor: "text-cyan-400",
+        keywords: "reports analytics revenue profit summary",
+      },
       {
         kind: "toggle",
         key: "foodEnabled",
@@ -212,6 +225,7 @@ const SETTINGS_SECTIONS: Array<{
 
 export default function AdminSettingsPage() {
   const router = useRouter();
+  const brand = useBrand();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [canEdit, setCanEdit] = useState<boolean | null>(null);
@@ -257,18 +271,22 @@ export default function AdminSettingsPage() {
 
   const filteredSections = useMemo(() => {
     const query = searchQuery.trim().toLowerCase();
-    if (!query) return SETTINGS_SECTIONS;
     return SETTINGS_SECTIONS.map((section) => ({
       ...section,
-      items: section.items.filter(
-        (item) =>
+      items: section.items.filter((item) => {
+        if (item.kind === "toggle" && !brand.allowedModules[item.key]) {
+          return false;
+        }
+        if (!query) return true;
+        return (
           item.title.toLowerCase().includes(query) ||
           item.description.toLowerCase().includes(query) ||
           item.keywords.includes(query) ||
           section.title.toLowerCase().includes(query)
-      ),
+        );
+      }),
     })).filter((section) => section.items.length > 0);
-  }, [searchQuery]);
+  }, [searchQuery, brand.allowedModules]);
 
   const updateDaySchedule = (key: DayOfWeekKey, patch: Partial<DayBookingSchedule>) => {
     setSettings((prev) => ({
