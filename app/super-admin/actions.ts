@@ -45,6 +45,16 @@ export interface SuperAdminBranchItem {
   created_at: string
 }
 
+export interface SuperAdminTenantUserItem {
+  id: string
+  email: string
+  name: string
+  role: 'admin' | 'staff'
+  accountIds: string[]
+  isAllBranches: boolean
+  createdAt: string
+}
+
 export interface SuperAdminTenantItem {
   id: string
   slug: string
@@ -61,6 +71,7 @@ export interface SuperAdminTenantItem {
   allowed_modules: PackageModules
   created_at: string
   accounts: SuperAdminBranchItem[]
+  users: SuperAdminTenantUserItem[]
 }
 
 function arenaSettingsModuleColumns(modules: PackageModules): Record<string, boolean> {
@@ -206,21 +217,83 @@ export async function updateTenantLogoAction(input: {
 export async function getSuperAdminOverviewAction() {
   await requireSuperAdmin()
 
-  const { data: tenants, error } = await supabaseAdmin
-    .from('tenants')
-    .select(
-      'id, slug, name, short_name, tagline, logo_url, status, trial_ends_at, support_name, support_phone, support_email, package_tier, allowed_modules, created_at, accounts(id, tenant_id, slug, custom_domain, name, short_name, tagline, logo_url, status, online_payments_enabled, is_default, created_at)'
-    )
-    .order('created_at', { ascending: true })
+  const [{ data: tenants, error }, { data: memberships }, { data: authList }] = await Promise.all([
+    supabaseAdmin
+      .from('tenants')
+      .select(
+        'id, slug, name, short_name, tagline, logo_url, status, trial_ends_at, support_name, support_phone, support_email, package_tier, allowed_modules, created_at, accounts(id, tenant_id, slug, custom_domain, name, short_name, tagline, logo_url, status, online_payments_enabled, is_default, created_at)'
+      )
+      .order('created_at', { ascending: true }),
+    supabaseAdmin.from('account_memberships').select('user_id, tenant_id, account_id, role'),
+    supabaseAdmin.auth.admin.listUsers({ perPage: 1000 }),
+  ])
 
   if (error) {
     return { success: false as const, error: error.message }
+  }
+
+  const membershipsByTenantAndUser = new Map<string, Map<string, Set<string>>>()
+  for (const row of memberships || []) {
+    if (!row.tenant_id || !row.user_id || !row.account_id) continue
+    let userMap = membershipsByTenantAndUser.get(row.tenant_id)
+    if (!userMap) {
+      userMap = new Map()
+      membershipsByTenantAndUser.set(row.tenant_id, userMap)
+    }
+    let accSet = userMap.get(row.user_id)
+    if (!accSet) {
+      accSet = new Set()
+      userMap.set(row.user_id, accSet)
+    }
+    accSet.add(row.account_id)
+  }
+
+  const usersByTenant = new Map<string, SuperAdminTenantUserItem[]>()
+  for (const user of authList?.users || []) {
+    const role = user.app_metadata?.role
+    if (role !== 'admin' && role !== 'staff') continue
+    const metaTenantId = user.app_metadata?.tenant_id as string | undefined
+    const metaAccountId = user.app_metadata?.account_id as string | undefined
+    const displayName =
+      String(user.user_metadata?.name || '').trim() ||
+      user.email?.split('@')[0] ||
+      'Staff User'
+
+    const matchedTenants = new Set<string>()
+    if (metaTenantId) matchedTenants.add(metaTenantId)
+    for (const [tId, uMap] of membershipsByTenantAndUser.entries()) {
+      if (uMap.has(user.id)) matchedTenants.add(tId)
+    }
+
+    for (const tId of matchedTenants) {
+      const membershipSet = membershipsByTenantAndUser.get(tId)?.get(user.id)
+      const accountIds = Array.from(
+        new Set([
+          ...(membershipSet ? Array.from(membershipSet) : []),
+          ...(metaTenantId === tId && metaAccountId ? [metaAccountId] : []),
+        ])
+      )
+      const list = usersByTenant.get(tId) || []
+      list.push({
+        id: user.id,
+        email: user.email || '',
+        name: displayName,
+        role,
+        accountIds,
+        isAllBranches: metaTenantId === tId && !metaAccountId,
+        createdAt: user.created_at || '',
+      })
+      usersByTenant.set(tId, list)
+    }
   }
 
   const normalized = ((tenants || []) as any[]).map((tenant) => ({
     ...tenant,
     package_tier: normalizePackageTier(tenant.package_tier),
     allowed_modules: normalizePackageModules(tenant.allowed_modules, ALL_PACKAGE_MODULES_ENABLED),
+    users: (usersByTenant.get(tenant.id) || []).sort((a, b) =>
+      a.role === b.role ? a.email.localeCompare(b.email) : a.role === 'admin' ? -1 : 1
+    ),
   })) as SuperAdminTenantItem[]
 
   return {
@@ -348,10 +421,11 @@ export async function createTenantWithBranchAction(input: {
     appMeta.account_id = account.id
   }
 
-  const userResult = await createOrAttachBranchAdminUser({
+  const userResult = await createOrAttachTenantUser({
     email: adminEmail,
     password: adminPassword,
     displayName: `${name} Admin`,
+    role: 'admin',
     appMeta,
     tenantId: tenant.id,
   })
@@ -377,13 +451,15 @@ export async function createTenantWithBranchAction(input: {
   return { success: true as const, tenantId: tenant.id, accountId: account.id }
 }
 
-async function createOrAttachBranchAdminUser(params: {
+async function createOrAttachTenantUser(params: {
   email: string
   password: string
   displayName: string
+  role?: 'admin' | 'staff'
   appMeta: Record<string, unknown>
   tenantId: string
 }): Promise<{ success: true; userId: string } | { success: false; error: string }> {
+  const userRole = params.role || 'admin'
   const { data: listData } = await supabaseAdmin.auth.admin.listUsers({ perPage: 1000 })
   const existing = listData?.users?.find(
     (u) => u.email?.toLowerCase() === params.email.toLowerCase()
@@ -415,7 +491,7 @@ async function createOrAttachBranchAdminUser(params: {
       password: params.password,
       email_confirm: true,
       app_metadata: params.appMeta,
-      user_metadata: { role: 'admin', name: params.displayName },
+      user_metadata: { role: userRole, name: params.displayName },
     })
     if (updErr) return { success: false, error: updErr.message }
     return { success: true, userId: existing.id }
@@ -426,11 +502,11 @@ async function createOrAttachBranchAdminUser(params: {
     password: params.password,
     email_confirm: true,
     app_metadata: params.appMeta,
-    user_metadata: { role: 'admin', name: params.displayName },
+    user_metadata: { role: userRole, name: params.displayName },
   })
 
   if (userErr || !createdUser.user) {
-    return { success: false, error: userErr?.message || 'Could not create admin user.' }
+    return { success: false, error: userErr?.message || 'Could not create user login.' }
   }
   return { success: true, userId: createdUser.user.id }
 }
@@ -493,10 +569,11 @@ export async function addBranchAccountAction(input: {
 
   if (input.adminEmail?.trim() && input.adminPassword?.trim()) {
     const email = input.adminEmail.trim().toLowerCase()
-    const userResult = await createOrAttachBranchAdminUser({
+    const userResult = await createOrAttachTenantUser({
       email,
       password: input.adminPassword.trim(),
       displayName: `${branchName} Admin`,
+      role: 'admin',
       appMeta: {
         role: 'admin',
         tenant_id: input.tenantId,
@@ -522,6 +599,131 @@ export async function addBranchAccountAction(input: {
 
   revalidatePath('/super-admin')
   return { success: true as const, accountId: account.id }
+}
+
+export async function createTenantUserAction(input: {
+  tenantId: string
+  accountId: string // branch UUID or 'all'
+  role: 'staff' | 'admin'
+  name: string
+  email: string
+  password: string
+}) {
+  await requireSuperAdmin()
+
+  const email = input.email.trim().toLowerCase()
+  const password = input.password.trim()
+  const displayName = input.name.trim() || email.split('@')[0] || 'Staff'
+  const role: 'admin' | 'staff' = input.role === 'admin' ? 'admin' : 'staff'
+
+  if (!input.tenantId || !email || password.length < 6) {
+    return {
+      success: false as const,
+      error: 'Valid email and password (min 6 characters) are required.',
+    }
+  }
+
+  const { data: branches, error: branchErr } = await supabaseAdmin
+    .from('accounts')
+    .select('id')
+    .eq('tenant_id', input.tenantId)
+    .order('created_at', { ascending: true })
+
+  if (branchErr || !branches?.length) {
+    return { success: false as const, error: 'Tenant has no active branch accounts.' }
+  }
+
+  const assignAllBranches = input.accountId === 'all'
+  const targetBranches = assignAllBranches
+    ? branches
+    : branches.filter((b: { id: string }) => b.id === input.accountId)
+
+  if (targetBranches.length === 0) {
+    return { success: false as const, error: 'Selected branch does not belong to this tenant.' }
+  }
+
+  const appMeta: Record<string, unknown> = {
+    role,
+    tenant_id: input.tenantId,
+  }
+  if (!assignAllBranches) {
+    appMeta.account_id = targetBranches[0].id
+  }
+
+  const userResult = await createOrAttachTenantUser({
+    email,
+    password,
+    displayName,
+    role,
+    appMeta,
+    tenantId: input.tenantId,
+  })
+
+  if (!userResult.success) {
+    return { success: false as const, error: userResult.error }
+  }
+
+  // Replace previous memberships for this tenant in case branch scope changed.
+  await supabaseAdmin
+    .from('account_memberships')
+    .delete()
+    .eq('user_id', userResult.userId)
+    .eq('tenant_id', input.tenantId)
+
+  const membershipRows = targetBranches.map((branch: { id: string }) => ({
+    user_id: userResult.userId,
+    tenant_id: input.tenantId,
+    account_id: branch.id,
+    role,
+  }))
+
+  const { error: memberErr } = await supabaseAdmin
+    .from('account_memberships')
+    .upsert(membershipRows, { onConflict: 'user_id,account_id' })
+
+  if (memberErr) {
+    return { success: false as const, error: memberErr.message }
+  }
+
+  revalidatePath('/super-admin')
+  return { success: true as const, userId: userResult.userId }
+}
+
+export async function deleteTenantUserAction(input: {
+  tenantId: string
+  userId: string
+}) {
+  await requireSuperAdmin()
+
+  if (!input.tenantId || !input.userId) {
+    return { success: false as const, error: 'Missing tenant or user ID.' }
+  }
+
+  const { data: target, error: userErr } = await supabaseAdmin.auth.admin.getUserById(input.userId)
+  if (userErr || !target?.user) {
+    return { success: false as const, error: 'User not found.' }
+  }
+  if (target.user.app_metadata?.role === 'super_admin') {
+    return { success: false as const, error: 'Super Admin login cannot be deleted here.' }
+  }
+
+  await supabaseAdmin
+    .from('account_memberships')
+    .delete()
+    .eq('user_id', input.userId)
+    .eq('tenant_id', input.tenantId)
+
+  const { count: remaining } = await supabaseAdmin
+    .from('account_memberships')
+    .select('id', { count: 'exact', head: true })
+    .eq('user_id', input.userId)
+
+  if ((remaining ?? 0) === 0) {
+    await supabaseAdmin.auth.admin.deleteUser(input.userId)
+  }
+
+  revalidatePath('/super-admin')
+  return { success: true as const }
 }
 
 export async function updateTenantStatusAction(input: {

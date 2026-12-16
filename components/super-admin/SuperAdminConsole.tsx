@@ -16,6 +16,8 @@ import {
   SlidersHorizontal,
   Trash2,
   Upload,
+  UserPlus,
+  Users,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -23,9 +25,11 @@ import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
   addBranchAccountAction,
+  createTenantUserAction,
   createTenantWithBranchAction,
   deleteBranchAccountAction,
   deleteTenantAction,
+  deleteTenantUserAction,
   switchActiveBranchAction,
   updateBranchAccountAction,
   updateTenantLogoAction,
@@ -190,6 +194,36 @@ export function SuperAdminConsole({
       },
     }))
     setPackageOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))
+  }
+
+  // Team logins (staff/admin) drawer per tenant
+  const [usersOpenTenantId, setUsersOpenTenantId] = useState<string | null>(null)
+  const [userDrafts, setUserDrafts] = useState<
+    Record<
+      string,
+      {
+        name: string
+        email: string
+        password: string
+        role: 'staff' | 'admin'
+        accountId: string
+      }
+    >
+  >({})
+
+  function toggleTenantUsers(tenant: SuperAdminTenantItem) {
+    const defaultBranchId = tenant.accounts[0]?.id || 'all'
+    setUserDrafts((prev) => ({
+      ...prev,
+      [tenant.id]: prev[tenant.id] || {
+        name: '',
+        email: '',
+        password: '',
+        role: 'staff',
+        accountId: tenant.accounts.length > 1 ? 'all' : defaultBranchId,
+      },
+    }))
+    setUsersOpenTenantId((prev) => (prev === tenant.id ? null : tenant.id))
   }
 
   // Add Branch state
@@ -613,6 +647,13 @@ export function SuperAdminConsole({
                     </Button>
                     <Button
                       size="sm"
+                      variant="outline"
+                      onClick={() => toggleTenantUsers(tenant)}
+                    >
+                      <Users className="h-3.5 w-3.5 mr-1 text-sky-400" /> Logins ({tenant.users.length})
+                    </Button>
+                    <Button
+                      size="sm"
                       onClick={() =>
                         setBranchParentId((prev) => (prev === tenant.id ? null : tenant.id))
                       }
@@ -767,6 +808,214 @@ export function SuperAdminConsole({
                       }
                     />
                   </div>
+                  )
+                })()}
+
+                {usersOpenTenantId === tenant.id && (() => {
+                  const defaultBranchId = tenant.accounts[0]?.id || 'all'
+                  const userDraft = userDrafts[tenant.id] || {
+                    name: '',
+                    email: '',
+                    password: '',
+                    role: 'staff' as const,
+                    accountId: tenant.accounts.length > 1 ? 'all' : defaultBranchId,
+                  }
+                  const branchNameById = new Map(tenant.accounts.map((a) => [a.id, a.name]))
+                  return (
+                    <div className="space-y-4 rounded-xl border border-sky-500/25 bg-black/35 p-4">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <div className="text-sm font-bold text-white">
+                            Team Logins (Staff &amp; Admin) — {tenant.name}
+                          </div>
+                          <p className="text-xs text-zinc-400">
+                            Staff logins access bookings, check-ins, and active modules without Reports or Settings.
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setUsersOpenTenantId(null)}
+                        >
+                          Close
+                        </Button>
+                      </div>
+
+                      {tenant.users.length > 0 && (
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          {tenant.users.map((u) => {
+                            const scopeLabel = u.isAllBranches
+                              ? 'All Branches'
+                              : u.accountIds
+                                  .map((id) => branchNameById.get(id))
+                                  .filter(Boolean)
+                                  .join(', ') || 'Assigned Branch'
+                            return (
+                              <div
+                                key={u.id}
+                                className="flex items-center justify-between gap-3 rounded-lg border border-white/10 bg-black/40 px-3 py-2"
+                              >
+                                <div className="min-w-0">
+                                  <div className="flex items-center gap-2">
+                                    <span className="truncate text-xs font-bold text-white">{u.name}</span>
+                                    <span
+                                      className={`rounded px-1.5 py-0.5 text-[10px] font-bold uppercase ${
+                                        u.role === 'admin'
+                                          ? 'bg-amber-500/20 text-amber-300'
+                                          : 'bg-sky-500/20 text-sky-300'
+                                      }`}
+                                    >
+                                      {u.role}
+                                    </span>
+                                  </div>
+                                  <p className="truncate text-[11px] text-zinc-400">
+                                    {u.email} · {scopeLabel}
+                                  </p>
+                                </div>
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="ghost"
+                                  disabled={busyId === `del-user-${u.id}`}
+                                  className="h-7 px-2 text-red-400 hover:bg-red-500/10"
+                                  title="Remove login"
+                                  onClick={async () => {
+                                    if (!window.confirm(`Remove login "${u.email}" from ${tenant.name}?`)) return
+                                    setBusyId(`del-user-${u.id}`)
+                                    const res = await deleteTenantUserAction({
+                                      tenantId: tenant.id,
+                                      userId: u.id,
+                                    })
+                                    setBusyId(null)
+                                    if (res.success) {
+                                      toast.success(`Removed ${u.email}`)
+                                      router.refresh()
+                                    } else {
+                                      toast.error(res.error)
+                                    }
+                                  }}
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </Button>
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault()
+                          setBusyId(`add-user-${tenant.id}`)
+                          const res = await createTenantUserAction({
+                            tenantId: tenant.id,
+                            accountId: userDraft.accountId,
+                            role: userDraft.role,
+                            name: userDraft.name,
+                            email: userDraft.email,
+                            password: userDraft.password,
+                          })
+                          setBusyId(null)
+                          if (!res.success) {
+                            toast.error('Failed to create login', { description: res.error })
+                            return
+                          }
+                          toast.success(`Created ${userDraft.role} login ${userDraft.email}`)
+                          setUserDrafts((prev) => ({
+                            ...prev,
+                            [tenant.id]: {
+                              ...userDraft,
+                              name: '',
+                              email: '',
+                              password: '',
+                            },
+                          }))
+                          router.refresh()
+                        }}
+                        className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-6 pt-2 border-t border-white/10"
+                      >
+                        <Input
+                          placeholder="Staff Name"
+                          value={userDraft.name}
+                          onChange={(e) =>
+                            setUserDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...userDraft, name: e.target.value },
+                            }))
+                          }
+                        />
+                        <Input
+                          type="email"
+                          placeholder="Email *"
+                          value={userDraft.email}
+                          onChange={(e) =>
+                            setUserDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...userDraft, email: e.target.value },
+                            }))
+                          }
+                          required
+                        />
+                        <Input
+                          type="password"
+                          placeholder="Password (min 6) *"
+                          value={userDraft.password}
+                          onChange={(e) =>
+                            setUserDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...userDraft, password: e.target.value },
+                            }))
+                          }
+                          required
+                        />
+                        <select
+                          aria-label="Login Role"
+                          value={userDraft.role}
+                          onChange={(e) =>
+                            setUserDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: {
+                                ...userDraft,
+                                role: e.target.value === 'admin' ? 'admin' : 'staff',
+                              },
+                            }))
+                          }
+                          className="h-9 rounded-md border border-white/15 bg-black/50 px-2.5 text-xs font-medium text-white"
+                        >
+                          <option value="staff">Role: Staff</option>
+                          <option value="admin">Role: Admin</option>
+                        </select>
+                        <select
+                          aria-label="Branch Access"
+                          value={userDraft.accountId}
+                          onChange={(e) =>
+                            setUserDrafts((prev) => ({
+                              ...prev,
+                              [tenant.id]: { ...userDraft, accountId: e.target.value },
+                            }))
+                          }
+                          className="h-9 rounded-md border border-white/15 bg-black/50 px-2.5 text-xs font-medium text-white"
+                        >
+                          {tenant.accounts.length > 1 && (
+                            <option value="all">All Branches</option>
+                          )}
+                          {tenant.accounts.map((acc) => (
+                            <option key={acc.id} value={acc.id}>
+                              {acc.name}
+                            </option>
+                          ))}
+                        </select>
+                        <Button
+                          type="submit"
+                          disabled={busyId === `add-user-${tenant.id}`}
+                          className="bg-sky-500 text-black font-bold hover:bg-sky-400"
+                        >
+                          <UserPlus className="h-3.5 w-3.5 mr-1.5" />
+                          {busyId === `add-user-${tenant.id}` ? 'Creating...' : 'Add Login'}
+                        </Button>
+                      </form>
+                    </div>
                   )
                 })()}
 
