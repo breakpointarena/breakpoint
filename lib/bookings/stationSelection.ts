@@ -1,13 +1,11 @@
 /**
- * Device types where admin staff pick an individual station (Table 1/2 or
- * PlayStation 1/2) rather than letting the allocator pick any free unit.
+ * Every configured device type supports picking an individual physical
+ * station/table card on the admin booking space and check-in picker.
  */
-export const INDIVIDUAL_STATION_TYPES = new Set(['medium_snooker', 'ps5'])
-
 export function requiresIndividualStationSelection(
   deviceTypeName: string | null | undefined
 ): boolean {
-  return INDIVIDUAL_STATION_TYPES.has(String(deviceTypeName || ''))
+  return Boolean(String(deviceTypeName || '').trim())
 }
 
 /** Full card heading on the admin booking space. */

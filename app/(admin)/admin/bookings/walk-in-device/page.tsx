@@ -1293,7 +1293,7 @@ export default function WalkInBookingPage() {
                                               {(() => {
                                                 const stationLabel = stationDisplayLabel(deviceType.name, deviceType.display_name, station.station_number);
                                                 const numberedStation = stationLabel.match(/^(.*?\s)(\d+)$/);
-                                                return (deviceType.name === "ps5" || deviceType.name === "medium_snooker") && numberedStation ? (
+                                                return numberedStation ? (
                                                   <>
                                                     {numberedStation[1]}
                                                     <span className="rounded bg-white/10 px-1.5 py-0.5 text-xs font-bold leading-none text-white">
