@@ -1,10 +1,22 @@
 'use server'
 
+import { createHash } from 'node:crypto'
 import { cookies } from 'next/headers'
 import { revalidatePath } from 'next/cache'
 import { requireSuperAdmin } from '@/lib/auth/require-admin'
 import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw'
 import { TENANT_DEV_COOKIE, type AccountStatus, type TenantStatus } from '@/lib/tenant/types'
+
+const TENANT_LOGO_BUCKET = 'tenant-logos'
+const MAX_LOGO_BYTES = 2 * 1024 * 1024
+const LOGO_EXTENSION_BY_TYPE: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+  'image/avif': 'avif',
+  'image/svg+xml': 'svg',
+}
 
 export interface SuperAdminBranchItem {
   id: string
@@ -53,6 +65,120 @@ function sanitizeDomain(raw: string | null | undefined): string | null {
     .replace(/\/.*$/, '')
     .replace(/:\d+$/, '')
   return clean || null
+}
+
+export async function uploadTenantLogoAction(formData: FormData) {
+  await requireSuperAdmin()
+
+  const file = formData.get('file')
+  if (!(file instanceof File)) {
+    return { success: false as const, error: 'Please select an image file to upload.' }
+  }
+  if (file.size <= 0) {
+    return { success: false as const, error: 'Selected image file is empty.' }
+  }
+  if (file.size > MAX_LOGO_BYTES) {
+    return { success: false as const, error: 'Logo image must be 2 MB or smaller.' }
+  }
+
+  const ext = LOGO_EXTENSION_BY_TYPE[file.type]
+  if (!ext) {
+    return {
+      success: false as const,
+      error: 'Unsupported format. Please upload PNG, JPG, WebP, GIF, AVIF, or SVG.',
+    }
+  }
+
+  const bytes = Buffer.from(await file.arrayBuffer())
+  const hash = createHash('sha256').update(bytes).digest('hex')
+  const path = `${hash}.${ext}`
+
+  const { data: existingBucket } = await supabaseAdmin.storage.getBucket(TENANT_LOGO_BUCKET)
+  if (!existingBucket) {
+    const { error: bucketErr } = await supabaseAdmin.storage.createBucket(TENANT_LOGO_BUCKET, {
+      public: true,
+      fileSizeLimit: MAX_LOGO_BYTES,
+      allowedMimeTypes: Object.keys(LOGO_EXTENSION_BY_TYPE),
+    })
+    if (bucketErr && !/already exists|duplicate/i.test(bucketErr.message)) {
+      return { success: false as const, error: bucketErr.message }
+    }
+  }
+
+  const { error: uploadErr } = await supabaseAdmin.storage
+    .from(TENANT_LOGO_BUCKET)
+    .upload(path, bytes, {
+      contentType: file.type,
+      upsert: false,
+    })
+
+  const isDuplicate =
+    uploadErr &&
+    ((uploadErr as { statusCode?: string }).statusCode === '409' ||
+      /already exists|duplicate/i.test(uploadErr.message))
+
+  if (uploadErr && !isDuplicate) {
+    return { success: false as const, error: uploadErr.message }
+  }
+
+  const { data: urlData } = supabaseAdmin.storage.from(TENANT_LOGO_BUCKET).getPublicUrl(path)
+  return { success: true as const, url: urlData.publicUrl }
+}
+
+export async function updateTenantLogoAction(input: {
+  tenantId: string
+  logoUrl: string
+}) {
+  await requireSuperAdmin()
+  const cleanUrl = input.logoUrl.trim()
+  if (!cleanUrl) {
+    return { success: false as const, error: 'Logo URL is required.' }
+  }
+
+  const { data: current, error: fetchErr } = await supabaseAdmin
+    .from('tenants')
+    .select('id, logo_url')
+    .eq('id', input.tenantId)
+    .single()
+
+  if (fetchErr || !current) {
+    return { success: false as const, error: 'Tenant not found.' }
+  }
+
+  const nowIso = new Date().toISOString()
+  const { error: updateErr } = await supabaseAdmin
+    .from('tenants')
+    .update({
+      logo_url: cleanUrl,
+      favicon_url: cleanUrl === '/bp_logo.png' ? null : cleanUrl,
+      updated_at: nowIso,
+    })
+    .eq('id', input.tenantId)
+
+  if (updateErr) {
+    return { success: false as const, error: updateErr.message }
+  }
+
+  const branchUpdates = {
+    logo_url: cleanUrl,
+    favicon_url: cleanUrl === '/bp_logo.png' ? null : cleanUrl,
+    updated_at: nowIso,
+  }
+  await supabaseAdmin
+    .from('accounts')
+    .update(branchUpdates)
+    .eq('tenant_id', input.tenantId)
+    .is('logo_url', null)
+  if (current.logo_url) {
+    await supabaseAdmin
+      .from('accounts')
+      .update(branchUpdates)
+      .eq('tenant_id', input.tenantId)
+      .eq('logo_url', current.logo_url)
+  }
+
+  revalidatePath('/super-admin')
+  return { success: true as const }
 }
 
 export async function getSuperAdminOverviewAction() {

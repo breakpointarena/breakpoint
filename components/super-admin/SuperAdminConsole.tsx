@@ -1,6 +1,6 @@
 'use client'
 
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { toast } from 'sonner'
 import {
@@ -14,6 +14,7 @@ import {
   Plus,
   ShieldCheck,
   Trash2,
+  Upload,
 } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Card } from '@/components/ui/card'
@@ -26,7 +27,9 @@ import {
   deleteTenantAction,
   switchActiveBranchAction,
   updateBranchAccountAction,
+  updateTenantLogoAction,
   updateTenantStatusAction,
+  uploadTenantLogoAction,
   type SuperAdminTenantItem,
 } from '@/app/super-admin/actions'
 
@@ -40,6 +43,24 @@ export function SuperAdminConsole({
   const [branchParentId, setBranchParentId] = useState<string | null>(null)
   const [busyId, setBusyId] = useState<string | null>(null)
   const [domainDrafts, setDomainDrafts] = useState<Record<string, string>>({})
+  const createLogoInputRef = useRef<HTMLInputElement | null>(null)
+  const tenantLogoInputRef = useRef<HTMLInputElement | null>(null)
+  const [editingLogoTenantId, setEditingLogoTenantId] = useState<string | null>(null)
+
+  async function uploadLogoFile(file: File): Promise<string | null> {
+    if (file.size > 2 * 1024 * 1024) {
+      toast.error('Logo must be 2 MB or smaller')
+      return null
+    }
+    const formData = new FormData()
+    formData.append('file', file)
+    const res = await uploadTenantLogoAction(formData)
+    if (!res.success) {
+      toast.error('Logo upload failed', { description: res.error })
+      return null
+    }
+    return res.url
+  }
 
   // Create Tenant state
   const [name, setName] = useState('')
@@ -94,6 +115,7 @@ export function SuperAdminConsole({
     setName('')
     setSlug('')
     setCustomDomain('')
+    setLogoUrl('/bp_logo.png')
     setAdminEmail('')
     setAdminPassword('')
     router.refresh()
@@ -226,8 +248,47 @@ export function SuperAdminConsole({
                 />
               </div>
               <div className="space-y-1.5">
-                <Label>Logo URL</Label>
-                <Input value={logoUrl} onChange={(e) => setLogoUrl(e.target.value)} placeholder="/2kclub-logo.png" />
+                <Label>Club Logo (Upload or URL)</Label>
+                <div className="flex items-center gap-2">
+                  <img
+                    src={logoUrl || '/bp_logo.png'}
+                    alt="Logo preview"
+                    className="h-9 w-9 shrink-0 rounded-lg object-contain bg-black/50 p-1 border border-white/10"
+                  />
+                  <Input
+                    value={logoUrl}
+                    onChange={(e) => setLogoUrl(e.target.value)}
+                    placeholder="Upload or paste URL"
+                  />
+                  <input
+                    ref={createLogoInputRef}
+                    type="file"
+                    accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml"
+                    className="hidden"
+                    onChange={async (e) => {
+                      const file = e.target.files?.[0]
+                      e.target.value = ''
+                      if (!file) return
+                      setBusyId('upload-create-logo')
+                      const url = await uploadLogoFile(file)
+                      setBusyId(null)
+                      if (url) {
+                        setLogoUrl(url)
+                        toast.success('Logo uploaded')
+                      }
+                    }}
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={busyId === 'upload-create-logo'}
+                    onClick={() => createLogoInputRef.current?.click()}
+                    className="shrink-0"
+                  >
+                    <Upload className="h-3.5 w-3.5 mr-1.5" />
+                    {busyId === 'upload-create-logo' ? 'Uploading...' : 'Upload'}
+                  </Button>
+                </div>
               </div>
               <div className="space-y-1.5">
                 <Label>Tagline</Label>
@@ -291,6 +352,32 @@ export function SuperAdminConsole({
           </Card>
         )}
 
+        <input
+          ref={tenantLogoInputRef}
+          type="file"
+          accept="image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml"
+          className="hidden"
+          onChange={async (e) => {
+            const file = e.target.files?.[0]
+            e.target.value = ''
+            const targetTenantId = editingLogoTenantId
+            setEditingLogoTenantId(null)
+            if (!file || !targetTenantId) return
+            setBusyId(`logo-${targetTenantId}`)
+            const url = await uploadLogoFile(file)
+            if (url) {
+              const res = await updateTenantLogoAction({ tenantId: targetTenantId, logoUrl: url })
+              if (res.success) {
+                toast.success('Tenant logo updated')
+                router.refresh()
+              } else {
+                toast.error('Failed to update logo', { description: res.error })
+              }
+            }
+            setBusyId(null)
+          }}
+        />
+
         <div className="space-y-4">
           {initialTenants.map((tenant) => {
             const daysLeft = Math.max(
@@ -301,11 +388,25 @@ export function SuperAdminConsole({
               <Card key={tenant.id} className="bg-[#111217] border-white/10 p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-4">
                   <div className="flex items-center gap-3">
-                    <img
-                      src={tenant.logo_url || '/bp_logo.png'}
-                      alt={tenant.name}
-                      className="h-11 w-11 rounded-xl object-contain bg-black/40 p-1.5 border border-white/10"
-                    />
+                    <button
+                      type="button"
+                      title="Click to upload new club logo"
+                      disabled={busyId === `logo-${tenant.id}`}
+                      onClick={() => {
+                        setEditingLogoTenantId(tenant.id)
+                        tenantLogoInputRef.current?.click()
+                      }}
+                      className="group relative h-11 w-11 shrink-0 rounded-xl overflow-hidden bg-black/40 border border-white/10 hover:border-amber-500/60 transition"
+                    >
+                      <img
+                        src={tenant.logo_url || '/bp_logo.png'}
+                        alt={tenant.name}
+                        className="h-full w-full object-contain p-1.5"
+                      />
+                      <span className="absolute inset-0 grid place-items-center bg-black/65 opacity-0 group-hover:opacity-100 transition-opacity">
+                        <Upload className="h-4 w-4 text-amber-400" />
+                      </span>
+                    </button>
                     <div>
                       <div className="flex items-center gap-2">
                         <Building2 className="h-4 w-4 text-amber-400" />
