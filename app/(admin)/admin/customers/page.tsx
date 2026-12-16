@@ -25,8 +25,8 @@ export default function AdminCustomersDashboard() {
       getArenaSettingsAction()
         .then((res) => {
           if (res.success) {
-            setWalletEnabled(res.settings.walletEnabled);
-            setSubscriptionEnabled(res.settings.subscriptionEnabled);
+            setWalletEnabled(res.effectiveSettings.walletEnabled);
+            setSubscriptionEnabled(res.effectiveSettings.subscriptionEnabled);
           }
         })
         .catch(() => {});

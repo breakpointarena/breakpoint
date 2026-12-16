@@ -1,7 +1,7 @@
 "use server";
 
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { requireAdmin, requireStaff } from "@/lib/auth/require-admin";
+import { requireAdmin, requireAdminOrStaffPermission, requireStaff } from "@/lib/auth/require-admin";
 import {
   isBillableBooking,
   outstandingAmount,
@@ -15,7 +15,7 @@ import { arenaDate } from "@/lib/utils/dates";
 import { randomUUID } from "node:crypto";
 import { CAPITAL_ASSET_CATEGORIES, OPERATING_EXPENSE_GROUPS } from "@/lib/expenses/categories";
 import type { ExpenseSubmissionInput } from "@/lib/expenses/types";
-import { getArenaSettings } from "@/lib/settings/server";
+import { getArenaSettingsForRole } from "@/lib/settings/server";
 
 /** The money columns, named as `revenueSplit` wants them. */
 function moneyOf(booking: any): BookingMoney {
@@ -38,7 +38,7 @@ export interface ReportFilters {
 
 // Food Reports
 export async function getFoodReports(filters?: ReportFilters) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     // Get all bookings with food items - only from PAID bookings or PARTIAL bookings where food is actually paid
@@ -243,7 +243,7 @@ export async function getFoodReports(filters?: ReportFilters) {
 
 // Device Reports
 export async function getDeviceReports(filters?: ReportFilters) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     // Fetch booking amounts and slots so this tab can use the same collected
@@ -500,7 +500,7 @@ export async function getDeviceReports(filters?: ReportFilters) {
 
 // Revenue Reports
 export async function getRevenueReports(filters?: ReportFilters) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     let query = supabaseAdmin
@@ -1003,7 +1003,7 @@ export async function getRevenueReports(filters?: ReportFilters) {
 
 /** Revenue by arena calendar month for a selected month range. */
 export async function getMonthlyRevenueReports(fromMonth?: string, toMonth?: string) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     const today = arenaDate(new Date());
@@ -1098,7 +1098,7 @@ export async function getMonthlyRevenueReports(fromMonth?: string, toMonth?: str
 
 // Accessories Reports
 export async function getAccessoriesReports(filters?: ReportFilters) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     const [directResult, bookingResult, catalogResult] = await Promise.all([
@@ -1577,7 +1577,7 @@ export async function getAccessoriesReports(filters?: ReportFilters) {
 
 // Dashboard Summary (Overview)
 export async function getDashboardSummary(filters?: ReportFilters) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     const [foodResult, accessoriesResult, deviceResult, revenueResult] = await Promise.all([
@@ -1667,7 +1667,7 @@ export interface ExpenseFilters {
 }
 
 export async function getExpenses(filters?: ExpenseFilters) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     let query = supabaseAdmin
@@ -1876,7 +1876,7 @@ function prepareExpenseRecord(expense: ExpenseSubmissionInput):
 
 export async function addExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireAdmin();
-  const arenaSettings = await getArenaSettings();
+  const arenaSettings = await getArenaSettingsForRole(actor.role);
   if (!arenaSettings.expensesEnabled) {
     return { success: false, error: "Expenses are currently disabled in Arena Settings." };
   }
@@ -1910,7 +1910,7 @@ export async function addExpense(expense: ExpenseSubmissionInput) {
 /** Staff may record an expense, but the action returns no ledger data. */
 export async function submitStaffExpense(expense: ExpenseSubmissionInput) {
   const actor = await requireStaff();
-  const arenaSettings = await getArenaSettings();
+  const arenaSettings = await getArenaSettingsForRole(actor.role);
   if (!arenaSettings.expensesEnabled) {
     return { success: false, error: "Expenses are currently disabled in Arena Settings." };
   }
@@ -2080,7 +2080,7 @@ export async function deleteExpense(id: string) {
 // ============================================
 
 export async function getProfitAndLoss(filters: { dateFrom: string; dateTo: string }) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("reportsEnabled");
 
   try {
     // Get revenue from PAID and PARTIAL bookings (count only amount_paid)

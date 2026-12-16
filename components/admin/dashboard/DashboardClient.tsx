@@ -56,7 +56,7 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
     const loadSettings = () => {
       getArenaSettingsAction()
         .then((res) => {
-          if (res.success) setArenaSettings(res.settings);
+          if (res.success) setArenaSettings(res.effectiveSettings);
         })
         .catch(() => {});
     };
@@ -256,6 +256,7 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
 
       {/* Key Metrics */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+        {arenaSettings.staffRevenueVisible && (
         <Card
           className="bg-gradient-to-br from-green-500/10 to-green-600/5 border-green-500/20 p-5 cursor-pointer hover:border-green-500/40 transition-all hover:scale-[1.02]"
           onClick={handleRevenueClick}
@@ -278,6 +279,7 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
             </div>
           </div>
         </Card>
+        )}
 
         <Card
           className="bg-gradient-to-br from-blue-500/10 to-blue-600/5 border-blue-500/20 p-5 cursor-pointer hover:border-blue-500/40 transition-all hover:scale-[1.02]"
@@ -349,6 +351,7 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
 
       {/* Secondary Stats */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 items-stretch gap-4">
+        {arenaSettings.staffRevenueVisible && (
         <Card className="h-full xl:min-h-[190px] bg-[var(--surface)] border-[#27272a] p-4">
           <div className="flex items-start justify-between">
             <div className="flex-1">
@@ -368,6 +371,7 @@ export default function DashboardClient({ initialData }: { initialData: Dashboar
             </div>
           </div>
         </Card>
+        )}
 
         {arenaSettings.foodEnabled && (
           <Card className="h-full xl:min-h-[190px] bg-[var(--surface)] border-[#27272a] p-4">

@@ -4,7 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { requireStaff } from '@/lib/auth/require-admin'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from '@/lib/cache/tags'
-import { getArenaSettings } from '@/lib/settings/server'
+import { getArenaSettingsForRole } from '@/lib/settings/server'
 
 export interface WalletOfferInput {
   id?: string
@@ -49,8 +49,8 @@ export async function getWalletOffersAction() {
 }
 
 export async function saveWalletOfferAction(input: WalletOfferInput) {
-  await requireStaff()
-  const settings = await getArenaSettings()
+  const actor = await requireStaff()
+  const settings = await getArenaSettingsForRole(actor.role)
   if (!settings.walletEnabled) {
     return { success: false as const, error: 'Wallet & Credits are disabled in Arena Settings.' }
   }

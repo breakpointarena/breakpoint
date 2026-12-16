@@ -109,6 +109,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     openSharedParticipantBilling && booking?.shared_play_enabled && booking?.status === "completed"
   );
   const [isAdmin, setIsAdmin] = useState(false);
+  const [canDeleteBookings, setCanDeleteBookings] = useState(false);
   const [deleteBookingOpen, setDeleteBookingOpen] = useState(false);
   const [deletingBooking, setDeletingBooking] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -438,6 +439,11 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
     void getUserRole().then((role) => {
       if (active) setIsAdmin(role === "admin");
     });
+    void getArenaSettingsAction().then((res) => {
+      if (active && res.success) {
+        setCanDeleteBookings(res.effectiveSettings.staffDeleteBookings);
+      }
+    }).catch(() => {});
     return () => { active = false; };
   }, []);
 
@@ -494,9 +500,9 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
       .then((res) => {
         if (res.success) {
           setLoadedArenaFlags({
-            foodEnabled: res.settings.foodEnabled,
-            accessoriesEnabled: res.settings.accessoriesEnabled,
-            walletEnabled: res.settings.walletEnabled,
+            foodEnabled: res.effectiveSettings.foodEnabled,
+            accessoriesEnabled: res.effectiveSettings.accessoriesEnabled,
+            walletEnabled: res.effectiveSettings.walletEnabled,
           });
         }
       })
@@ -5190,7 +5196,7 @@ export function BookingDetailModal({ bookingId, open, onClose, onUpdate, onCheck
                 <DialogTitle className="min-w-0 pr-10 text-base font-black tracking-tight sm:pr-12 sm:text-xl">
                   {titleRow}
                 </DialogTitle>
-                {booking && isAdmin && (
+                {booking && canDeleteBookings && (
                   <Button
                     type="button"
                     variant="outline"

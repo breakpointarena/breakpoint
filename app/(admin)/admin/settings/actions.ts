@@ -6,22 +6,28 @@ import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 import {
   clampArenaSettingsToPackage,
   DAY_NAMES,
+  getEffectiveSettingsForRole,
   ORDERED_DAY_KEYS,
   isValidClockTime,
   normalizeDailyBookingHours,
   type ArenaSettings,
 } from '@/lib/settings/arenaSettings'
-import { getArenaSettings } from '@/lib/settings/server'
+import { getRawBranchArenaSettings } from '@/lib/settings/server'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
 
 export async function getArenaSettingsAction() {
-  const actor = await requireStaff()
-  const settings = await getArenaSettings()
+  const [actor, settings, tenant] = await Promise.all([
+    requireStaff(),
+    getRawBranchArenaSettings(),
+    resolveCurrentTenantAccount(),
+  ])
   return {
     success: true as const,
     settings,
-    canEdit: actor.role === 'admin',
+    effectiveSettings: getEffectiveSettingsForRole(settings, tenant.allowedModules, actor.role),
+    role: actor.role,
+    canEdit: actor.role === 'admin' || actor.role === 'super_admin',
   }
 }
 
@@ -51,6 +57,12 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
     happyHoursEnabled: input?.happyHoursEnabled !== false,
     subscriptionEnabled: input?.subscriptionEnabled !== false,
     eventsEnabled: input?.eventsEnabled !== false,
+    staffDashboardVisible: input?.staffDashboardVisible !== false,
+    staffRevenueVisible: input?.staffRevenueVisible !== false,
+    staffDeleteBookings: Boolean(input?.staffDeleteBookings),
+    staffManageAccessories: Boolean(input?.staffManageAccessories),
+    staffAdjustWallet: Boolean(input?.staffAdjustWallet),
+    staffManageEvents: Boolean(input?.staffManageEvents),
   }
   const clamped = clampArenaSettingsToPackage(rawSettings, tenant.allowedModules)
   const dailyBookingHours = clamped.dailyBookingHours
@@ -96,6 +108,12 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
         happy_hours_enabled: clamped.happyHoursEnabled,
         subscription_enabled: clamped.subscriptionEnabled,
         events_enabled: clamped.eventsEnabled,
+        staff_dashboard_visible: clamped.staffDashboardVisible,
+        staff_revenue_visible: clamped.staffRevenueVisible,
+        staff_delete_bookings: clamped.staffDeleteBookings,
+        staff_manage_accessories: clamped.staffManageAccessories,
+        staff_adjust_wallet: clamped.staffAdjustWallet,
+        staff_manage_events: clamped.staffManageEvents,
         updated_at: new Date().toISOString(),
         updated_by: actor.userId,
       },

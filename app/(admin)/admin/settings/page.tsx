@@ -28,6 +28,8 @@ import {
   Clock,
   CopyCheck,
   Crown,
+  IndianRupee,
+  LayoutDashboard,
   Loader2,
   PartyPopper,
   ReceiptIndianRupee,
@@ -37,6 +39,7 @@ import {
   ShieldAlert,
   ShoppingBag,
   Tag,
+  Trash2,
   Trophy,
   Utensils,
   WalletCards,
@@ -44,6 +47,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useBrand } from "@/components/shared/BrandProvider";
+import type { PackageModuleKey } from "@/lib/tenant/packages";
 
 const HALF_HOUR_OPTIONS = Array.from({ length: 48 }, (_, index) => {
   const totalMinutes = index * 30;
@@ -66,7 +70,13 @@ type ToggleKey =
   | "eventsEnabled"
   | "promoCodesEnabled"
   | "happyHoursEnabled"
-  | "subscriptionEnabled";
+  | "subscriptionEnabled"
+  | "staffDashboardVisible"
+  | "staffRevenueVisible"
+  | "staffDeleteBookings"
+  | "staffManageAccessories"
+  | "staffAdjustWallet"
+  | "staffManageEvents";
 
 type SettingsTile =
   | {
@@ -81,6 +91,7 @@ type SettingsTile =
   | {
       kind: "toggle";
       key: ToggleKey;
+      requiresPackageModule?: PackageModuleKey;
       id: string;
       title: string;
       description: string;
@@ -110,114 +121,193 @@ const SETTINGS_SECTIONS: Array<{
     ],
   },
   {
-    title: "Store & Revenue Modules",
-    subtitle: "Enable or disable menus, accessory sales, financial tracking, and billing controls",
+    title: "Staff Dashboard & Action Controls",
+    subtitle: "Choose which dashboard grids and sensitive actions Staff logins can access (Admins always see everything in your plan)",
     items: [
       {
         kind: "toggle",
-        key: "reportsEnabled",
-        id: "reports-enabled",
-        title: "Reports & Analytics",
-        description: "Controls revenue breakdowns, station reports, and monthly analytics for admins",
-        icon: BarChart3,
-        iconColor: "text-cyan-400",
-        keywords: "reports analytics revenue profit summary",
+        key: "staffDashboardVisible",
+        id: "staff-dashboard-visible",
+        title: "Dashboard Tab (Staff)",
+        description: "Show the Dashboard overview page to Staff logins; when OFF, Staff go straight to Bookings",
+        icon: LayoutDashboard,
+        iconColor: "text-sky-400",
+        keywords: "staff dashboard home overview grid sidebar",
       },
       {
         kind: "toggle",
-        key: "foodEnabled",
-        id: "food-enabled",
-        title: "Food Menu & Add Food",
-        description: "Controls customer Food Menu, home preview, Admin Food, Bookings, and Reports",
-        icon: Utensils,
-        iconColor: "text-amber-400",
-        keywords: "food menu beverages walk-in reports kitchen",
+        key: "staffRevenueVisible",
+        id: "staff-revenue-visible",
+        title: "Revenue Grids (Staff)",
+        description: "Show Today's Revenue, This Week's Revenue, and Business Revenue cards to Staff logins",
+        icon: IndianRupee,
+        iconColor: "text-emerald-400",
+        keywords: "staff revenue amount money cards dashboard bookings",
       },
       {
         kind: "toggle",
-        key: "accessoriesEnabled",
-        id: "accessories-enabled",
-        title: "Snooker Accessories",
-        description: "Controls Admin Accessories shop, booking add-ons, and Bookings & Reports stats",
+        key: "staffDeleteBookings",
+        id: "staff-delete-bookings",
+        title: "Delete Bookings (Staff)",
+        description: "Allow Staff logins to delete bookings from Bookings Management",
+        icon: Trash2,
+        iconColor: "text-red-400",
+        keywords: "staff delete booking remove",
+      },
+      {
+        kind: "toggle",
+        key: "staffManageAccessories",
+        requiresPackageModule: "accessoriesEnabled",
+        id: "staff-manage-accessories",
+        title: "Manage Accessories Catalog (Staff)",
+        description: "Allow Staff logins to add, edit, hide, or delete accessories inventory and sales",
         icon: ShoppingBag,
         iconColor: "text-violet-400",
-        keywords: "accessories snooker shop cue chalk sales",
+        keywords: "staff accessories inventory catalog add edit delete",
       },
       {
         kind: "toggle",
-        key: "walletEnabled",
-        id: "wallet-enabled",
-        title: "Wallet & Credits",
-        description: "Controls Wallet Credits, customer portal wallet, customer balance adjustments, and checkout",
+        key: "staffAdjustWallet",
+        requiresPackageModule: "walletEnabled",
+        id: "staff-adjust-wallet",
+        title: "Adjust Customer Wallet (Staff)",
+        description: "Allow Staff logins to add or adjust paid and bonus wallet credits on Customers",
         icon: WalletCards,
         iconColor: "text-sky-400",
-        keywords: "wallet credits balance top-up customer portal",
+        keywords: "staff wallet credits balance topup adjust",
       },
       {
         kind: "toggle",
-        key: "duePaymentsEnabled",
-        id: "due-payments-enabled",
-        title: "Due Payments",
-        description: "Controls the Due Payments ledger and allowing partial balances at checkout",
-        icon: ReceiptIndianRupee,
-        iconColor: "text-rose-400",
-        keywords: "due payments pending balance partial settle",
-      },
-      {
-        kind: "toggle",
-        key: "expensesEnabled",
-        id: "expenses-enabled",
-        title: "Expenses",
-        description: "Controls Add Expense logging, OpEx/CapEx breakdowns, and the Reports Expenses tab",
-        icon: ReceiptIndianRupee,
-        iconColor: "text-red-400",
-        keywords: "expenses opex capex ledger reports staff",
-      },
-      {
-        kind: "toggle",
-        key: "eventsEnabled",
-        id: "events-enabled",
-        title: "Events & Tournaments",
-        description: "Controls public Events pages, registrations, Admin Events management, and Event revenue reports",
+        key: "staffManageEvents",
+        requiresPackageModule: "eventsEnabled",
+        id: "staff-manage-events",
+        title: "Manage Event Payouts (Staff)",
+        description: "Allow Staff logins to record event payments, refunds, and prize expenses",
         icon: Trophy,
-        iconColor: "text-emerald-400",
-        keywords: "events tournaments registrations prizes reports",
+        iconColor: "text-amber-400",
+        keywords: "staff events payments refunds prize expenses",
       },
     ],
   },
   {
-    title: "Promotions & Loyalty",
-    subtitle: "Configure discount rules, peak pricing offers, and customer membership programs",
+    title: "Staff Module Visibility",
+    subtitle: "Control which modules in your package appear in Staff accounts (Admins always see every module in your plan)",
+    items: [
+      {
+        kind: "toggle",
+        key: "reportsEnabled",
+        requiresPackageModule: "reportsEnabled",
+        id: "reports-enabled",
+        title: "Reports & Analytics (Staff)",
+        description: "Allow Staff logins to view the Reports page and breakdowns",
+        icon: BarChart3,
+        iconColor: "text-cyan-400",
+        keywords: "reports analytics revenue profit summary staff",
+      },
+      {
+        kind: "toggle",
+        key: "foodEnabled",
+        requiresPackageModule: "foodEnabled",
+        id: "food-enabled",
+        title: "Food Menu (Staff)",
+        description: "Show Admin Food and food options in Staff accounts",
+        icon: Utensils,
+        iconColor: "text-amber-400",
+        keywords: "food menu beverages walk-in kitchen staff",
+      },
+      {
+        kind: "toggle",
+        key: "accessoriesEnabled",
+        requiresPackageModule: "accessoriesEnabled",
+        id: "accessories-enabled",
+        title: "Snooker Accessories (Staff)",
+        description: "Show Accessories shop and add-ons in Staff accounts",
+        icon: ShoppingBag,
+        iconColor: "text-violet-400",
+        keywords: "accessories snooker shop cue chalk sales staff",
+      },
+      {
+        kind: "toggle",
+        key: "walletEnabled",
+        requiresPackageModule: "walletEnabled",
+        id: "wallet-enabled",
+        title: "Wallet & Credits (Staff)",
+        description: "Show Wallet Credits management in Staff accounts",
+        icon: WalletCards,
+        iconColor: "text-sky-400",
+        keywords: "wallet credits balance top-up staff",
+      },
+      {
+        kind: "toggle",
+        key: "duePaymentsEnabled",
+        requiresPackageModule: "duePaymentsEnabled",
+        id: "due-payments-enabled",
+        title: "Due Payments (Staff)",
+        description: "Show Due Payments ledger in Staff accounts",
+        icon: ReceiptIndianRupee,
+        iconColor: "text-rose-400",
+        keywords: "due payments pending balance partial settle staff",
+      },
+      {
+        kind: "toggle",
+        key: "expensesEnabled",
+        requiresPackageModule: "expensesEnabled",
+        id: "expenses-enabled",
+        title: "Expenses (Staff)",
+        description: "Show Add Expense logging in Staff accounts",
+        icon: ReceiptIndianRupee,
+        iconColor: "text-red-400",
+        keywords: "expenses opex capex ledger staff",
+      },
+      {
+        kind: "toggle",
+        key: "eventsEnabled",
+        requiresPackageModule: "eventsEnabled",
+        id: "events-enabled",
+        title: "Events & Tournaments (Staff)",
+        description: "Show Admin Events management in Staff accounts",
+        icon: Trophy,
+        iconColor: "text-emerald-400",
+        keywords: "events tournaments registrations prizes staff",
+      },
+    ],
+  },
+  {
+    title: "Staff Promotions & Loyalty",
+    subtitle: "Control discount rules and membership modules in Staff accounts (Admins always see these if in your plan)",
     items: [
       {
         kind: "toggle",
         key: "promoCodesEnabled",
+        requiresPackageModule: "promoCodesEnabled",
         id: "promo-codes-enabled",
-        title: "Promo Codes",
-        description: "Controls Admin Promo Codes management and checkout promo code entry",
+        title: "Promo Codes (Staff)",
+        description: "Show Admin Promo Codes management in Staff accounts",
         icon: Tag,
         iconColor: "text-emerald-400",
-        keywords: "promo codes coupon discount voucher",
+        keywords: "promo codes coupon discount voucher staff",
       },
       {
         kind: "toggle",
         key: "happyHoursEnabled",
+        requiresPackageModule: "happyHoursEnabled",
         id: "happy-hours-enabled",
-        title: "Happy Hours",
-        description: "Controls Happy Hours management, slot discount badges, and automated pricing discounts",
+        title: "Happy Hours (Staff)",
+        description: "Show Happy Hours rules in Staff accounts",
         icon: PartyPopper,
         iconColor: "text-yellow-400",
-        keywords: "happy hours off-peak discount rules",
+        keywords: "happy hours off-peak discount rules staff",
       },
       {
         kind: "toggle",
         key: "subscriptionEnabled",
+        requiresPackageModule: "subscriptionEnabled",
         id: "subscription-enabled",
-        title: "Subscriptions & Memberships",
-        description: "Controls membership plans, customer Browse Plans, profile plan badges, and loyalty discounts",
+        title: "Subscriptions & Memberships (Staff)",
+        description: "Show Subscription plans management in Staff accounts",
         icon: Crown,
         iconColor: "text-purple-400",
-        keywords: "subscription membership plans loyalty discount",
+        keywords: "subscription membership plans loyalty discount staff",
       },
     ],
   },
@@ -274,7 +364,7 @@ export default function AdminSettingsPage() {
     return SETTINGS_SECTIONS.map((section) => ({
       ...section,
       items: section.items.filter((item) => {
-        if (item.kind === "toggle" && !brand.allowedModules[item.key]) {
+        if (item.kind === "toggle" && item.requiresPackageModule && !brand.allowedModules[item.requiresPackageModule]) {
           return false;
         }
         if (!query) return true;

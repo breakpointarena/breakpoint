@@ -79,7 +79,7 @@ import {
   phoneDigits,
   type CustomerSuggestion
 } from "@/lib/customers/suggestions";
-import { requireAdmin, requireStaff } from "@/lib/auth/require-admin";
+import { requireAdmin, requireAdminOrStaffPermission, requireStaff } from "@/lib/auth/require-admin";
 import {
   countAvailableDevicesForRange,
   shiftDate,
@@ -1128,9 +1128,9 @@ export async function cancelBooking(bookingId: string, reason?: string) {
   }
 }
 
-/** Permanently remove a booking. This is an administrator-only operation. */
+/** Permanently remove a booking. Allowed for admins, or staff when enabled in settings. */
 export async function deleteBooking(bookingId: string) {
-  await requireAdmin();
+  await requireAdminOrStaffPermission("staffDeleteBookings");
 
   try {
     const { data, error } = await supabaseAdmin

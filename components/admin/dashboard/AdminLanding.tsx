@@ -36,7 +36,7 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
     getUserRole().then(setRole);
     getArenaSettingsAction()
       .then((res) => {
-        if (res.success) setArenaSettings(res.settings);
+        if (res.success) setArenaSettings(res.effectiveSettings);
       })
       .catch(() => {});
   }, []);
@@ -59,14 +59,16 @@ export default function AdminLanding({ initialData }: { initialData: DashboardIn
     if (query) router.push(`/admin/bookings?q=${encodeURIComponent(query)}`);
   };
   const metrics = [
-    { label: "Today's revenue", value: `₹${Number(data.stats?.todaysRevenue || 0).toLocaleString("en-IN")}`, note: "Sessions starting today; top-ups by purchase date", icon: IndianRupee },
+    ...(arenaSettings.staffRevenueVisible
+      ? [{ label: "Today's revenue", value: `₹${Number(data.stats?.todaysRevenue || 0).toLocaleString("en-IN")}`, note: "Sessions starting today; top-ups by purchase date", icon: IndianRupee }]
+      : []),
     { label: "Active sessions", value: data.stats?.activeSessions || 0, note: "Players currently in the arena", icon: Activity },
     { label: "Upcoming bookings", value: data.stats?.upcomingBookings || 0, note: "Starting in the next 2 hours", icon: CalendarDays },
     { label: "Available devices", value: data.stats?.availableDevices || 0, note: "Ready for the next player", icon: Gamepad2 },
   ];
 
   const visibleNavLinks = navLinks.filter(([, href]) => {
-    if (href === "/admin/reports" && role === "staff") return false;
+    if (href === "/admin/reports" && !arenaSettings.reportsEnabled) return false;
     if (href === "/admin/food" && !arenaSettings.foodEnabled) return false;
     if (href === "/admin/subscription" && !arenaSettings.subscriptionEnabled) return false;
     if (href === "/admin/wallet-credits" && !arenaSettings.walletEnabled) return false;

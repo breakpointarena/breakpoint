@@ -1,12 +1,12 @@
 'use server'
 
 import { revalidatePath } from 'next/cache'
-import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
+import { requireAdminOrStaffPermission, requireStaff } from '@/lib/auth/require-admin'
 import { round2 } from '@/lib/payments/money'
 import { computeAccessoryDuePayment, type AccessoryDuePaymentInput } from '@/lib/payments/accessoryDuePayment'
 import { revenueSplit } from '@/lib/payments/revenueSplit'
 import { supabaseAdmin } from '@/lib/supabase/server'
-import { getArenaSettings } from '@/lib/settings/server'
+import { getArenaSettings, getArenaSettingsForRole } from '@/lib/settings/server'
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from '@/lib/cache/tags'
 
 const categories = [
@@ -36,7 +36,8 @@ const fetchCachedShopInventory = createCachedQuery(
 
 export async function getShopInventory() {
   const actor = await requireStaff()
-  const isAdmin = actor.role === 'admin'
+  const roleSettings = await getArenaSettingsForRole(actor.role)
+  const isAdmin = roleSettings.staffManageAccessories
   try {
     const products = await fetchCachedShopInventory(isAdmin)
     return { success: true as const, products, isAdmin }
@@ -46,7 +47,7 @@ export async function getShopInventory() {
 }
 
 export async function saveShopAccessory(formData: FormData) {
-  await requireAdmin()
+  await requireAdminOrStaffPermission('staffManageAccessories')
   const id = String(formData.get('id') || '')
   const name = String(formData.get('name') || '').trim()
   const category = String(formData.get('category') || '')
@@ -71,7 +72,7 @@ export async function saveShopAccessory(formData: FormData) {
 }
 
 export async function setShopAccessoryStatus(id: string, status: 'available' | 'hidden') {
-  await requireAdmin()
+  await requireAdminOrStaffPermission('staffManageAccessories')
   if (!/^[0-9a-f-]{36}$/i.test(id) || !['available', 'hidden'].includes(status)) return { success: false as const, error: 'Invalid accessory update.' }
   const { data, error } = await supabaseAdmin.from('snooker_accessories').update({ status }).eq('id', id).select('id').maybeSingle()
   if (error) return { success: false as const, error: 'Could not update this accessory.' }
@@ -82,7 +83,7 @@ export async function setShopAccessoryStatus(id: string, status: 'available' | '
 }
 
 export async function deleteShopAccessory(id: string) {
-  await requireAdmin()
+  await requireAdminOrStaffPermission('staffManageAccessories')
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false as const, error: 'Invalid accessory.' }
   const [{ data: sale, error: saleError }, { data: bookingSale, error: bookingSaleError }] = await Promise.all([
     supabaseAdmin.from('accessory_sales').select('id').eq('accessory_id', id).limit(1).maybeSingle(),
@@ -132,7 +133,7 @@ export type AccessorySaleInput = {
 
 export async function createAccessorySale(input: AccessorySaleInput) {
   const actor = await requireStaff()
-  const arenaSettings = await getArenaSettings()
+  const arenaSettings = await getArenaSettingsForRole(actor.role)
   if (!arenaSettings.accessoriesEnabled) {
     return { success: false as const, error: 'Accessories are currently disabled in Arena Settings.' }
   }
@@ -270,8 +271,10 @@ export async function getRecentAccessorySales() {
   if (bookingItemsResult.error) {
     console.error('Could not load booking accessory sales:', bookingItemsResult.error)
   }
+  const roleSettings = await getArenaSettingsForRole(actor.role)
+  const canManageSales = roleSettings.staffManageAccessories
   if (directResult.error && bookingItemsResult.error) {
-    return { success: false as const, error: 'Could not load accessory sales.', sales: [], canDeleteSales: actor.role === 'admin' }
+    return { success: false as const, error: 'Could not load accessory sales.', sales: [], canDeleteSales: canManageSales }
   }
   const sales: any[] = directResult.data || []
   const userIds = [...new Set<string>(sales
@@ -367,13 +370,13 @@ export async function getRecentAccessorySales() {
 
   return {
     success: true as const,
-    canDeleteSales: actor.role === 'admin',
+    canDeleteSales: canManageSales,
     sales: merged,
   }
 }
 
 export async function deleteAccessorySale(id: string) {
-  await requireAdmin()
+  await requireAdminOrStaffPermission('staffManageAccessories')
   if (!/^[0-9a-f-]{36}$/i.test(id)) return { success: false as const, error: 'Invalid sale.' }
   const { error } = await supabaseAdmin.rpc('delete_snooker_accessory_sale', { p_sale_id: id })
   if (error) return { success: false as const, error: error.message || 'Could not delete this sale.' }

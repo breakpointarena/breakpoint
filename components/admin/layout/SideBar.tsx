@@ -15,7 +15,7 @@ import { signOutAdmin } from "@/lib/auth/admin-signout";
 import { supabase } from "@/lib/supabase/client";
 import { getUserRole, type UserRole } from "@/lib/auth/roles";
 import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
-import { clampArenaSettingsToPackage, DEFAULT_ARENA_SETTINGS, type ArenaSettings } from "@/lib/settings/arenaSettings";
+import { DEFAULT_ARENA_SETTINGS, getEffectiveSettingsForRole, type ArenaSettings } from "@/lib/settings/arenaSettings";
 import { useBrand } from "@/components/shared/BrandProvider";
 import { ShieldCheck } from "lucide-react";
 
@@ -67,14 +67,18 @@ export function Sidebar({ isOpen, onToggle, onClose }: SidebarProps) {
     return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
   }, []);
 
-  // Filter nav items based on role, package entitlements, and branch feature flags
-  const effectiveSettings = clampArenaSettingsToPackage(arenaSettings, brand.allowedModules);
+  // Admin/Super Admin always see every module in their Super Admin package;
+  // Staff see only the modules & grids enabled for them in `/admin/settings`.
+  const effectiveSettings = getEffectiveSettingsForRole(arenaSettings, brand.allowedModules, userRole);
   const filteredNavItems = navItems.filter(item => {
     if (item.href === "/admin/settings") {
       return userRole === "admin" || userRole === "super_admin";
     }
+    if (item.href === "/admin/dashboard") {
+      return effectiveSettings.staffDashboardVisible;
+    }
     if (item.href === "/admin/reports") {
-      return (userRole === "admin" || userRole === "super_admin") && effectiveSettings.reportsEnabled;
+      return effectiveSettings.reportsEnabled;
     }
     if (item.href === "/admin/expenses/add") {
       return (userRole === "staff" || userRole === "admin" || userRole === "super_admin") && effectiveSettings.expensesEnabled;

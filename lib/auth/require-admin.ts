@@ -14,6 +14,8 @@ import 'server-only';
 import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { createServerClient } from '@supabase/ssr';
+import type { ArenaSettings } from '@/lib/settings/arenaSettings';
+import { getArenaSettingsForRole } from '@/lib/settings/server';
 import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve';
 import { rawSupabaseAdmin as supabaseAdmin } from '@/lib/supabase/raw';
 
@@ -163,6 +165,45 @@ export async function requireAdmin(): Promise<StaffActor> {
     throw new AuthorizationError('This action is restricted to administrators.');
   }
 
+  return actor;
+}
+
+export type StaffPermissionFlag =
+  | 'reportsEnabled'
+  | 'staffDeleteBookings'
+  | 'staffManageAccessories'
+  | 'staffAdjustWallet'
+  | 'staffManageEvents';
+
+/**
+ * Allows Admin / Super Admin (within package), OR Staff when the club admin
+ * explicitly enabled that staff permission flag in `/admin/settings`.
+ */
+export async function requireAdminOrStaffPermission(
+  permission: StaffPermissionFlag
+): Promise<StaffActor> {
+  const actor = await requireStaff();
+  if (actor.role === 'admin' || actor.role === 'super_admin') {
+    const tenant = await resolveCurrentTenantAccount();
+    if (permission === 'reportsEnabled' && !tenant.allowedModules.reportsEnabled) {
+      throw new AuthorizationError('Reports are not included in this club package.');
+    }
+    if (permission === 'staffManageAccessories' && !tenant.allowedModules.accessoriesEnabled) {
+      throw new AuthorizationError('Accessories are not included in this club package.');
+    }
+    if (permission === 'staffAdjustWallet' && !tenant.allowedModules.walletEnabled) {
+      throw new AuthorizationError('Wallet Credits are not included in this club package.');
+    }
+    if (permission === 'staffManageEvents' && !tenant.allowedModules.eventsEnabled) {
+      throw new AuthorizationError('Events are not included in this club package.');
+    }
+    return actor;
+  }
+
+  const settings: ArenaSettings = await getArenaSettingsForRole(actor.role);
+  if (!settings[permission]) {
+    throw new AuthorizationError('This action requires administrator permission.');
+  }
   return actor;
 }
 

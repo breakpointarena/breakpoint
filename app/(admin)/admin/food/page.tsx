@@ -32,7 +32,7 @@ export default function FoodPage() {
     setIsLoadingData(true);
     try {
       const settingsRes = await getArenaSettingsAction();
-      if (settingsRes.success && !settingsRes.settings.foodEnabled) {
+      if (settingsRes.success && !settingsRes.effectiveSettings.foodEnabled) {
         setFoodEnabled(false);
         return;
       }

@@ -6,6 +6,7 @@ import {
   ALL_PACKAGE_MODULES_ENABLED,
   getModuleRequiredForAdminPath,
   normalizePackageModules,
+  PACKAGE_MODULES_META,
   type PackageModules,
 } from '@/lib/tenant/packages'
 import { TENANT_DEV_COOKIE } from '@/lib/tenant/types'
@@ -201,6 +202,33 @@ export async function proxy(request: NextRequest) {
     const requiredModule = getModuleRequiredForAdminPath(pathname)
     if (requiredModule && activeAccount && !activeAccount.allowedModules[requiredModule]) {
       return NextResponse.redirect(new URL('/admin/dashboard', request.url))
+    }
+
+    if (role === 'staff' && activeAccount) {
+      if (pathname === '/admin/settings') {
+        return NextResponse.redirect(new URL('/admin/bookings', request.url))
+      }
+      const { data: branchSettings } = await supabaseAdmin
+        .from('arena_settings')
+        .select(
+          'staff_dashboard_visible, reports_enabled, food_enabled, accessories_enabled, wallet_enabled, due_payments_enabled, expenses_enabled, promo_codes_enabled, happy_hours_enabled, subscription_enabled, events_enabled'
+        )
+        .eq('account_id', activeAccount.id)
+        .maybeSingle()
+
+      const dashboardAllowed = branchSettings ? branchSettings.staff_dashboard_visible !== false : true
+      const fallbackUrl = new URL(dashboardAllowed ? '/admin/dashboard' : '/admin/bookings', request.url)
+
+      if (pathname === '/admin/dashboard' && !dashboardAllowed) {
+        return NextResponse.redirect(fallbackUrl)
+      }
+      if (requiredModule && branchSettings) {
+        const meta = PACKAGE_MODULES_META.find((m) => m.key === requiredModule)
+        const colVal = meta ? (branchSettings as Record<string, unknown>)[meta.dbColumn] : true
+        if (colVal === false) {
+          return NextResponse.redirect(fallbackUrl)
+        }
+      }
     }
   }
 

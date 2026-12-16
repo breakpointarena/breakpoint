@@ -48,8 +48,8 @@ export function CheckoutModal({ bookingId, isOpen, onClose, onSuccess, walletEna
     getArenaSettingsAction()
       .then((res) => {
         if (res.success) {
-          if (walletEnabledProp === undefined) setLoadedWalletEnabled(res.settings.walletEnabled);
-          setDuePaymentsEnabled(res.settings.duePaymentsEnabled);
+          if (walletEnabledProp === undefined) setLoadedWalletEnabled(res.effectiveSettings.walletEnabled);
+          setDuePaymentsEnabled(res.effectiveSettings.duePaymentsEnabled);
         }
       })
       .catch(() => {});

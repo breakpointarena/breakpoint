@@ -2,7 +2,8 @@
 
 import { revalidatePath } from 'next/cache'
 import { redirect } from 'next/navigation'
-import { requireAdmin, requireStaff } from '@/lib/auth/require-admin'
+import { requireAdminOrStaffPermission, requireStaff } from '@/lib/auth/require-admin'
+import { getArenaSettingsForRole } from '@/lib/settings/server'
 import { supabaseAdmin } from '@/lib/supabase/server'
 import { CACHE_TAGS, invalidateCacheTag } from '@/lib/cache/tags'
 import { resolveCurrentTenantAccount } from '@/lib/tenant/resolve'
@@ -213,7 +214,7 @@ export async function adminRegisterForEvent(form: FormData) {
 }
 
 export async function addEventPrizeExpense(form: FormData) {
-  const actor = await requireAdmin()
+  const actor = await requireAdminOrStaffPermission('staffManageEvents')
   const eventId = text(form, 'event_id')
   const description = text(form, 'description')
   const amount = Number(text(form, 'amount'))
@@ -263,7 +264,7 @@ export async function setRegistrationStatus(form: FormData) {
 }
 
 export async function recordEventRegistrationPayment(form: FormData) {
-  const actor = await requireAdmin()
+  const actor = await requireAdminOrStaffPermission('staffManageEvents')
   const eventId = text(form, 'event_id')
   const registrationId = text(form, 'registration_id')
   const amount = Number(text(form, 'amount'))
@@ -294,7 +295,7 @@ export async function recordEventRegistrationPayment(form: FormData) {
 }
 
 export async function recordEventRegistrationRefund(form: FormData) {
-  const actor = await requireAdmin()
+  const actor = await requireAdminOrStaffPermission('staffManageEvents')
   const eventId = text(form, 'event_id')
   const registrationId = text(form, 'registration_id')
   const amount = Number(text(form, 'amount'))
@@ -318,6 +319,8 @@ export async function recordEventRegistrationRefund(form: FormData) {
 
 export async function getAdminEvent(eventId: string) {
   const actor = await requireStaff()
+  const roleSettings = await getArenaSettingsForRole(actor.role)
+  const canManageEvents = roleSettings.staffManageEvents
   const { data: event, error } = await supabaseAdmin.from('events').select('*').eq('id', eventId).maybeSingle()
   if (error) throw error
   if (!event) return null
@@ -326,7 +329,7 @@ export async function getAdminEvent(eventId: string) {
     supabaseAdmin.from('event_registrations')
       .select('*, event_registration_payments(id, amount, entry_type, payment_method, payment_reference, paid_at)')
       .eq('event_id', eventId).order('created_at', { ascending: false }),
-    actor.role === 'admin'
+    canManageEvents
       ? supabaseAdmin.from('expenses').select('id, date, description, amount, category, expense_type')
         .eq('event_id', eventId).eq('expense_type', 'event_prize').order('date', { ascending: false })
       : Promise.resolve({ data: [], error: null }),
@@ -334,7 +337,7 @@ export async function getAdminEvent(eventId: string) {
   if (registrationError) throw registrationError
   if (expenseError) throw expenseError
 
-  return { event, registrations: registrations || [], prizeExpenses: expenses || [], userRole: actor.role }
+  return { event, registrations: registrations || [], prizeExpenses: expenses || [], userRole: actor.role, canManageEvents }
 }
 
 export async function getAdminEvents() {

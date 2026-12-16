@@ -75,7 +75,7 @@ export default async function AdminEventDetailPage({ params }: { params: Promise
       <div className="grid gap-4 sm:grid-cols-3">
         <Metric icon={<Users className="h-4 w-4" />} label="Registrations" value={String(registrations.filter((r: any) => ['registered', 'checked_in'].includes(r.registration_status)).length)} />
         <Metric icon={<IndianRupee className="h-4 w-4" />} label="Collected registration revenue" value={`₹${collected.toLocaleString('en-IN')}`} />
-        {data.userRole === 'admin' && <Metric icon={<IndianRupee className="h-4 w-4" />} label="Prize expenses" value={`₹${prizeTotal.toLocaleString('en-IN')}`} />}
+        {data.canManageEvents && <Metric icon={<IndianRupee className="h-4 w-4" />} label="Prize expenses" value={`₹${prizeTotal.toLocaleString('en-IN')}`} />}
       </div>
 
       <Card className="border-white/10 bg-[#111114] p-5 sm:p-7">
@@ -138,8 +138,8 @@ export default async function AdminEventDetailPage({ params }: { params: Promise
                       {registration.registration_status === 'waitlisted' && <StatusAction eventId={event.id} registrationId={registration.id} status="registered" label="Confirm" />}
                       {registration.registration_status !== 'cancelled' && registration.registration_status !== 'checked_in' && <StatusAction eventId={event.id} registrationId={registration.id} status="cancelled" label="Cancel" />}
                     </div>
-                    {data.userRole === 'admin' && ['registered', 'checked_in'].includes(registration.registration_status) && registration.payment_status !== 'comped' && <RegistrationPaymentForm eventId={event.id} registrationId={registration.id} amountDue={Math.max(0, Number(registration.entry_fee) + Number(registration.service_charge_amount || 0) - Number(registration.amount_paid))} />}
-                    {data.userRole === 'admin' && <RegistrationRefundForm eventId={event.id} registrationId={registration.id} amountPaid={Number(registration.amount_paid)} />}
+                    {data.canManageEvents && ['registered', 'checked_in'].includes(registration.registration_status) && registration.payment_status !== 'comped' && <RegistrationPaymentForm eventId={event.id} registrationId={registration.id} amountDue={Math.max(0, Number(registration.entry_fee) + Number(registration.service_charge_amount || 0) - Number(registration.amount_paid))} />}
+                    {data.canManageEvents && <RegistrationRefundForm eventId={event.id} registrationId={registration.id} amountPaid={Number(registration.amount_paid)} />}
                   </td>
                 </tr>
               ))}</tbody>
@@ -148,7 +148,7 @@ export default async function AdminEventDetailPage({ params }: { params: Promise
         )}
       </section>
 
-      {data.userRole === 'admin' && <section className="space-y-4">
+      {data.canManageEvents && <section className="space-y-4">
         <div><h2 className="text-xl font-black text-white">Prize expenses <span className="text-sm font-medium text-secondary-content">· Admin only</span></h2><p className="mt-1 text-sm text-secondary-content">Record each prize payout after it is paid. It appears in the existing expenses and profit reports.</p></div>
         <EventPrizeExpenseForm eventId={event.id} />
         {prizeExpenses.length > 0 && <div className="overflow-x-auto rounded-xl border border-white/10"><table className="w-full min-w-[480px] text-left text-sm"><thead className="bg-white/[0.04] text-xs uppercase tracking-wide text-secondary-content"><tr><th className="p-3">Date</th><th className="p-3">Description</th><th className="p-3 text-right">Amount</th></tr></thead><tbody>{prizeExpenses.map((expense: any) => <tr key={expense.id} className="border-t border-white/5"><td className="p-3 text-secondary-content">{expense.date}</td><td className="p-3 text-white">{expense.description}</td><td className="p-3 text-right font-bold text-red-300">₹{Number(expense.amount).toLocaleString('en-IN')}</td></tr>)}</tbody></table></div>}

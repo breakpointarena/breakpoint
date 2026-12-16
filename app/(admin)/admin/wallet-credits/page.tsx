@@ -45,7 +45,7 @@ export default function WalletCreditsPage() {
     const settingsRes = await getArenaSettingsAction().catch(() => null)
     if (settingsRes?.success) {
       setCanEditSettings(settingsRes.canEdit)
-      if (!settingsRes.settings.walletEnabled) {
+      if (!settingsRes.effectiveSettings.walletEnabled) {
         setWalletEnabled(false)
         setIsLoading(false)
         return

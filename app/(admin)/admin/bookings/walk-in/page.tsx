@@ -13,7 +13,7 @@ export default function WalkInSelectPage() {
   useEffect(() => {
     getArenaSettingsAction()
       .then((res) => {
-        if (res.success) setFoodEnabled(res.settings.foodEnabled);
+        if (res.success) setFoodEnabled(res.effectiveSettings.foodEnabled);
       })
       .catch(() => {});
   }, []);

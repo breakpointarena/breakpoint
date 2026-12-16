@@ -84,7 +84,7 @@ export default function SnookerShopAdminPage() {
       getShopInventory(),
       getRecentAccessorySales(),
     ])
-    setAccessoriesEnabled(settingsRes.success ? settingsRes.settings.accessoriesEnabled : true)
+    setAccessoriesEnabled(settingsRes.success ? settingsRes.effectiveSettings.accessoriesEnabled : true)
     setSettingsLoaded(true)
     setIsAdmin(inventory.isAdmin)
     if (inventory.success) setProducts(inventory.products as Product[])

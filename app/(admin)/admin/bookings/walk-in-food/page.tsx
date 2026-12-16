@@ -74,7 +74,7 @@ export default function WalkInFoodOnlyPage() {
   useEffect(() => {
     getArenaSettingsAction()
       .then((res) => {
-        if (res.success) setFoodEnabled(res.settings.foodEnabled);
+        if (res.success) setFoodEnabled(res.effectiveSettings.foodEnabled);
       })
       .catch(() => {})
       .finally(() => setSettingsLoaded(true));

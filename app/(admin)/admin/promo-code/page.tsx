@@ -38,7 +38,7 @@ export default function AdminPromoCodeDashboard() {
     const settingsRes = await getArenaSettingsAction().catch(() => null);
     if (settingsRes?.success) {
       setCanEditSettings(settingsRes.canEdit);
-      if (!settingsRes.settings.promoCodesEnabled) {
+      if (!settingsRes.effectiveSettings.promoCodesEnabled) {
         setPromoCodesEnabled(false);
         setLoading(false);
         return;

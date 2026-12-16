@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useBrand } from "@/components/shared/BrandProvider";
 import { getModuleRequiredForAdminPath } from "@/lib/tenant/packages";
+import { getArenaSettingsAction } from "@/app/(admin)/admin/settings/actions";
+import { DEFAULT_ARENA_SETTINGS, getEffectiveSettingsForRole, type ArenaSettings } from "@/lib/settings/arenaSettings";
+import { getUserRole, type UserRole } from "@/lib/auth/roles";
 import { Sidebar } from "@/components/admin/layout/SideBar";
 import { Topbar } from "@/components/admin/layout/TopBar";
 import { SessionMonitor } from "@/components/admin/auth/SessionMonitor";
@@ -19,18 +22,49 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [userRole, setUserRole] = useState<UserRole>(null);
+  const [rawSettings, setRawSettings] = useState<ArenaSettings>(DEFAULT_ARENA_SETTINGS);
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   const pathname = usePathname();
   const router = useRouter();
   const brand = useBrand();
   const isLoginPage = pathname === "/admin/login";
+
+  useEffect(() => {
+    if (isLoginPage) return;
+    getUserRole().then(setUserRole);
+    const loadSettings = () => {
+      getArenaSettingsAction()
+        .then((res) => {
+          if (res.success) {
+            setRawSettings(res.settings);
+            setUserRole(res.role);
+          }
+          setSettingsLoaded(true);
+        })
+        .catch(() => setSettingsLoaded(true));
+    };
+    loadSettings();
+    window.addEventListener("breakpoint:arena-settings-changed", loadSettings);
+    return () => window.removeEventListener("breakpoint:arena-settings-changed", loadSettings);
+  }, [isLoginPage]);
+
+  const effectiveSettings = getEffectiveSettingsForRole(rawSettings, brand.allowedModules, userRole);
   const requiredModule = isLoginPage ? null : getModuleRequiredForAdminPath(pathname);
-  const isBlockedModule = Boolean(requiredModule && !brand.allowedModules[requiredModule]);
+  const isBlockedPackage = Boolean(requiredModule && !brand.allowedModules[requiredModule]);
+  const isBlockedStaffDashboard = Boolean(
+    settingsLoaded && userRole === "staff" && pathname === "/admin/dashboard" && !effectiveSettings.staffDashboardVisible
+  );
+  const isBlockedStaffModule = Boolean(
+    settingsLoaded && userRole === "staff" && requiredModule && !effectiveSettings[requiredModule]
+  );
+  const isBlockedModule = isBlockedPackage || isBlockedStaffDashboard || isBlockedStaffModule;
 
   useEffect(() => {
     if (isBlockedModule) {
-      router.replace("/admin/dashboard");
+      router.replace(effectiveSettings.staffDashboardVisible ? "/admin/dashboard" : "/admin/bookings");
     }
-  }, [isBlockedModule, router]);
+  }, [isBlockedModule, effectiveSettings.staffDashboardVisible, router]);
 
   return (
     <NotificationProvider>

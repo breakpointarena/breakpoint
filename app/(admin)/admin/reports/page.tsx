@@ -122,27 +122,21 @@ export default function AdminReportsPage() {
 
   // Check access and module flags on mount
   useEffect(() => {
-    checkReportsAccess().then((access) => {
-      setHasAccess(access);
-      if (!access) {
-        toast.error("Access Denied", {
-          description: "You don't have permission to view reports. Redirecting...",
-          icon: <ShieldAlert className="h-5 w-5" />,
-        });
-        setTimeout(() => {
-          router.push("/admin/dashboard");
-        }, 2000);
-      }
-    });
     const loadSettings = () => {
       getArenaSettingsAction()
         .then((res) => {
-          if (res.success) {
-            setArenaSettings(res.settings);
-            if (!res.settings.reportsEnabled) {
-              setHasAccess(false);
-              router.replace("/admin/dashboard");
-            }
+          if (!res.success) return;
+          setArenaSettings(res.effectiveSettings);
+          const allowed = res.effectiveSettings.reportsEnabled;
+          setHasAccess(allowed);
+          if (!allowed) {
+            toast.error("Access Denied", {
+              description: "You don't have permission to view reports. Redirecting...",
+              icon: <ShieldAlert className="h-5 w-5" />,
+            });
+            setTimeout(() => {
+              router.replace("/admin/bookings");
+            }, 1200);
           }
         })
         .catch(() => {});

@@ -48,7 +48,7 @@ export default function SubscriptionPage() {
       const settingsRes = await getArenaSettingsAction().catch(() => null)
       if (settingsRes?.success) {
         setCanEditSettings(settingsRes.canEdit)
-        if (!settingsRes.settings.subscriptionEnabled) {
+        if (!settingsRes.effectiveSettings.subscriptionEnabled) {
           setSubscriptionEnabled(false)
           return
         }

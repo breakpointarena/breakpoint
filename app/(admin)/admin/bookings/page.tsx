@@ -141,6 +141,8 @@ export default function AdminBookingsPage() {
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
   const [participantBillingBookingId, setParticipantBillingBookingId] = useState<string | null>(null);
   const [isAdmin, setIsAdmin] = useState(false);
+  const [canDeleteBookings, setCanDeleteBookings] = useState(false);
+  const [revenueVisible, setRevenueVisible] = useState(true);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<any>(null);
   const [deletingBooking, setDeletingBooking] = useState(false);
@@ -166,9 +168,11 @@ export default function AdminBookingsPage() {
     const loadSettings = () => {
       void getArenaSettingsAction().then((res) => {
         if (active && res.success) {
-          setFoodEnabled(res.settings.foodEnabled);
-          setAccessoriesEnabled(res.settings.accessoriesEnabled);
-          setWalletEnabled(res.settings.walletEnabled);
+          setFoodEnabled(res.effectiveSettings.foodEnabled);
+          setAccessoriesEnabled(res.effectiveSettings.accessoriesEnabled);
+          setWalletEnabled(res.effectiveSettings.walletEnabled);
+          setCanDeleteBookings(res.effectiveSettings.staffDeleteBookings);
+          setRevenueVisible(res.effectiveSettings.staffRevenueVisible);
         }
       });
     };
@@ -935,8 +939,9 @@ export default function AdminBookingsPage() {
           </div>
         </Card>
 
+        {revenueVisible && (
         <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
-          <div className="flex items-center justify-between gap-2 sm:gap-3">
+          <div className="flex items-center gap-2.5 sm:gap-3">
             <div className="min-w-0">
               <p className="text-[11px] sm:text-label text-muted-content truncate">Business Revenue</p>
               <div className="text-lg sm:text-xl font-black text-primary leading-tight">
@@ -1051,6 +1056,7 @@ export default function AdminBookingsPage() {
             )}
           </div>
         </Card>
+        )}
 
         <Card className="bg-[var(--surface)] border-[#27272a] p-3 sm:p-4 flex flex-col justify-center">
           <div className="flex items-center gap-2.5 sm:gap-3">
@@ -1376,7 +1382,7 @@ export default function AdminBookingsPage() {
             setCancelTarget(booking);
           }}
           canCancel={canCancelBooking}
-          onDelete={isAdmin ? (booking) => setDeleteTarget(booking) : undefined}
+          onDelete={canDeleteBookings ? (booking) => setDeleteTarget(booking) : undefined}
           canDelete={canDeleteBooking}
           onMarkRefunded={handleMarkRefunded}
           needsRefund={needsRefund}
@@ -1739,7 +1745,7 @@ export default function AdminBookingsPage() {
                                   <Undo2 className="h-4 w-4" />
                                 </Button>
                               )}
-                              {isAdmin && canDeleteBooking(firstBooking) && (
+                              {canDeleteBookings && canDeleteBooking(firstBooking) && (
                                 <Button
                                   size="sm"
                                   variant="ghost"
@@ -1967,7 +1973,7 @@ export default function AdminBookingsPage() {
                                     <Undo2 className="h-4 w-4" />
                                   </Button>
                                 )}
-                                {isAdmin && canDeleteBooking(booking) && (
+                                {canDeleteBookings && canDeleteBooking(booking) && (
                                   <Button
                                     size="sm"
                                     variant="ghost"

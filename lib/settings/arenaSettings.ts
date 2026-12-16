@@ -44,6 +44,12 @@ export interface ArenaSettings {
   happyHoursEnabled: boolean
   subscriptionEnabled: boolean
   eventsEnabled: boolean
+  staffDashboardVisible: boolean
+  staffRevenueVisible: boolean
+  staffDeleteBookings: boolean
+  staffManageAccessories: boolean
+  staffAdjustWallet: boolean
+  staffManageEvents: boolean
 }
 
 export function buildUniformDailyHours(
@@ -77,6 +83,12 @@ export const DEFAULT_ARENA_SETTINGS: ArenaSettings = {
   happyHoursEnabled: true,
   subscriptionEnabled: true,
   eventsEnabled: true,
+  staffDashboardVisible: true,
+  staffRevenueVisible: true,
+  staffDeleteBookings: false,
+  staffManageAccessories: false,
+  staffAdjustWallet: false,
+  staffManageEvents: false,
 }
 
 export function isValidHalfHourClock(value: string): boolean {
@@ -100,7 +112,45 @@ export function clampArenaSettingsToPackage(
     happyHoursEnabled: Boolean(settings.happyHoursEnabled && allowedModules.happyHoursEnabled),
     subscriptionEnabled: Boolean(settings.subscriptionEnabled && allowedModules.subscriptionEnabled),
     eventsEnabled: Boolean(settings.eventsEnabled && allowedModules.eventsEnabled),
+    staffManageAccessories: Boolean(settings.staffManageAccessories && allowedModules.accessoriesEnabled),
+    staffAdjustWallet: Boolean(settings.staffAdjustWallet && allowedModules.walletEnabled),
+    staffManageEvents: Boolean(settings.staffManageEvents && allowedModules.eventsEnabled),
   }
+}
+
+/**
+ * Resolves effective feature visibility for a signed-in operator:
+ * - Admin / Super Admin ALWAYS see every module & action enabled by their Super Admin package.
+ * - Staff only see modules, grids, and actions enabled for staff in `/admin/settings` (within the package).
+ */
+export function getEffectiveSettingsForRole(
+  settings: ArenaSettings,
+  allowedModules: PackageModules,
+  role: string | null | undefined
+): ArenaSettings {
+  const clamped = clampArenaSettingsToPackage(settings, allowedModules)
+  if (role === 'admin' || role === 'super_admin') {
+    return {
+      ...clamped,
+      reportsEnabled: allowedModules.reportsEnabled,
+      foodEnabled: allowedModules.foodEnabled,
+      accessoriesEnabled: allowedModules.accessoriesEnabled,
+      walletEnabled: allowedModules.walletEnabled,
+      duePaymentsEnabled: allowedModules.duePaymentsEnabled,
+      expensesEnabled: allowedModules.expensesEnabled,
+      promoCodesEnabled: allowedModules.promoCodesEnabled,
+      happyHoursEnabled: allowedModules.happyHoursEnabled,
+      subscriptionEnabled: allowedModules.subscriptionEnabled,
+      eventsEnabled: allowedModules.eventsEnabled,
+      staffDashboardVisible: true,
+      staffRevenueVisible: true,
+      staffDeleteBookings: true,
+      staffManageAccessories: allowedModules.accessoriesEnabled,
+      staffAdjustWallet: allowedModules.walletEnabled,
+      staffManageEvents: allowedModules.eventsEnabled,
+    }
+  }
+  return clamped
 }
 
 export function isValidClockTime(value: string): boolean {

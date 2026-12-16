@@ -194,7 +194,7 @@ export default function HappyHoursPage() {
       const settingsRes = await getArenaSettingsAction().catch(() => null)
       if (settingsRes?.success) {
         setCanEditSettings(settingsRes.canEdit)
-        if (!settingsRes.settings.happyHoursEnabled) {
+        if (!settingsRes.effectiveSettings.happyHoursEnabled) {
           setHappyHoursEnabled(false)
           return
         }

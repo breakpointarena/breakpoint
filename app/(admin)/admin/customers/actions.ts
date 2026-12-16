@@ -1,12 +1,12 @@
 "use server";
 
 import { supabaseAdmin } from "@/lib/supabase/server";
-import { requireAdmin, requireStaff } from "@/lib/auth/require-admin";
+import { requireAdminOrStaffPermission, requireStaff } from "@/lib/auth/require-admin";
 import { addMonthsToDateString, arenaToday } from "@/lib/utils/dates";
 import type { AssignableSubscriptionPlan } from "@/lib/types/customers";
 import { addWalletCredits } from "@/lib/wallet/server";
 import { CACHE_TAGS, createCachedQuery } from "@/lib/cache/tags";
-import { getArenaSettings } from "@/lib/settings/server";
+import { getArenaSettings, getArenaSettingsForRole } from "@/lib/settings/server";
 
 const fetchCachedCustomerPlanCatalog = createCachedQuery(
   async () => {
@@ -43,8 +43,8 @@ export async function addCustomerWalletCreditAction(input: {
   reason: string;
   idempotencyKey: string;
 }) {
-  const actor = await requireAdmin();
-  const arenaSettings = await getArenaSettings();
+  const actor = await requireAdminOrStaffPermission("staffAdjustWallet");
+  const arenaSettings = await getArenaSettingsForRole(actor.role);
   if (!arenaSettings.walletEnabled) {
     return { success: false as const, error: "Wallet & Credits are disabled in Arena Settings." };
   }
@@ -176,7 +176,8 @@ interface DBAssignableSubscriptionPlan extends Omit<AssignableSubscriptionPlan, 
 
 export async function getLiveCustomerRegistryAction() {
   const actor = await requireStaff();
-  const canAdjustWallet = actor.role === "admin";
+  const roleSettings = await getArenaSettingsForRole(actor.role);
+  const canAdjustWallet = roleSettings.staffAdjustWallet;
 
   /**
    * Three reads, together rather than one after the other.
