@@ -17,7 +17,7 @@ const fetchCachedArenaSettings = createCachedQuery(
     const { data, error } = await (supabaseAdmin as any)
       .from('arena_settings')
       .select(
-        'booking_hours_restricted, shop_open_time, shop_close_time, daily_booking_hours, reports_enabled, food_enabled, accessories_enabled, wallet_enabled, due_payments_enabled, expenses_enabled, promo_codes_enabled, happy_hours_enabled, subscription_enabled, events_enabled, staff_dashboard_visible, staff_revenue_visible, staff_delete_bookings, staff_manage_accessories, staff_adjust_wallet, staff_manage_events'
+        'booking_hours_restricted, shop_open_time, shop_close_time, daily_booking_hours, reports_enabled, food_enabled, accessories_enabled, wallet_enabled, due_payments_enabled, expenses_enabled, promo_codes_enabled, happy_hours_enabled, subscription_enabled, events_enabled, staff_dashboard_visible, staff_revenue_visible, staff_delete_bookings, staff_manage_accessories, staff_adjust_wallet, staff_manage_events, staff_restrict_quick_filters'
       )
       .maybeSingle()
 
@@ -60,6 +60,7 @@ const fetchCachedArenaSettings = createCachedQuery(
       staffManageAccessories: Boolean(data.staff_manage_accessories),
       staffAdjustWallet: Boolean(data.staff_adjust_wallet),
       staffManageEvents: Boolean(data.staff_manage_events),
+      staffRestrictQuickFilters: Boolean(data.staff_restrict_quick_filters),
     }
   },
   ['arena-settings'],

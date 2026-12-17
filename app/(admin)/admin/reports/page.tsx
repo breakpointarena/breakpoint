@@ -126,8 +126,19 @@ export default function AdminReportsPage() {
       getArenaSettingsAction()
         .then((res) => {
           if (!res.success) return;
-          setArenaSettings(res.effectiveSettings);
-          const allowed = res.effectiveSettings.reportsEnabled;
+          const nextSettings = res.effectiveSettings;
+          setArenaSettings(nextSettings);
+          const allowed = nextSettings.reportsEnabled;
+          if (
+            nextSettings.staffRestrictQuickFilters &&
+            activeQuickFilter !== "today" &&
+            activeQuickFilter !== "yesterday"
+          ) {
+            const todayStr = getLocalDateString(new Date());
+            setActiveQuickFilter("today");
+            setDateFrom(todayStr);
+            setDateTo(todayStr);
+          }
           setHasAccess(allowed);
           if (!allowed) {
             toast.error("Access Denied", {
@@ -231,12 +242,16 @@ export default function AdminReportsPage() {
   };
 
   const setQuickDateRange = (preset: "today" | "yesterday" | "7days" | "30days" | "month" | "90days" | "all") => {
+    const safePreset =
+      arenaSettings.staffRestrictQuickFilters && preset !== "today" && preset !== "yesterday"
+        ? "today"
+        : preset;
     const today = new Date();
     const todayStr = getLocalDateString(today);
 
-    setActiveQuickFilter(preset);
+    setActiveQuickFilter(safePreset);
 
-    switch (preset) {
+    switch (safePreset) {
       case "today":
         setDateFrom(todayStr);
         setDateTo(todayStr);
@@ -369,95 +384,42 @@ export default function AdminReportsPage() {
             Quick Filters
           </Label>
           <div className="grid grid-cols-2 sm:grid-cols-3 md:flex md:flex-wrap gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("today")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "today"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              Today
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("yesterday")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "yesterday"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              Yesterday
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("7days")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "7days"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              Last 7 Days
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("30days")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "30days"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              Last 30 Days
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("month")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "month"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              This Month
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("90days")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "90days"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              Last 90 Days
-            </Button>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => setQuickDateRange("all")}
-              className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
-                activeQuickFilter === "all"
-                  ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
-                  : "text-primary"
-              }`}
-            >
-              All Time
-            </Button>
+            {([
+              { id: "today", label: "Today" },
+              { id: "yesterday", label: "Yesterday" },
+              { id: "7days", label: "Last 7 Days" },
+              { id: "30days", label: "Last 30 Days" },
+              { id: "month", label: "This Month" },
+              { id: "90days", label: "Last 90 Days" },
+              { id: "all", label: "All Time" },
+            ] as const)
+              .filter(
+                (preset) =>
+                  !arenaSettings.staffRestrictQuickFilters ||
+                  preset.id === "today" ||
+                  preset.id === "yesterday"
+              )
+              .map((preset) => (
+                <Button
+                  key={preset.id}
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setQuickDateRange(preset.id)}
+                  className={`w-full md:w-auto font-bold uppercase text-xs h-9 ${
+                    activeQuickFilter === preset.id
+                      ? "bg-primary text-white border-primary glow-box-hover scale-[1.02] hover:bg-primary hover:text-white hover:scale-[1.02]"
+                      : "text-primary"
+                  }`}
+                >
+                  {preset.label}
+                </Button>
+              ))}
           </div>
         </div>
 
         {/* Custom Date Range */}
-        <div className="flex flex-col md:flex-row gap-4 items-end mt-2">
+        {!arenaSettings.staffRestrictQuickFilters && (
+          <div className="flex flex-col md:flex-row gap-4 items-end mt-2">
 
           {/* Date Pickers Container: 2 columns on mobile */}
           <div className="flex-1 grid grid-cols-2 gap-3 w-full">
@@ -542,7 +504,8 @@ export default function AdminReportsPage() {
             </Button>
           </div>
 
-        </div>
+          </div>
+        )}
 
         {/* Validation message - the pickers disable these days, so this only
             shows if a range was set some other way */}

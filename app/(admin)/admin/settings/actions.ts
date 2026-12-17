@@ -63,6 +63,7 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
     staffManageAccessories: Boolean(input?.staffManageAccessories),
     staffAdjustWallet: Boolean(input?.staffAdjustWallet),
     staffManageEvents: Boolean(input?.staffManageEvents),
+    staffRestrictQuickFilters: Boolean(input?.staffRestrictQuickFilters),
   }
   const clamped = clampArenaSettingsToPackage(rawSettings, tenant.allowedModules)
   const dailyBookingHours = clamped.dailyBookingHours
@@ -114,6 +115,7 @@ export async function updateArenaSettingsAction(input: ArenaSettings) {
         staff_manage_accessories: clamped.staffManageAccessories,
         staff_adjust_wallet: clamped.staffAdjustWallet,
         staff_manage_events: clamped.staffManageEvents,
+        staff_restrict_quick_filters: clamped.staffRestrictQuickFilters,
         updated_at: new Date().toISOString(),
         updated_by: actor.userId,
       },

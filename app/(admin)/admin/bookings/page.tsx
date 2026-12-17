@@ -30,6 +30,8 @@ import { canOpenCheckoutBilling } from "@/lib/bookings/checkoutGuard";
 import {
   formatBusinessWindowLabel,
   getQuickFilterDateRange,
+  getRestrictedMinArenaDate,
+  isAllowedQuickFilterPreset,
   type QuickFilterPreset,
 } from "@/lib/bookings/businessWindow";
 import {
@@ -143,6 +145,7 @@ export default function AdminBookingsPage() {
   const [isAdmin, setIsAdmin] = useState(false);
   const [canDeleteBookings, setCanDeleteBookings] = useState(false);
   const [revenueVisible, setRevenueVisible] = useState(true);
+  const [restrictQuickFilters, setRestrictQuickFilters] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<any>(null);
   const [rescheduleTarget, setRescheduleTarget] = useState<any>(null);
   const [deletingBooking, setDeletingBooking] = useState(false);
@@ -173,6 +176,7 @@ export default function AdminBookingsPage() {
           setWalletEnabled(res.effectiveSettings.walletEnabled);
           setCanDeleteBookings(res.effectiveSettings.staffDeleteBookings);
           setRevenueVisible(res.effectiveSettings.staffRevenueVisible);
+          setRestrictQuickFilters(Boolean(res.effectiveSettings.staffRestrictQuickFilters));
         }
       });
     };
@@ -292,11 +296,29 @@ export default function AdminBookingsPage() {
     preset: QuickFilterPreset,
     nextBusinessWindow = businessWindow
   ) => {
-    const range = getQuickFilterDateRange(preset, nextBusinessWindow);
-    setActiveQuickFilter(preset);
+    const safePreset: QuickFilterPreset = isAllowedQuickFilterPreset(preset, restrictQuickFilters)
+      ? preset
+      : "today";
+    const range = getQuickFilterDateRange(safePreset, nextBusinessWindow);
+    setActiveQuickFilter(safePreset);
     setDateFrom(range.dateFrom);
     setDateTo(range.dateTo);
   };
+
+  useEffect(() => {
+    if (!restrictQuickFilters) return;
+    const minDate = getRestrictedMinArenaDate(businessWindow);
+    if (
+      !isAllowedQuickFilterPreset(activeQuickFilter, true) ||
+      !dateFrom ||
+      dateFrom < minDate
+    ) {
+      const range = getQuickFilterDateRange("today", businessWindow);
+      setActiveQuickFilter("today");
+      setDateFrom(range.dateFrom);
+      setDateTo(range.dateTo);
+    }
+  }, [restrictQuickFilters, activeQuickFilter, businessWindow, dateFrom]);
 
   const handleToggleBusinessWindow = (checked: boolean) => {
     setBusinessWindow(checked);
@@ -1091,18 +1113,20 @@ export default function AdminBookingsPage() {
               )}
               {loading && <Loader2 className="h-3.5 w-3.5 animate-spin text-primary shrink-0" />}
             </div>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setMobileFiltersOpen((prev) => !prev)}
-              aria-expanded={mobileFiltersOpen}
-              className="md:hidden h-7 px-2.5 text-[11px] font-bold uppercase border-[#27272a] bg-[var(--background)] text-zinc-200 hover:text-white shrink-0 gap-1"
-            >
-              <Filter className="h-3 w-3 text-primary" />
-              <span>Date Range</span>
-              <ChevronDown className={`h-3 w-3 transition-transform ${mobileFiltersOpen ? "rotate-180" : ""}`} />
-            </Button>
+            {!restrictQuickFilters && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => setMobileFiltersOpen((prev) => !prev)}
+                aria-expanded={mobileFiltersOpen}
+                className="md:hidden h-7 px-2.5 text-[11px] font-bold uppercase border-[#27272a] bg-[var(--background)] text-zinc-200 hover:text-white shrink-0 gap-1"
+              >
+                <Filter className="h-3 w-3 text-primary" />
+                <span>Date Range</span>
+                <ChevronDown className={`h-3 w-3 transition-transform ${mobileFiltersOpen ? "rotate-180" : ""}`} />
+              </Button>
+            )}
           </div>
 
           <div className="flex gap-1.5 overflow-x-auto pb-1 md:pb-0 md:flex-wrap md:items-center md:gap-2">
@@ -1115,7 +1139,9 @@ export default function AdminBookingsPage() {
               { id: "month", label: "This Month" },
               { id: "90days", label: "Last 90 Days" },
               { id: "all", label: "All Time" }
-            ] as const).map((preset) => (
+            ] as const)
+              .filter((preset) => isAllowedQuickFilterPreset(preset.id, restrictQuickFilters))
+              .map((preset) => (
               <Button
                 key={preset.id}
                 size="sm"
@@ -1151,7 +1177,7 @@ export default function AdminBookingsPage() {
         </div>
 
         {/* Custom Date Range + Mobile Business Window (collapsible on mobile, always visible on md+) */}
-        <div className={`${mobileFiltersOpen || !!dateRangeError ? "flex" : "hidden md:flex"} flex-col md:flex-row gap-3 sm:gap-4 items-end pt-1 md:pt-0 border-t border-[#27272a]/60 md:border-t-0`}>
+        <div className={`${restrictQuickFilters ? "flex md:hidden" : mobileFiltersOpen || !!dateRangeError ? "flex" : "hidden md:flex"} flex-col md:flex-row gap-3 sm:gap-4 items-end pt-1 md:pt-0 border-t border-[#27272a]/60 md:border-t-0`}>
           {/* Mobile Business Window Toggle */}
           <div className="md:hidden w-full flex h-9 items-center justify-between gap-2.5 rounded-md border border-zinc-800 bg-zinc-900/90 px-3">
             <div className="flex items-center gap-2">
@@ -1171,8 +1197,10 @@ export default function AdminBookingsPage() {
             />
           </div>
 
-          {/* Date Pickers Container: 2 columns on mobile */}
-          <div className="flex-1 grid grid-cols-2 gap-2.5 sm:gap-3 w-full">
+          {!restrictQuickFilters && (
+            <>
+              {/* Date Pickers Container: 2 columns on mobile */}
+              <div className="flex-1 grid grid-cols-2 gap-2.5 sm:gap-3 w-full">
             {/* FROM DATE POP-OVER */}
             <div className="space-y-1.5 sm:space-y-2 w-full">
               <Label className="text-label text-muted-content ml-1 flex items-center gap-1.5">
@@ -1250,6 +1278,8 @@ export default function AdminBookingsPage() {
               Clear Filters
             </Button>
           </div>
+            </>
+          )}
 
         </div>
 

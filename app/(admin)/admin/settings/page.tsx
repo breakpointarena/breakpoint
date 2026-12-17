@@ -76,7 +76,8 @@ type ToggleKey =
   | "staffDeleteBookings"
   | "staffManageAccessories"
   | "staffAdjustWallet"
-  | "staffManageEvents";
+  | "staffManageEvents"
+  | "staffRestrictQuickFilters";
 
 type SettingsTile =
   | {
@@ -186,6 +187,16 @@ const SETTINGS_SECTIONS: Array<{
         icon: Trophy,
         iconColor: "text-amber-400",
         keywords: "staff events payments refunds prize expenses",
+      },
+      {
+        kind: "toggle",
+        key: "staffRestrictQuickFilters",
+        id: "staff-restrict-quick-filters",
+        title: "Restrict Quick Filters (Staff)",
+        description: "Limit Staff quick filters to Today, Yesterday, and Future only (hides custom date pickers and older ranges)",
+        icon: Clock,
+        iconColor: "text-amber-400",
+        keywords: "staff quick filters date range today yesterday future bookings reports",
       },
     ],
   },

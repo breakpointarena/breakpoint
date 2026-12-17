@@ -28,6 +28,7 @@ import {
 } from "@/lib/bookings/sharedPlay";
 import type { BookingPlayMode } from "@/lib/types/shared-play";
 import {
+  clampDateWindowToStaffQuickFilter,
   getActiveBusinessDate,
   getBookingQueryBounds,
   getRevenueWindowBounds,
@@ -87,7 +88,7 @@ import {
 } from "@/lib/payments/availability";
 import { getOccupancyByDevice } from "@/lib/devices/occupancy";
 import { CACHE_TAGS, createCachedQuery, invalidateCacheTag } from "@/lib/cache/tags";
-import { getArenaSettings } from "@/lib/settings/server";
+import { getArenaSettings, getArenaSettingsForRole } from "@/lib/settings/server";
 
 /** Rupee tolerance for float comparisons on money. */
 const MONEY_EPSILON = 0.01
@@ -426,10 +427,23 @@ async function queryAttentionBookings() {
 }
 
 export async function getAllBookings(filters?: BookingFilters) {
-  await requireStaff();
+  const actor = await requireStaff();
 
   try {
-    const inRange = await fetchBookingsInWindow(BOOKING_LIST_SELECT, filters);
+    const roleSettings = await getArenaSettingsForRole(actor.role);
+    const effectiveFilters: BookingFilters | undefined =
+      roleSettings.staffRestrictQuickFilters
+        ? {
+            ...filters,
+            ...clampDateWindowToStaffQuickFilter({
+              dateFrom: filters?.dateFrom,
+              dateTo: filters?.dateTo,
+              businessWindow: filters?.businessWindow,
+            }),
+          }
+        : filters;
+
+    const inRange = await fetchBookingsInWindow(BOOKING_LIST_SELECT, effectiveFilters);
     const bookingsWithPlayPeriods = await attachSharedPlayPeriods(inRange);
     const bookingsWithBalance = bookingsWithPlayPeriods.map(withComputedTotals);
 
@@ -465,12 +479,21 @@ export async function getAttentionBookings() {
 export async function getBookingsOverview(
   filters?: Pick<BookingFilters, "dateFrom" | "dateTo" | "businessWindow" | "searchQuery">
 ) {
-  await requireStaff();
+  const actor = await requireStaff();
 
   try {
+    const roleSettings = await getArenaSettingsForRole(actor.role);
+    const clampedRange = roleSettings.staffRestrictQuickFilters
+      ? clampDateWindowToStaffQuickFilter({
+          dateFrom: filters?.dateFrom,
+          dateTo: filters?.dateTo,
+          businessWindow: filters?.businessWindow,
+        })
+      : null;
+
     const windowFilters: BookingFilters = {
-      dateFrom: filters?.dateFrom,
-      dateTo: filters?.dateTo,
+      dateFrom: clampedRange ? clampedRange.dateFrom : filters?.dateFrom,
+      dateTo: clampedRange ? clampedRange.dateTo : filters?.dateTo,
       businessWindow: filters?.businessWindow,
       searchQuery: filters?.searchQuery,
       status: "all",

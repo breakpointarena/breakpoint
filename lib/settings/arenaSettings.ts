@@ -50,6 +50,7 @@ export interface ArenaSettings {
   staffManageAccessories: boolean
   staffAdjustWallet: boolean
   staffManageEvents: boolean
+  staffRestrictQuickFilters: boolean
 }
 
 export function buildUniformDailyHours(
@@ -89,6 +90,7 @@ export const DEFAULT_ARENA_SETTINGS: ArenaSettings = {
   staffManageAccessories: false,
   staffAdjustWallet: false,
   staffManageEvents: false,
+  staffRestrictQuickFilters: false,
 }
 
 export function isValidHalfHourClock(value: string): boolean {
@@ -115,6 +117,7 @@ export function clampArenaSettingsToPackage(
     staffManageAccessories: Boolean(settings.staffManageAccessories && allowedModules.accessoriesEnabled),
     staffAdjustWallet: Boolean(settings.staffAdjustWallet && allowedModules.walletEnabled),
     staffManageEvents: Boolean(settings.staffManageEvents && allowedModules.eventsEnabled),
+    staffRestrictQuickFilters: Boolean(settings.staffRestrictQuickFilters),
   }
 }
 
@@ -148,6 +151,7 @@ export function getEffectiveSettingsForRole(
       staffManageAccessories: allowedModules.accessoriesEnabled,
       staffAdjustWallet: allowedModules.walletEnabled,
       staffManageEvents: allowedModules.eventsEnabled,
+      staffRestrictQuickFilters: false,
     }
   }
   return clamped

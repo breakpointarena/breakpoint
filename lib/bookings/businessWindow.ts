@@ -12,6 +12,50 @@ export type QuickFilterPreset =
   | "90days"
   | "all";
 
+export const RESTRICTED_QUICK_FILTER_PRESETS = ["today", "yesterday", "future"] as const;
+export type RestrictedQuickFilterPreset = (typeof RESTRICTED_QUICK_FILTER_PRESETS)[number];
+
+export function isAllowedQuickFilterPreset(
+  preset: string,
+  restricted: boolean
+): preset is QuickFilterPreset {
+  if (!restricted) return true;
+  return (RESTRICTED_QUICK_FILTER_PRESETS as readonly string[]).includes(preset);
+}
+
+/**
+ * Earliest `YYYY-MM-DD` visible when Staff quick-filter restriction is active:
+ * yesterday relative to the active business date (or calendar midnight if `businessWindow` is false).
+ */
+export function getRestrictedMinArenaDate(
+  businessWindow: boolean,
+  now: Date = new Date()
+): string {
+  const anchor = businessWindow ? getActiveBusinessDate(now) : arenaToday(now);
+  return addDaysToArenaDate(anchor, -1);
+}
+
+/**
+ * Clamps `{ dateFrom, dateTo }` so neither bound precedes Yesterday when
+ * `staffRestrictQuickFilters` is enforced.
+ */
+export function clampDateWindowToStaffQuickFilter(
+  filters: { dateFrom?: string; dateTo?: string; businessWindow?: boolean },
+  now: Date = new Date()
+): { dateFrom: string; dateTo: string } {
+  const minDate = getRestrictedMinArenaDate(filters.businessWindow === true, now);
+  const rawFrom = (filters.dateFrom || "").trim();
+  const rawTo = (filters.dateTo || "").trim();
+
+  const dateFrom = !rawFrom || rawFrom < minDate ? minDate : rawFrom;
+  const dateTo = rawTo && rawTo < minDate ? minDate : rawTo;
+
+  return {
+    dateFrom,
+    dateTo: dateTo && dateTo < dateFrom ? dateFrom : dateTo,
+  };
+}
+
 export interface BookingDateWindowFilter {
   dateFrom?: string;
   dateTo?: string;
